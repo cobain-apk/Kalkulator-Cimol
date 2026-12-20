@@ -892,4 +892,87 @@ assert.equal(paymentMetricsShift.expectedCash, 115000, 'computePaymentMetrics ca
 assert.equal(paymentMetricsShift.cashDiff, 0, 'computePaymentMetrics cashDiff = 0');
 console.log('PASS 6 two-line wrapped joins, no phantom Kuah, separated Cek Item vs Cek Pembayaran, & Cash Out 22.000 GAS');
 
+// 17. Comprehensive Audit Case Test: Qty 41, subtotal 569.000 vs ITEM SALES 589.000, Discount 5.000, OMSET 584.000
+const AUDIT_CASE_TEXT = `------------Shift Report Settlement------------
+OP : Jasir14
+Sales Receipt : 41
+Total Customer : 41
+ReportNo : 26-0350
+Start : 20-12-26 12:00:00
+End : 20-12-26 21:00:00
+--------------------------------------------
+Category:Cimol Bojot
+CIMOL BOJOT PORSI BESAR 12.000 10 120.000
+Total 10 120.000
+Category:Cimol Mozza
+CIMOL MOZZA PORSI BESAR 22.000 10 220.000
+Total 10 220.000
+Category:Cimol Ayam
+CIMOL AYAM PORSI BESAR 22.000 10 220.000
+Total 10 220.000
+Category:Cimol Kuah
+Cimol Ayam Kuah Keju 15.000 1 15.000
+Total 1 15.000
+--------------------------------------------
+---SUMMARY SALES---
+ITEM SALES 589.000
+GROSS SALES 589.000
+DISCOUNT BILL 5.000
+OMSET 584.000
+----------------METHOD OF PAYMENT--------------------
+CASH 137.000
+QR BCA 398.000
+TIKTOK GO 25.000
+Total 560.000
+----------------CASH MANAGEMENT--------------------
+Cash Out 22.000 GAS
+Total Settlement Cash 115.000`;
+
+const parsedAudit = parseSalesReceiptWithRules(AUDIT_CASE_TEXT, parseReceiptFromText);
+assert.equal(parsedAudit.subItems.reduce((s, x) => s + x.qty, 0), 31, 'Parsed items subtotal qty');
+assert.equal(parsedAudit.parsedItemsOmset, 575000, 'Parsed items omset = 575.000');
+assert.equal(parsedAudit.detectedPayments.itemSalesAmount, 589000, 'ITEM SALES = 589.000');
+assert.equal(parsedAudit.detectedPayments.printedGrossSales, 589000, 'GROSS SALES = 589.000');
+assert.equal(parsedAudit.detectedPayments.tiktokGoDiscount, 5000, 'DISCOUNT BILL = 5.000');
+assert.equal(parsedAudit.detectedPayments.totalOmset, 584000, 'OMSET = 584.000');
+assert.equal(parsedAudit.detectedPayments.posCash, 137000, 'CASH = 137.000');
+assert.equal(parsedAudit.detectedPayments.qrBca, 398000, 'QR BCA = 398.000');
+assert.equal(parsedAudit.detectedPayments.tiktokGo, 25000, 'Initial TIKTOK GO = 25.000');
+assert.equal(parsedAudit.detectedPayments.cashOut, 22000, 'Cash Out = 22.000');
+assert.equal(parsedAudit.detectedPayments.cashOutNote, 'GAS', 'Cash Out note = GAS');
+assert.equal(parsedAudit.detectedPayments.settlementCash, 115000, 'Settlement Cash = 137.000 - 22.000 = 115.000');
+
+// Simulasi koreksi TIKTOK GO dari 25.000 ke 29.000
+const correctedTiktokGo = 29000;
+const totalKanalCorrected = parsedAudit.detectedPayments.posCash + parsedAudit.detectedPayments.qrBca + correctedTiktokGo;
+assert.equal(totalKanalCorrected, 564000, 'Total kanal bayar terkoreksi = 137k + 398k + 29k = 564.000');
+
+const metricsAudit = computePaymentMetrics(
+  {
+    grossSales: parsedAudit.detectedPayments.printedGrossSales ?? parsedAudit.detectedPayments.grossSales,
+    tiktokGoDiscount: parsedAudit.detectedPayments.tiktokGoDiscount,
+    qrBca: parsedAudit.detectedPayments.qrBca,
+    qrBcaDretail: parsedAudit.detectedPayments.qrBca,
+    tiktokGo: correctedTiktokGo,
+    tiktokScanAmount: correctedTiktokGo,
+    gofood: parsedAudit.detectedPayments.gofood,
+    posGofood: parsedAudit.detectedPayments.gofood,
+    gofoodScanAmount: parsedAudit.detectedPayments.gofood,
+    cashOut: parsedAudit.detectedPayments.cashOut,
+    cashOutNote: parsedAudit.detectedPayments.cashOutNote,
+    cashIn: parsedAudit.detectedPayments.cashIn,
+    totalCash: parsedAudit.detectedPayments.totalCash,
+    manualTotalCash: true,
+    customTotalOmset: parsedAudit.detectedPayments.totalOmset,
+    manualTotalOmset: true,
+  },
+  parsedAudit.parsedItemsOmset,
+);
+assert.equal(metricsAudit.netOmset, 584000, 'Net omset stays 584.000');
+assert.equal(metricsAudit.qrBca, 398000, 'QR BCA = 398.000');
+assert.equal(metricsAudit.tiktokGoNet, 29000, 'TikTok Go = 29.000');
+assert.equal(metricsAudit.totalNonTunai, 427000, 'Total non tunai = 398k + 29k = 427.000');
+assert.equal(metricsAudit.expectedCash, 135000, 'Expected cash = 584k - 427k - 22k = 135k');
+console.log('PASS Comprehensive Audit Case Test successfully verified!');
+
 console.log('\nALL BASELINE & REGRESSION UNIT TESTS PASSED!');
