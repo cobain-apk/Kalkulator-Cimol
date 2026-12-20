@@ -56,6 +56,7 @@ import {resetPhotoScanItemsForModeSwitch} from '../ocr/ocrContract';
 import {routeOcr} from '../ocr/ocrRouter';
 import type {HybridOcrSource} from '../ocr/ocrContract';
 import {getApiKeysPayload} from '../utils/apiKeys';
+import {formatOcrServerError, resolveApiUrl} from '../utils/apiConfig';
 import type {
   DetectedPayments,
   KuahVariantKey,
@@ -513,15 +514,23 @@ export function SalesPhotoOcrPanel({
       throw new Error('Koneksi internet diperlukan untuk OCR online (baca PDF Z-Report).');
     }
     const requestPromise = (async () => {
-      const response = await fetch('/api/ocr-sales', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          imageBase64: pdfDataUrl,
-          mimeType: 'application/pdf',
-          apiKeys: getApiKeysPayload(),
-        }),
-      });
+      const targetUrl = resolveApiUrl('/api/ocr-sales');
+      let response: Response;
+      try {
+        response = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            imageBase64: pdfDataUrl,
+            mimeType: 'application/pdf',
+            apiKeys: getApiKeysPayload(),
+          }),
+        });
+      } catch (fetchErr) {
+        throw new Error(
+          formatOcrServerError(fetchErr, 'Gagal menghubungi server OCR PDF.'),
+        );
+      }
       const data = (await response.json().catch(() => null)) as {
         rawText?: string;
         error?: string;
@@ -529,9 +538,10 @@ export function SalesPhotoOcrPanel({
       } | null;
       if (!response.ok) {
         throw new Error(
-          data?.error ||
-            data?.message ||
+          formatOcrServerError(
+            data?.error || data?.message || response.status,
             `HTTP Error ${response.status} saat membaca PDF di server.`,
+          ),
         );
       }
       const rawText = (data?.rawText ?? '').trim();
@@ -605,16 +615,14 @@ export function SalesPhotoOcrPanel({
     const errorMap = new Map<string, string>();
 
     const formatOnlineFailureMessage = (err: unknown): string => {
-      const raw =
-        err instanceof Error && err.message.trim()
-          ? err.message.trim()
-          : typeof err === 'string' && err.trim()
-            ? err.trim()
-            : 'Gagal membaca foto lewat jalur Online.';
-      if (/(?:ulangi|foto ulang)/i.test(raw)) {
-        return raw;
+      const formatted = formatOcrServerError(
+        err,
+        'Gagal membaca foto lewat jalur Online.',
+      );
+      if (/(?:ulangi|foto ulang|tetap aman)/i.test(formatted)) {
+        return formatted;
       }
-      return `${raw} Tekan "Ulangi" atau foto ulang bagian struk agar lebih jelas.`;
+      return `${formatted} Tekan "Ulangi" atau foto ulang bagian struk agar lebih jelas.`;
     };
 
     const processSingleItem = async (item: PhotoScanItem) => {

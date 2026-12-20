@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'hitung-cimol-bojot-aa-v3';
+const CACHE_VERSION = 'hitung-cimol-bojot-aa-v4';
 const BASE_URL = new URL('./', self.location.href);
 
 const resolveRelativeUrl = (relPath) => new URL(relPath, BASE_URL).href;
@@ -31,7 +31,7 @@ function isApiOrOnlineOcrPath(pathname) {
   const lower = pathname.toLowerCase();
   return (
     lower.includes('/api/') ||
-    /(?:^|\/)(?:ocr|ocr-sales|count-physical-stock|gemini|generativelanguage|openai|anthropic|vision)(?:\/|$|\.)/i.test(
+    /(?:^|\/)(?:ocr|ocr-sales|parse-sales-text|ocr-bca|ocr-tiktok|ocr-gofood|count-physical-stock|ocr-stock-opname|health|gemini|generativelanguage|openai|anthropic|vision)(?:\/|$|\.)/i.test(
       lower,
     )
   );

@@ -28,15 +28,19 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build app
+        env:
+          VITE_OCR_API_BASE_URL: ${{ vars.VITE_OCR_API_BASE_URL || secrets.VITE_OCR_API_BASE_URL || 'https://ais-pre-f26rbuczwwmzcrxggxzied-153483824817.asia-east1.run.app' }}
         run: bun run build
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: ./dist
 
   deploy:
     needs: build

@@ -72,6 +72,7 @@ import {
   resetPhotoScanItemsForModeSwitch,
   type OcrMode as HybridOcrSource,
 } from './ocr/ocrContract';
+import {formatOcrServerError, resolveApiUrl} from './utils/apiConfig';
 import type {
   ActiveSessionBackupData,
   AppView,
@@ -2054,7 +2055,12 @@ export default function App() {
             mimeType: target.mimeType || 'image/jpeg',
             force: !isSalesOcrAlreadyPrepared(target.dataUrl),
           });
-          const res = await fetch('/api/count-physical-stock', {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            throw new Error(
+              'Koneksi internet diperlukan untuk hitung stok fisik online. Data stok di layar tetap aman.',
+            );
+          }
+          const res = await fetch(resolveApiUrl('/api/count-physical-stock'), {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({
@@ -2062,14 +2068,19 @@ export default function App() {
               mimeType: prepared.mimeType,
             }),
           });
-          const data = (await res.json()) as Partial<PhysicalPhotoCountResult> & {
-            error?: string;
-          };
+          const data = (await res.json().catch(() => null)) as
+            | (Partial<PhysicalPhotoCountResult> & {error?: string})
+            | null;
           if (physicalScanEpochRef.current !== epoch) return;
           if (!res.ok) {
-            throw new Error(data.error || 'Gagal menghitung stok fisik dari foto.');
+            throw new Error(
+              formatOcrServerError(
+                data?.error || res.status,
+                'Gagal menghitung stok fisik dari foto.',
+              ),
+            );
           }
-          const detected = data.detectedCounts ?? {};
+          const detected = data?.detectedCounts ?? {};
           for (const cat of CIMOL_CATEGORIES) {
             const count = detected[cat.key];
             if (typeof count === 'number' && Number.isFinite(count) && count >= 0) {
@@ -2087,8 +2098,10 @@ export default function App() {
           setPhysicalPhotos(doneList);
         } catch (err) {
           if (physicalScanEpochRef.current !== epoch) return;
-          const msg =
-            err instanceof Error ? err.message : 'Gagal membaca foto stok fisik.';
+          const msg = formatOcrServerError(
+            err,
+            'Gagal membaca foto stok fisik.',
+          );
           setPhotoCountError(msg);
           const errList = physicalPhotosRef.current.map((item) =>
             item.id === target.id ? {...item, status: 'error' as const, error: msg} : item,
