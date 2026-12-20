@@ -29,8 +29,8 @@ jobs:
 
       - name: Build app
         env:
-          VITE_GEMINI_PROXY_URL: ${{ vars.VITE_GEMINI_PROXY_URL || secrets.VITE_GEMINI_PROXY_URL || '' }}
-          VITE_OCR_API_BASE_URL: ${{ vars.VITE_OCR_API_BASE_URL || secrets.VITE_OCR_API_BASE_URL || '' }}
+          VITE_GEMINI_PROXY_URL: ${{ vars.VITE_GEMINI_PROXY_URL || secrets.VITE_GEMINI_PROXY_URL || 'https://script.google.com/macros/s/AKfycbzcl78T0PAReIAY-gR7K5BK0Pg5ynY2xoM91irlOkDwqc4F0KsKV89fwMFKD0w0UgXrVA/exec' }}
+          VITE_OCR_API_BASE_URL: ${{ vars.VITE_OCR_API_BASE_URL || secrets.VITE_OCR_API_BASE_URL || 'https://script.google.com/macros/s/AKfycbzcl78T0PAReIAY-gR7K5BK0Pg5ynY2xoM91irlOkDwqc4F0KsKV89fwMFKD0w0UgXrVA/exec' }}
         run: |
           rm -rf dist node_modules/.vite
           CLEAN_PROXY="$(printf '%s' "${VITE_GEMINI_PROXY_URL}" | tr -d '\r\n' | xargs || true)"

@@ -1,4 +1,5 @@
-export const DEFAULT_REMOTE_OCR_API_BASE = '';
+export const DEFAULT_REMOTE_OCR_API_BASE =
+  'https://script.google.com/macros/s/AKfycbzcl78T0PAReIAY-gR7K5BK0Pg5ynY2xoM91irlOkDwqc4F0KsKV89fwMFKD0w0UgXrVA/exec';
 
 export const STORAGE_GEMINI_PROXY_URL_KEY = 'hitung_cimol_gemini_proxy_url_v1';
 
@@ -93,7 +94,7 @@ function readEnvConfiguredApiBaseUrl(): string {
       return normalized;
     }
   }
-  return '';
+  return DEFAULT_REMOTE_OCR_API_BASE;
 }
 
 export function getConfiguredGeminiProxyUrl(): string {
@@ -203,7 +204,10 @@ export function resolveApiBaseUrl(options: ResolveApiBaseOptions = {}): string {
     return '';
   }
 
-  const candidate = configured || DEFAULT_REMOTE_OCR_API_BASE;
+  const candidate =
+    options.configuredBase !== undefined
+      ? configured
+      : (configured || DEFAULT_REMOTE_OCR_API_BASE);
   if (!candidate) {
     return '';
   }

@@ -25,8 +25,11 @@ import {
   isLegacySeededOutletOrPetugas,
 } from '../src/utils/receiptParser';
 
-test('Tidak ada hardcode URL preview Cloud Run yang mati di konfigurasi default & workflow', () => {
-  assert.equal(DEFAULT_REMOTE_OCR_API_BASE, '');
+test('Konfigurasi default & workflow memakai URL proxy Google Apps Script terbaru tanpa URL lama / Cloud Run mati', () => {
+  assert.equal(
+    DEFAULT_REMOTE_OCR_API_BASE,
+    'https://script.google.com/macros/s/AKfycbzcl78T0PAReIAY-gR7K5BK0Pg5ynY2xoM91irlOkDwqc4F0KsKV89fwMFKD0w0UgXrVA/exec',
+  );
 
   const workflowSource = fs.readFileSync(
     path.resolve(process.cwd(), '.github/workflows/deploy-pages.yml'),
@@ -41,9 +44,17 @@ test('Tidak ada hardcode URL preview Cloud Run yang mati di konfigurasi default 
     'utf8',
   );
 
-  assert.doesNotMatch(workflowSource, /ais-pre-[^'"]+\.run\.app|AKfycbYSHgZb29dCC/i);
-  assert.doesNotMatch(envExampleSource, /ais-pre-[^'"]+\.run\.app|AKfycbYSHgZb29dCC/i);
-  assert.doesNotMatch(apiConfigSource, /ais-pre-[^'"]+\.run\.app|AKfycbYSHgZb29dCC/i);
+  // Pastikan tidak ada referensi URL deployment lama
+  assert.doesNotMatch(workflowSource, /ais-pre-[^'"]+\.run\.app|AKfycbYSHgZb29dCC|AKfycbyWzYv/i);
+  assert.doesNotMatch(envExampleSource, /ais-pre-[^'"]+\.run\.app|AKfycbYSHgZb29dCC|AKfycbyWzYv/i);
+  assert.doesNotMatch(apiConfigSource, /ais-pre-[^'"]+\.run\.app|AKfycbYSHgZb29dCC|AKfycbyWzYv/i);
+
+  // Pastikan URL deployment terbaru aktif di workflow, env example, dan config
+  const newProxyUrl =
+    'https://script.google.com/macros/s/AKfycbzcl78T0PAReIAY-gR7K5BK0Pg5ynY2xoM91irlOkDwqc4F0KsKV89fwMFKD0w0UgXrVA/exec';
+  assert.match(workflowSource, new RegExp(newProxyUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(envExampleSource, new RegExp(newProxyUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(apiConfigSource, new RegExp(newProxyUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
 test('normalizeApiBaseUrl membersihkan trailing slash dan akhiran /api', () => {
@@ -114,14 +125,21 @@ test('GitHub Pages mengarahkan /api/* ke proxy Gemini bila dikonfigurasi & menol
     }
   }
 
-  // Simulasi fetch('/api/ocr-sales') di GitHub Pages saat proxy belum dikonfigurasi
+  // Tanpa konfigurasi khusus, default otomatis memakai DEFAULT_REMOTE_OCR_API_BASE
+  assert.equal(isOnlineGeminiEndpointAvailable({location: ghLoc}), true);
+  assert.equal(resolveApiBaseUrl({location: ghLoc}), DEFAULT_REMOTE_OCR_API_BASE);
+  assert.equal(resolveApiUrl('/api/ocr-sales', {location: ghLoc}), DEFAULT_REMOTE_OCR_API_BASE);
+
+  // Simulasi fetch('/api/ocr-sales') di GitHub Pages: otomatis diarahkan ke DEFAULT_REMOTE_OCR_API_BASE
   const prevWin = (globalThis as Record<string, unknown>).window;
-  let networkFetchCalled = false;
+  let interceptedUrl = '';
+  let interceptedInit: RequestInit | undefined;
   const mockWin: Record<string, unknown> = {
     location: ghLoc,
-    fetch: async () => {
-      networkFetchCalled = true;
-      return new Response('{}');
+    fetch: async (u: string, init?: RequestInit) => {
+      interceptedUrl = u;
+      interceptedInit = init;
+      return new Response(JSON.stringify({ok: true, text: 'HASIL OCR'}));
     },
   };
   (globalThis as Record<string, unknown>).window = mockWin;
@@ -129,12 +147,11 @@ test('GitHub Pages mengarahkan /api/* ke proxy Gemini bila dikonfigurasi & menol
     installApiFetchRewrite();
     const res = await (mockWin.fetch as (u: string, init?: RequestInit) => Promise<Response>)(
       '/api/ocr-sales',
-      {method: 'POST'},
+      {method: 'POST', body: JSON.stringify({imageBase64: 'abc', mimeType: 'image/jpeg'})},
     );
-    assert.equal(networkFetchCalled, false);
-    assert.equal(res.status, 503);
-    const body = (await res.json()) as {error?: string};
-    assert.equal(body.error, getMissingGeminiProxyErrorMessage());
+    assert.equal(res.status, 200);
+    assert.equal(interceptedUrl, DEFAULT_REMOTE_OCR_API_BASE);
+    assert.equal(interceptedInit?.redirect, 'follow');
   } finally {
     if (prevWin === undefined) {
       delete (globalThis as Record<string, unknown>).window;
@@ -283,7 +300,11 @@ test('Google Apps Script (/exec) mempertahankan URL utuh, memakai text/plain COR
   try {
     installApiFetchRewrite();
     assert.equal(storageMap.has(STORAGE_GEMINI_PROXY_URL_KEY), false);
-    assert.equal(resolveApiBaseUrl({location: ghLoc}), '');
+    assert.equal(resolveApiBaseUrl({location: ghLoc}), DEFAULT_REMOTE_OCR_API_BASE);
+    assert.notEqual(
+      resolveApiBaseUrl({location: ghLoc}),
+      'https://script.google.com/macros/s/AKfycbOldCached/exec',
+    );
   } finally {
     if (prevWin === undefined) {
       delete (globalThis as Record<string, unknown>).window;
