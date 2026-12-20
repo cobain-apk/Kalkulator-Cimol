@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#dc2626" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Hitung Cimol" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png" />
+    <title>Hitung Cimol Bojot AA — Kalkulator Stok &amp; Penjualan</title>
+    <meta
+      name="description"
+      content="Aplikasi perhitungan stok lama, penjualan sekarang via foto ke teks, dan stok tersedia cimol kategori Bojot, Mozza, Ayam, Beef, dan Kuah beserta hitungan Paper Bag."
+    />
+    <meta property="og:title" content="Hitung Cimol Bojot AA — Kalkulator Stok &amp; Penjualan" />
+    <meta
+      property="og:description"
+      content="Aplikasi perhitungan stok lama, penjualan sekarang via foto ke teks, dan stok tersedia cimol kategori Bojot, Mozza, Ayam, Beef, dan Kuah beserta hitungan Paper Bag."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+      crossorigin="anonymous"
+    />
+    <script
+      src="https://cdnjs.cloudflare.com/ajax/libs/html-to-image/1.11.11/html-to-image.min.js"
+      crossorigin="anonymous"
+      referrerpolicy="no-referrer"
+      defer
+    ></script>
+  </head>
+  <body class="bg-[#F8FAFC] text-slate-900 antialiased selection:bg-red-100 selection:text-red-900">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker
+            .register('./sw.js', { scope: './' })
+            .catch(function () {
+              // Abaikan error registrasi SW pada konteks yang tidak mendukung
+            });
+        });
+      }
+    </script>
+  </body>
+</html>

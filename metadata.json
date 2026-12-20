@@ -1,0 +1,6 @@
+{
+  "name": "Hitung Cimol",
+  "description": "Aplikasi perhitungan stok lama, penjualan sekarang via foto ke teks, dan stok tersedia cimol kategori Bojot, Mozza, Ayam, Beef, dan Kuah beserta hitungan Paper Bag.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
