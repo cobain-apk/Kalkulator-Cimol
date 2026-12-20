@@ -335,6 +335,140 @@ function summarizeHtmlErrorBody(htmlText: string): string {
   return stripped.length > 140 ? `${stripped.slice(0, 140)}...` : stripped;
 }
 
+/**
+ * Mengekstrak teks struk dan informasi status/error dari berbagai format respons proxy Gemini:
+ * - Format A: { ok: true, model: '...', data: '...' } atau { ok: true, data: { text: '...', rawText: '...' } }
+ * - Format B: { text: '...', rawText: '...' } atau { rawText: '...' } atau { text: '...' }
+ * - Format C: { ok: false, error: '...', message: '...' }
+ * - Format D: raw string / kandidat Gemini
+ */
+export function extractTextFromGeminiProxyResponse(json: unknown): {
+  rawText?: string;
+  text?: string;
+  error?: string;
+  model?: string;
+  ok?: boolean;
+} {
+  if (!json) return {};
+  if (typeof json === 'string') {
+    const trimmed = json.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        return extractTextFromGeminiProxyResponse(JSON.parse(trimmed));
+      } catch {
+        return {rawText: trimmed, text: trimmed, ok: true};
+      }
+    }
+    return {rawText: trimmed, text: trimmed, ok: true};
+  }
+
+  if (typeof json !== 'object' || json === null) return {};
+
+  const obj = json as Record<string, unknown>;
+  const model = typeof obj.model === 'string' ? obj.model : undefined;
+  const isOkExplicitFalse = obj.ok === false;
+
+  // Jika proxy secara eksplisit mengembalikan { ok: false, ... }
+  if (isOkExplicitFalse) {
+    const errorMsg =
+      (typeof obj.error === 'string' && obj.error.trim()) ||
+      (typeof obj.message === 'string' && obj.message.trim()) ||
+      (typeof obj.data === 'string' && obj.data.trim()) ||
+      (typeof (obj.data as Record<string, unknown> | undefined)?.error === 'string' &&
+        ((obj.data as Record<string, unknown>).error as string).trim()) ||
+      (typeof (obj.data as Record<string, unknown> | undefined)?.message === 'string' &&
+        ((obj.data as Record<string, unknown>).message as string).trim()) ||
+      'Server proxy Gemini mengembalikan status ok: false.';
+    return {ok: false, error: errorMsg, model};
+  }
+
+  let extracted = '';
+
+  // 1. Cek obj.data (format { ok, model, data })
+  if (typeof obj.data === 'string' && obj.data.trim()) {
+    extracted = obj.data.trim();
+  } else if (obj.data && typeof obj.data === 'object') {
+    const d = obj.data as Record<string, unknown>;
+    if (typeof d.rawText === 'string' && d.rawText.trim()) {
+      extracted = d.rawText.trim();
+    } else if (typeof d.text === 'string' && d.text.trim()) {
+      extracted = d.text.trim();
+    } else if (typeof d.content === 'string' && d.content.trim()) {
+      extracted = d.content.trim();
+    } else if (typeof d.result === 'string' && d.result.trim()) {
+      extracted = d.result.trim();
+    }
+  }
+
+  // 2. Cek obj.rawText
+  if (!extracted && typeof obj.rawText === 'string' && obj.rawText.trim()) {
+    extracted = obj.rawText.trim();
+  }
+
+  // 3. Cek obj.text
+  if (!extracted && typeof obj.text === 'string' && obj.text.trim()) {
+    extracted = obj.text.trim();
+  }
+
+  // 4. Cek obj.result
+  if (!extracted && typeof obj.result === 'string' && obj.result.trim()) {
+    extracted = obj.result.trim();
+  } else if (!extracted && obj.result && typeof obj.result === 'object') {
+    const r = obj.result as Record<string, unknown>;
+    if (typeof r.text === 'string' && r.text.trim()) extracted = r.text.trim();
+    else if (typeof r.rawText === 'string' && r.rawText.trim()) extracted = r.rawText.trim();
+  }
+
+  // 5. Cek format raw Gemini candidates: { candidates: [{ content: { parts: [{ text: "..." }] } }] }
+  if (!extracted && Array.isArray(obj.candidates) && obj.candidates.length > 0) {
+    const c0 = obj.candidates[0] as {content?: {parts?: Array<{text?: string}>}} | undefined;
+    const parts = c0?.content?.parts;
+    if (Array.isArray(parts)) {
+      const partTexts = parts
+        .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+        .filter(Boolean);
+      if (partTexts.length > 0) {
+        extracted = partTexts.join('\n').trim();
+      }
+    }
+  }
+
+  // Jika teks berupa JSON markdown/stringified: bongkar jika ada field rawText/text di dalamnya
+  if (extracted && (extracted.startsWith('{') || extracted.startsWith('```json'))) {
+    try {
+      const cleanJson = extracted.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+      const inner = JSON.parse(cleanJson) as Record<string, unknown>;
+      if (inner && typeof inner === 'object') {
+        if (typeof inner.rawText === 'string' && inner.rawText.trim()) {
+          extracted = inner.rawText.trim();
+        } else if (typeof inner.text === 'string' && inner.text.trim()) {
+          extracted = inner.text.trim();
+        }
+      }
+    } catch {
+      // Pertahankan string extracted apa adanya
+    }
+  }
+
+  // Jika tidak ada teks terambil namun terdapat pesan error
+  if (!extracted) {
+    const errCandidate =
+      (typeof obj.error === 'string' && obj.error.trim()) ||
+      (typeof obj.message === 'string' && obj.message.trim());
+    if (errCandidate) {
+      return {ok: false, error: errCandidate, model};
+    }
+  }
+
+  return {
+    ok: obj.ok !== false,
+    rawText: extracted,
+    text: extracted,
+    model,
+    error: typeof obj.error === 'string' ? obj.error : undefined,
+  };
+}
+
 async function normalizeProxyHttpResponse(
   res: Response,
   targetUrl: string,
@@ -344,49 +478,114 @@ async function normalizeProxyHttpResponse(
     Boolean(res.url) && /accounts\.google\.com/i.test(res.url);
 
   if (res.ok) {
-    if (!isAppsScriptExecUrl(targetUrl) && !redirectedToAuth) {
-      return res;
-    }
-    if (contentType && /application\/json/i.test(contentType) && !redirectedToAuth) {
-      return res;
-    }
+    let bodyText = '';
     try {
-      const bodyText = await res.clone().text();
-      const trimmed = bodyText.trim();
-      if (!trimmed || trimmed.startsWith('{') || trimmed.startsWith('[')) {
-        return res;
-      }
-      const isHtml =
-        /text\/html/i.test(contentType) ||
-        /^<(?:!doctype|html|head|body)/i.test(trimmed) ||
-        redirectedToAuth;
-      if (!isHtml) {
-        return res;
-      }
-      const snippet = summarizeHtmlErrorBody(trimmed);
-      const needsAuth =
-        redirectedToAuth ||
-        /memerlukan otorisasi|authorization required|sign in|login|akses ditolak/i.test(
-          `${res.url} ${snippet}`,
-        );
-      const effectiveStatus = needsAuth ? 401 : 502;
-      const reason = needsAuth
-        ? 'Endpoint Apps Script (/exec) mengarahkan ke halaman otorisasi Google. Pastikan Deploy Web App diatur "Who has access: Anyone" (Siapa saja).'
-        : `Endpoint Apps Script (/exec) mengembalikan HTML bukan JSON${snippet ? ` (${snippet})` : ''}.`;
-      return new Response(
-        JSON.stringify({
-          error: `${reason} [Endpoint: ${targetUrl}] [HTTP ${effectiveStatus}]`,
-          status: effectiveStatus,
-          endpoint: targetUrl,
-        }),
-        {
-          status: effectiveStatus,
-          headers: {'Content-Type': 'application/json'},
-        },
-      );
+      bodyText = await res.clone().text();
     } catch {
       return res;
     }
+    const trimmed = bodyText.trim();
+    if (!trimmed) {
+      return new Response(
+        JSON.stringify({
+          error: `Endpoint proxy Gemini ${targetUrl} mengembalikan respons kosong (HTTP ${res.status}).`,
+          status: res.status,
+          endpoint: targetUrl,
+          ok: false,
+        }),
+        {status: 502, headers: {'Content-Type': 'application/json'}},
+      );
+    }
+
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          // Jika proxy mengembalikan status HTTP 200 namun ok === false
+          if (parsed.ok === false) {
+            const err =
+              (typeof parsed.error === 'string' && parsed.error.trim()) ||
+              (typeof parsed.message === 'string' && parsed.message.trim()) ||
+              (typeof parsed.data === 'string' && parsed.data.trim()) ||
+              'Server proxy Gemini mengembalikan status ok: false';
+            const status =
+              typeof parsed.status === 'number' && parsed.status >= 400
+                ? parsed.status
+                : 502;
+            return new Response(
+              JSON.stringify({
+                error: `Error dari server proxy Gemini [${targetUrl}] [HTTP ${status}]: ${err}`,
+                message: err,
+                status,
+                endpoint: targetUrl,
+                ok: false,
+                model: parsed.model,
+              }),
+              {status, headers: {'Content-Type': 'application/json'}},
+            );
+          }
+
+          // Format { ok, model, data } atau { text } atau { rawText }:
+          // pastikan field rawText dan text selalu terisi agar konsumen apa pun membacanya dengan mulus
+          const extracted = extractTextFromGeminiProxyResponse(parsed);
+          if (extracted.rawText && (!parsed.rawText || !parsed.text)) {
+            return new Response(
+              JSON.stringify({
+                ...parsed,
+                rawText: extracted.rawText,
+                text: extracted.rawText,
+                model: parsed.model ?? extracted.model,
+                ok: true,
+              }),
+              {status: res.status, headers: {'Content-Type': 'application/json'}},
+            );
+          }
+        }
+      } catch {
+        // Lanjutkan
+      }
+      return res;
+    }
+
+    const isHtml =
+      /text\/html/i.test(contentType) ||
+      /^<(?:!doctype|html|head|body)/i.test(trimmed) ||
+      redirectedToAuth;
+    if (!isHtml) {
+      // Plain text response dari server proxy: bungkus ke JSON terstandar
+      return new Response(
+        JSON.stringify({
+          rawText: trimmed,
+          text: trimmed,
+          data: trimmed,
+          ok: true,
+        }),
+        {status: res.status, headers: {'Content-Type': 'application/json'}},
+      );
+    }
+
+    const snippet = summarizeHtmlErrorBody(trimmed);
+    const needsAuth =
+      redirectedToAuth ||
+      /memerlukan otorisasi|authorization required|sign in|login|akses ditolak/i.test(
+        `${res.url} ${snippet}`,
+      );
+    const effectiveStatus = needsAuth ? 401 : 502;
+    const reason = needsAuth
+      ? 'Endpoint Apps Script (/exec) mengarahkan ke halaman otorisasi Google. Pastikan Deploy Web App diatur "Who has access: Anyone" (Siapa saja).'
+      : `Endpoint Apps Script (/exec) mengembalikan HTML bukan JSON${snippet ? ` (${snippet})` : ''}.`;
+    return new Response(
+      JSON.stringify({
+        error: `${reason} [Endpoint: ${targetUrl}] [HTTP ${effectiveStatus}]`,
+        status: effectiveStatus,
+        endpoint: targetUrl,
+        ok: false,
+      }),
+      {
+        status: effectiveStatus,
+        headers: {'Content-Type': 'application/json'},
+      },
+    );
   }
 
   // Response non-OK (!res.ok): pastikan jika body bukan JSON tetap membawa status + endpoint URL + ringkasan error
@@ -394,20 +593,30 @@ async function normalizeProxyHttpResponse(
     const bodyText = await res.clone().text();
     const trimmed = bodyText.trim();
     if (trimmed.startsWith('{')) {
-      const parsed = JSON.parse(trimmed) as {error?: string; message?: string} | null;
+      const parsed = JSON.parse(trimmed) as {
+        error?: string;
+        message?: string;
+        ok?: boolean;
+        status?: number;
+      } | null;
       if (parsed && (parsed.error || parsed.message)) {
         return res;
       }
     }
     const snippet = /^</.test(trimmed)
       ? summarizeHtmlErrorBody(trimmed)
-      : trimmed.slice(0, 140);
+      : trimmed.slice(0, 180);
     const statusLabel = res.statusText ? ` ${res.statusText}` : '';
+    const errorMsg = snippet
+      ? `HTTP Error ${res.status}${statusLabel} pada endpoint ${targetUrl} — ${snippet}`
+      : `HTTP Error ${res.status}${statusLabel} pada endpoint ${targetUrl}`;
     return new Response(
       JSON.stringify({
-        error: `HTTP Error ${res.status}${statusLabel} pada endpoint ${targetUrl}${snippet ? ` — ${snippet}` : ''}`,
+        error: errorMsg,
+        message: errorMsg,
         status: res.status,
         endpoint: targetUrl,
+        ok: false,
       }),
       {
         status: res.status,
@@ -566,7 +775,11 @@ export function formatOcrServerError(
   }
 
   if (statusCode !== null && statusCode >= 500 && statusCode <= 599) {
-    return `Endpoint Gemini OCR bermasalah [${displayUrl}] (HTTP ${statusCode}). Coba ulangi beberapa saat lagi atau gunakan tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
+    const brief = rawMsg
+      ? rawMsg.replace(/\s*Data di layar(?: dan localStorage)? tetap aman\.?/gi, '').trim()
+      : '';
+    const detail = brief && !/gagal menghubungi/i.test(brief) ? ` — ${brief}` : '';
+    return `Endpoint Gemini OCR bermasalah [${displayUrl}] (HTTP ${statusCode})${detail}. Coba ulangi beberapa saat lagi atau gunakan tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
   }
 
   if (statusCode !== null) {

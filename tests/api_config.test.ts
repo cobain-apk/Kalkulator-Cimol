@@ -7,6 +7,7 @@ import {
   STORAGE_GEMINI_PROXY_URL_KEY,
   buildProxyFetchInit,
   executeProxyFetch,
+  extractTextFromGeminiProxyResponse,
   formatOcrServerError,
   getMissingGeminiProxyErrorMessage,
   installApiFetchRewrite,
@@ -345,4 +346,95 @@ test('Google Apps Script (/exec) mempertahankan URL utuh, memakai text/plain COR
   assert.match(formattedCors, /HTTP 0/);
   assert.match(formattedCors, /Anyone/i);
   assert.match(formattedCors, /Data di layar tetap aman/);
+});
+
+test('Parser respons proxy Gemini OCR menerima format { ok, model, data } maupun { text, rawText }, dan mempertahankan error asli server', async () => {
+  // 1. Format A: { ok: true, model: '...', data: '...' }
+  const resA = extractTextFromGeminiProxyResponse({
+    ok: true,
+    model: 'gemini-2.5-flash',
+    data: 'CIMOL BOJOT AA - Alun-alun Bekasi\nTotal 10 120.000',
+  });
+  assert.equal(resA.ok, true);
+  assert.equal(resA.model, 'gemini-2.5-flash');
+  assert.equal(resA.rawText, 'CIMOL BOJOT AA - Alun-alun Bekasi\nTotal 10 120.000');
+  assert.equal(resA.text, 'CIMOL BOJOT AA - Alun-alun Bekasi\nTotal 10 120.000');
+
+  // 2. Format A dengan data object: { ok: true, model: '...', data: { text: '...' } }
+  const resAObj = extractTextFromGeminiProxyResponse({
+    ok: true,
+    model: 'gemini-1.5-flash',
+    data: {text: 'CIMOL MOZZA PORSI BESAR 22.000 1 22.000'},
+  });
+  assert.equal(resAObj.ok, true);
+  assert.equal(resAObj.rawText, 'CIMOL MOZZA PORSI BESAR 22.000 1 22.000');
+
+  // 3. Format B: { text: '...', rawText: '...' }
+  const resB = extractTextFromGeminiProxyResponse({
+    text: 'CIMOL AYAM PORSI BESAR',
+    rawText: 'CIMOL AYAM PORSI BESAR',
+  });
+  assert.equal(resB.ok, true);
+  assert.equal(resB.rawText, 'CIMOL AYAM PORSI BESAR');
+
+  // 4. Format B variasi text saja / rawText saja
+  const resBTextOnly = extractTextFromGeminiProxyResponse({text: 'CIMOL BEEF 11.000'});
+  assert.equal(resBTextOnly.rawText, 'CIMOL BEEF 11.000');
+
+  const resBRawOnly = extractTextFromGeminiProxyResponse({rawText: 'CIMOL BOJOT 12.000'});
+  assert.equal(resBRawOnly.rawText, 'CIMOL BOJOT 12.000');
+
+  // 5. Format C: { ok: false, error: '...', model: '...' }
+  const resErr = extractTextFromGeminiProxyResponse({
+    ok: false,
+    error: 'Quota Gemini API terlampaui untuk project ini.',
+    model: 'gemini-2.5-flash',
+  });
+  assert.equal(resErr.ok, false);
+  assert.equal(resErr.error, 'Quota Gemini API terlampaui untuk project ini.');
+  assert.equal(resErr.model, 'gemini-2.5-flash');
+
+  // 6. Normalisasi executeProxyFetch mengubah { ok, model, data } menjadi response dengan rawText
+  const proxyUrl = 'https://my-proxy.example.com/api/ocr-sales';
+  const fetchMockSuccess = async () =>
+    new Response(
+      JSON.stringify({
+        ok: true,
+        model: 'gemini-2.5-flash',
+        data: 'CIMOL BOJOT AA Alun-alun Bekasi\nTotal 1 22.000',
+      }),
+      {status: 200, headers: {'Content-Type': 'application/json'}},
+    );
+  const normalizedSuccess = await executeProxyFetch(proxyUrl, '/api/ocr-sales', {}, fetchMockSuccess);
+  assert.equal(normalizedSuccess.status, 200);
+  const jsonSuccess = (await normalizedSuccess.json()) as {rawText?: string; text?: string; ok?: boolean};
+  assert.equal(jsonSuccess.ok, true);
+  assert.equal(jsonSuccess.rawText, 'CIMOL BOJOT AA Alun-alun Bekasi\nTotal 1 22.000');
+  assert.equal(jsonSuccess.text, 'CIMOL BOJOT AA Alun-alun Bekasi\nTotal 1 22.000');
+
+  // 7. Normalisasi executeProxyFetch mengubah respons { ok: false, error: '...' } menjadi status error dan pesan asli
+  const fetchMockFail = async () =>
+    new Response(
+      JSON.stringify({
+        ok: false,
+        error: 'API Key Gemini invalid atau belum diizinkan',
+        model: 'gemini-2.5-flash',
+      }),
+      {status: 200, headers: {'Content-Type': 'application/json'}},
+    );
+  const normalizedFail = await executeProxyFetch(proxyUrl, '/api/ocr-sales', {}, fetchMockFail);
+  assert.equal(normalizedFail.status, 502);
+  const jsonFail = (await normalizedFail.json()) as {error?: string; ok?: boolean};
+  assert.equal(jsonFail.ok, false);
+  assert.match(jsonFail.error ?? '', /API Key Gemini invalid/);
+
+  // 8. formatOcrServerError menampilkan pesan error asli server (bukan sekadar kosong)
+  const formatted502 = formatOcrServerError(
+    new Error('Resource has been exhausted (e.g. check quota)'),
+    'Gagal membaca foto',
+    proxyUrl,
+  );
+  assert.match(formatted502, /Resource has been exhausted/);
+  assert.match(formatted502, /my-proxy\.example\.com/);
+  assert.match(formatted502, /Data di layar tetap aman/);
 });

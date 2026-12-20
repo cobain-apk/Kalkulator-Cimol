@@ -57,6 +57,7 @@ import type {HybridOcrSource} from '../ocr/ocrContract';
 import {getApiKeysPayload} from '../utils/apiKeys';
 import {
   executeProxyFetch,
+  extractTextFromGeminiProxyResponse,
   formatOcrServerError,
   getMissingGeminiProxyErrorMessage,
   isOnlineGeminiEndpointAvailable,
@@ -540,23 +541,46 @@ export function SalesPhotoOcrPanel({
           formatOcrServerError(fetchErr, 'Gagal menghubungi server OCR PDF.', targetUrl),
         );
       }
-      const data = (await response.json().catch(() => null)) as {
-        rawText?: string;
-        error?: string;
-        message?: string;
-      } | null;
-      if (!response.ok) {
+      const responseText = await response.text().catch(() => '');
+      let jsonPayload: unknown = null;
+      if (responseText) {
+        try {
+          jsonPayload = JSON.parse(responseText);
+        } catch {
+          jsonPayload = null;
+        }
+      }
+      const parsed = extractTextFromGeminiProxyResponse(jsonPayload ?? responseText);
+      if (!response.ok || parsed.ok === false) {
+        const rawSnippet = responseText
+          ? responseText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)
+          : '';
+        const errObj = jsonPayload as Record<string, unknown> | null;
+        const serverError =
+          parsed.error ||
+          (typeof errObj?.error === 'string' && errObj.error.trim()) ||
+          (typeof errObj?.message === 'string' && errObj.message.trim()) ||
+          rawSnippet ||
+          response.status ||
+          `HTTP Error ${response.status}`;
         throw new Error(
           formatOcrServerError(
-            data?.error || data?.message || response.status,
+            serverError,
             `HTTP Error ${response.status} saat membaca PDF di server.`,
             targetUrl,
           ),
         );
       }
-      const rawText = (data?.rawText ?? '').trim();
+      const rawText = (parsed.rawText ?? '').trim();
       if (!rawText) {
-        throw new Error('Hasil pembacaan PDF kosong dari server.');
+        const modelLabel = parsed.model ? ` (Model: ${parsed.model})` : '';
+        throw new Error(
+          formatOcrServerError(
+            `Hasil pembacaan PDF kosong dari server proxy Gemini${modelLabel} [HTTP ${response.status}].`,
+            'Hasil pembacaan PDF kosong dari server.',
+            targetUrl,
+          ),
+        );
       }
       return {rawText, engine: 'online' as const};
     })();

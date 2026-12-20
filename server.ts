@@ -1449,14 +1449,25 @@ async function startServer() {
         res.status(422).json({error: 'Teks penjualan tidak terbaca dari foto. Pastikan foto struk terang, tajam, dan tidak terpotong.'});
         return;
       }
-      res.json({rawText});
+      res.json({
+        ok: true,
+        model: PRIMARY_MODEL,
+        data: rawText,
+        rawText,
+        text: rawText,
+      });
     } catch (error) {
       const {statusCode, message} = formatGeminiUserError(
         error,
         'Gagal membaca foto penjualan. Periksa koneksi atau API key Gemini.',
       );
       console.warn(`OCR sales warning (${statusCode}): ${message}`);
-      res.status(statusCode).json({error: message});
+      res.status(statusCode).json({
+        ok: false,
+        error: message,
+        message,
+        status: statusCode,
+      });
     }
   });
 

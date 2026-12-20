@@ -1,6 +1,7 @@
 // @LOCKED-MODULE: DO NOT MODIFY, MERGE, OR REFACTOR THIS FILE.
 // FORBIDDEN IMPORTS: tesseract.js
 import {getApiKeysPayload} from '../utils/apiKeys';
+import {extractTextFromGeminiProxyResponse} from '../utils/apiConfig';
 import type {OcrResult} from './ocrContract';
 
 export interface PrepareImageOptions {
@@ -269,23 +270,47 @@ export async function runOnlineAiOcr(file: File): Promise<OcrResult> {
     }),
   });
 
-  const data = (await response.json().catch(() => null)) as {
-    rawText?: string;
-    error?: string;
-    message?: string;
-  } | null;
-
-  if (!response.ok) {
-    const errorMsg =
-      data?.error ||
-      data?.message ||
-      `HTTP Error ${response.status} saat membaca foto di server.`;
-    throw new Error(errorMsg);
+  const responseText = await response.text().catch(() => '');
+  let jsonPayload: unknown = null;
+  if (responseText) {
+    try {
+      jsonPayload = JSON.parse(responseText);
+    } catch {
+      jsonPayload = null;
+    }
   }
 
-  const rawText = (data?.rawText ?? '').trim();
+  const parsed = extractTextFromGeminiProxyResponse(jsonPayload ?? responseText);
+
+  if (!response.ok || parsed.ok === false) {
+    const rawSnippet = responseText
+      ? responseText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)
+      : '';
+    const errObj = jsonPayload as Record<string, unknown> | null;
+    const serverError =
+      parsed.error ||
+      (typeof errObj?.error === 'string' && errObj.error.trim()) ||
+      (typeof errObj?.message === 'string' && errObj.message.trim()) ||
+      rawSnippet ||
+      response.statusText ||
+      `HTTP Error ${response.status}`;
+
+    const modelLabel = parsed.model ? ` (Model: ${parsed.model})` : '';
+    throw new Error(`[HTTP ${response.status}] ${serverError}${modelLabel}`);
+  }
+
+  const rawText = (parsed.rawText ?? '').trim();
   if (!rawText) {
-    throw new Error('Hasil pembacaan Online AI kosong dari server.');
+    const modelLabel = parsed.model ? ` (Model: ${parsed.model})` : '';
+    const errObj = jsonPayload as Record<string, unknown> | null;
+    const detail =
+      parsed.error ||
+      (typeof errObj?.error === 'string' && errObj.error.trim()) ||
+      (typeof errObj?.message === 'string' && errObj.message.trim()) ||
+      (responseText ? `respons: ${responseText.slice(0, 100)}` : 'respons server kosong');
+    throw new Error(
+      `Hasil pembacaan Online AI kosong dari server proxy Gemini${modelLabel} [HTTP ${response.status}] — ${detail}.`,
+    );
   }
 
   return {rawText, engine: 'online'};
