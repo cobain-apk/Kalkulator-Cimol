@@ -459,3 +459,22 @@ test('Parser respons proxy Gemini OCR menerima format { ok, model, data } maupun
   assert.match(formatted502, /my-proxy\.example\.com/);
   assert.match(formatted502, /Data di layar tetap aman/);
 });
+
+test('Bagian 2. Penjualan: Panduan multi-kolom dihapus & panel Hasil Teks foto auto-hide / collapsed default', () => {
+  const panelSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/SalesPhotoOcrPanel.tsx'),
+    'utf8',
+  );
+
+  // 1. Blok panduan foto struk multi-kolom telah dihapus
+  assert.doesNotMatch(panelSource, /Panduan Foto Struk Multi-Kolom/);
+  assert.doesNotMatch(panelSource, /showMultiColGuide/);
+
+  // 2. isOcrTextOpen default false (collapsed) & tidak auto-open saat scan atau ada teks
+  assert.match(panelSource, /const\s*\[isOcrTextOpen,\s*setIsOcrTextOpen\]\s*=\s*useState\(false\);/);
+  assert.doesNotMatch(panelSource, /setIsOcrTextOpen\(true\)/);
+
+  // 3. Header accordion Hasil Teks dari Foto tetap tersedia untuk dibuka manual
+  assert.match(panelSource, /Hasil Teks dari Foto \(Bisa Diedit\)/);
+  assert.match(panelSource, /onClick=\{\(\)\s*=>\s*setIsOcrTextOpen\(\(prev\)\s*=>\s*!prev\)\}/);
+});

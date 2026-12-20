@@ -193,9 +193,8 @@ export function SalesPhotoOcrPanel({
   const [syncToast, setSyncToast] = useState<string | null>(null);
   const [noItemsWarning, setNoItemsWarning] = useState(false);
   const [syncGuardWarnings, setSyncGuardWarnings] = useState<string[]>([]);
-  const [isOcrTextOpen, setIsOcrTextOpen] = useState(Boolean(ocrText.trim()));
+  const [isOcrTextOpen, setIsOcrTextOpen] = useState(false);
   const [showStripPreview, setShowStripPreview] = useState(false);
-  const [showMultiColGuide, setShowMultiColGuide] = useState(false);
   const [isItemImpactsOpen, setIsItemImpactsOpen] = useState(false);
   const [lastOcrSource, setLastOcrSource] = useState<'online' | 'offline' | null>(null);
   const [lastSyncedText, setLastSyncedText] = useState<string>(ocrText);
@@ -271,13 +270,8 @@ export function SalesPhotoOcrPanel({
   const isBusy = isPreparingFiles || isScanningOcr || analyzingCount > 0;
   const isDirty = ocrText.trim() !== lastSyncedText.trim();
 
-  const prevHadOcrTextRef = useRef<boolean>(Boolean(ocrText.trim()));
   useEffect(() => {
     const hasText = Boolean(ocrText.trim());
-    if (hasText && !prevHadOcrTextRef.current) {
-      setIsOcrTextOpen(true);
-    }
-    prevHadOcrTextRef.current = hasText;
 
     if (!hasText && photos.length === 0) {
       setSyncedHeaderMeta(null);
@@ -787,11 +781,10 @@ export function SalesPhotoOcrPanel({
         setPhotos(applyDone);
         setLastOcrSource(doneEntry.source);
 
-        // Segera tampilkan dan sinkronkan hasil teks begitu 1 foto selesai (tanpa menunggu antrean sisa)
+        // Segera sinkronkan hasil teks begitu 1 foto selesai (accordion teks tetap tertutup/collapsed)
         const stepCombinedText = buildCombinedOcrText(stepPhotos);
         if (stepCombinedText) {
           onOcrTextChange(stepCombinedText);
-          setIsOcrTextOpen(true);
           syncReceiptText(stepCombinedText);
         }
       } catch (err) {
@@ -900,10 +893,10 @@ export function SalesPhotoOcrPanel({
 
       if (completedMap.size > 0) {
         // Gabungkan teks seluruh foto lalu kirim ke pintu tunggal syncReceiptText(combinedText)
+        setIsOcrTextOpen(false);
         const combinedText = buildCombinedOcrText(updatedPhotos);
         if (combinedText) {
           onOcrTextChange(combinedText);
-          setIsOcrTextOpen(true);
           const stillAnalyzing = updatedPhotos.some((p) => p.status === 'analyzing');
           const usedOffline = sourcesUsed.includes('offline');
           const totalStrips = Array.from(completedMap.values()).reduce(
@@ -1202,6 +1195,7 @@ export function SalesPhotoOcrPanel({
     if (isBusy || isScanningRef.current || isPreparingRef.current) return;
     setErrorMsg(null);
     if (ocrText.trim()) {
+      setIsOcrTextOpen(false);
       const {foundItemsCount, hasPayments, syncSuccess} = syncReceiptText(ocrText);
       if (syncSuccess) {
         if (foundItemsCount > 0 && hasPayments) {
@@ -1429,60 +1423,6 @@ export function SalesPhotoOcrPanel({
         </button>
       </div>
 
-      {/* Panduan Foto Struk Multi-Kolom (Item, Modifier/Level/Toping, Summary Pembayaran) */}
-      <div className="rounded-xl bg-slate-50/90 border border-slate-200/80 overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setShowMultiColGuide((prev) => !prev)}
-          aria-expanded={showMultiColGuide}
-          className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-slate-100/70 transition-colors"
-        >
-          <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 min-w-0">
-            <Info className="w-3.5 h-3.5 text-red-600 shrink-0" />
-            <span className="truncate">
-              Panduan Foto Struk Multi-Kolom (Item · Modifier · Summary)
-            </span>
-          </span>
-          {showMultiColGuide ? (
-            <ChevronUp className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-          ) : (
-            <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-          )}
-        </button>
-        {showMultiColGuide && (
-          <div className="px-3 pb-2.5 pt-0.5 text-[11px] text-slate-600 space-y-1.5 border-t border-slate-200/60">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1.5">
-              <div className="p-2 rounded-lg bg-white border border-slate-200/80">
-                <p className="font-bold text-slate-900">1. Kolom Item (Kiri)</p>
-                <p className="text-[10.5px] leading-snug mt-0.5">
-                  Nama outlet (<code className="font-mono-num">CIMOL BOJOT AA ...</code>), blok{' '}
-                  <code className="font-mono-num">Category:</code>, hingga total porsi.
-                </p>
-              </div>
-              <div className="p-2 rounded-lg bg-white border border-slate-200/80">
-                <p className="font-bold text-slate-900">2. Kolom Modifier (Tengah)</p>
-                <p className="text-[10.5px] leading-snug mt-0.5">
-                  Bagian <code className="font-mono-num">---MODIFIER---</code> (bumbu, level pedas,
-                  toping) dipisah otomatis agar tidak menggandakan qty.
-                </p>
-              </div>
-              <div className="p-2 rounded-lg bg-white border border-slate-200/80">
-                <p className="font-bold text-slate-900">3. Kolom Summary (Kanan)</p>
-                <p className="text-[10.5px] leading-snug mt-0.5">
-                  <code className="font-mono-num">SUMMARY SALES</code>,{' '}
-                  <code className="font-mono-num">METHOD OF PAYMENT</code> (Cash, QR BCA), &amp; Total
-                  Qty.
-                </p>
-              </div>
-            </div>
-            <p className="text-[10.5px] text-slate-500 leading-snug">
-              Tips: Luruskan posisi kertas &amp; beri jarak antar potongan jika difoto sekaligus,
-              atau foto tiap kolom terpisah lalu unggah bersamaan lewat <strong>Kamera Bawaan</strong>{' '}
-              / <strong>Pilih Galeri</strong>.
-            </p>
-          </div>
-        )}
-      </div>
 
       {/* Uploaded thumbnails (if any) */}
       {photos.length > 0 && (
