@@ -7,6 +7,7 @@ import {
   parseRupiahTokenToInt,
 } from './paymentOcrParser';
 import {ensurePreparedSalesOcrFile} from './salesOcrCanvas';
+import {resolveTesseractAssetBase} from './apiConfig';
 
 export interface CropRect {
   left: number;
@@ -52,11 +53,11 @@ let paymentWorkerQueue: Promise<unknown> = Promise.resolve();
 
 function enqueuePaymentOcrTask<T>(task: (worker: Tesseract.Worker) => Promise<T>): Promise<T> {
   const run = async (): Promise<T> => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const tesseractBase = resolveTesseractAssetBase();
     const worker = await createWorker('eng', 1, {
-      workerPath: `${origin}/tesseract/worker.min.js`,
-      corePath: `${origin}/tesseract`,
-      langPath: `${origin}/tesseract`,
+      workerPath: `${tesseractBase}/worker.min.js`,
+      corePath: tesseractBase,
+      langPath: tesseractBase,
       workerBlobURL: false,
     });
     try {

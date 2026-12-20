@@ -34,7 +34,6 @@ import {
 import {
   formatOutletDisplayLabel,
   formatShiftDateIndonesia,
-  isLegacySeededOutletOrPetugas,
   parseReceiptFromText,
 } from '../utils/receiptParser';
 
@@ -56,7 +55,10 @@ import {resetPhotoScanItemsForModeSwitch} from '../ocr/ocrContract';
 import {routeOcr} from '../ocr/ocrRouter';
 import type {HybridOcrSource} from '../ocr/ocrContract';
 import {getApiKeysPayload} from '../utils/apiKeys';
-import {formatOcrServerError, resolveApiUrl} from '../utils/apiConfig';
+import {
+  formatOcrServerError,
+  resolveApiUrl,
+} from '../utils/apiConfig';
 import type {
   DetectedPayments,
   KuahVariantKey,
@@ -189,6 +191,7 @@ export function SalesPhotoOcrPanel({
   const [syncGuardWarnings, setSyncGuardWarnings] = useState<string[]>([]);
   const [isOcrTextOpen, setIsOcrTextOpen] = useState(Boolean(ocrText.trim()));
   const [showStripPreview, setShowStripPreview] = useState(false);
+  const [showMultiColGuide, setShowMultiColGuide] = useState(false);
   const [isItemImpactsOpen, setIsItemImpactsOpen] = useState(false);
   const [lastOcrSource, setLastOcrSource] = useState<'online' | 'offline' | null>(null);
   const [lastSyncedText, setLastSyncedText] = useState<string>(ocrText);
@@ -564,10 +567,16 @@ export function SalesPhotoOcrPanel({
    * - Mode Offline: Tesseract offline langsung tanpa antrean ganda.
    * - Hasil teks langsung diisikan dan disinkronkan segera setelah tiap foto selesai.
    */
-  const runOcrBatch = async (rawTargetItems: PhotoScanItem[]) => {
+  const runOcrBatch = async (
+    rawTargetItems: PhotoScanItem[],
+    options?: {forceLocalOnce?: boolean},
+  ) => {
     if (isScanningRef.current || isPreparingRef.current) {
       return;
     }
+
+    const forceLocalOnce = Boolean(options?.forceLocalOnce);
+    const useOfflineEngine = forceLocalOnce || ocrMode === 'offline';
 
     const seenTargetIds = new Set<string>();
     const currentById = new Map(photosRef.current.map((p) => [p.id, p]));
@@ -619,10 +628,10 @@ export function SalesPhotoOcrPanel({
         err,
         'Gagal membaca foto lewat jalur Online.',
       );
-      if (/(?:ulangi|foto ulang|tetap aman)/i.test(formatted)) {
+      if (/(?:ulangi|foto ulang|tetap aman|coba ocr lokal)/i.test(formatted)) {
         return formatted;
       }
-      return `${formatted} Tekan "Ulangi" atau foto ulang bagian struk agar lebih jelas.`;
+      return `${formatted} Tekan "Ulangi" atau gunakan tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
     };
 
     const processSingleItem = async (item: PhotoScanItem) => {
@@ -636,13 +645,18 @@ export function SalesPhotoOcrPanel({
         let ocrRes: {rawText: string; engine: 'online' | 'offline'};
 
         if (isPdf) {
-          if (ocrMode === 'online') {
+          if (!useOfflineEngine) {
+            if (typeof navigator !== 'undefined' && !navigator.onLine) {
+              throw new Error(
+                'Koneksi internet diperlukan untuk OCR PDF online. Hubungkan internet lalu tekan "Ulangi", atau klik tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.',
+              );
+            }
             ocrRes = await runPdfOcrOnline(item.dataUrl, OCR_PHOTO_TIMEOUT_MS);
           } else {
             const pdfText = await runWithTimeout(
               extractOfflinePdfTextFromDataUrl(item.dataUrl),
               OCR_PHOTO_TIMEOUT_MS,
-              'Waktu membaca PDF secara offline habis.',
+              'Waktu membaca PDF secara lokal habis.',
             );
             ocrRes = {rawText: pdfText, engine: 'offline'};
           }
@@ -671,17 +685,17 @@ export function SalesPhotoOcrPanel({
           const isBrowserOnline =
             typeof navigator === 'undefined' || navigator.onLine;
 
-          if (ocrMode === 'online') {
+          if (!useOfflineEngine) {
             if (!isBrowserOnline) {
               throw new Error(
-                'Koneksi internet diperlukan untuk OCR online. Sambungkan internet lalu tekan "Ulangi", atau beralih ke mode Offline di header.',
+                'Koneksi internet diperlukan untuk OCR online. Hubungkan internet lalu tekan "Ulangi", atau klik tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.',
               );
             }
             try {
               ocrRes = await runWithTimeout(
                 routeOcr(file, 'online'),
                 OCR_PHOTO_TIMEOUT_MS,
-                'Proses baca Online terlalu lambat (melebihi 65 detik). Tekan "Ulangi" atau foto ulang bagian struk agar lebih jelas.',
+                'Proses baca Online terlalu lambat (melebihi 65 detik).',
               );
             } catch (onlineErr) {
               throw new Error(formatOnlineFailureMessage(onlineErr));
@@ -774,7 +788,7 @@ export function SalesPhotoOcrPanel({
 
     try {
       const canRunParallelOnline =
-        ocrMode === 'online' &&
+        !useOfflineEngine &&
         (typeof navigator === 'undefined' || navigator.onLine) &&
         targetItems.length > 1;
       const concurrency = canRunParallelOnline ? Math.min(2, targetItems.length) : 1;
@@ -1112,13 +1126,6 @@ export function SalesPhotoOcrPanel({
     setErrorMsg(null);
     setNoItemsWarning(false);
 
-    if (ocrMode === 'online' && typeof navigator !== 'undefined' && !navigator.onLine) {
-      setErrorMsg(
-        'Koneksi internet diperlukan untuk OCR online. Sambungkan internet lalu coba lagi, atau beralih ke mode Offline di header.',
-      );
-      return;
-    }
-
     const pending = photosRef.current.filter((p) => !isPhotoScannedValid(p));
     if (pending.length === 0) return;
 
@@ -1137,7 +1144,7 @@ export function SalesPhotoOcrPanel({
   };
 
   const handleClearPhotos = () => {
-    if (isBusy || isScanningRef.current || isPreparingRef.current) return;
+    if (isBusy || isPreparingRef.current || isScanningRef.current) return;
     setErrorMsg(null);
     setSyncToast(null);
     setNoItemsWarning(false);
@@ -1260,24 +1267,20 @@ export function SalesPhotoOcrPanel({
     : '';
 
   const manualOutletLabel = useMemo(() => {
-    if (!hasScannedReceipt || receiptOutletLabel) return '';
-    if (savedOutletName?.trim() && !isLegacySeededOutletOrPetugas(savedOutletName)) {
+    if (receiptOutletLabel) return '';
+    if (savedOutletName?.trim()) {
       return formatOutletDisplayLabel(savedOutletName.trim());
     }
     try {
       const stored = localStorage.getItem(SAVED_OUTLET_STORAGE_KEY);
       if (stored?.trim()) {
-        if (isLegacySeededOutletOrPetugas(stored)) {
-          localStorage.removeItem(SAVED_OUTLET_STORAGE_KEY);
-          return '';
-        }
         return formatOutletDisplayLabel(stored.trim());
       }
       return '';
     } catch {
       return '';
     }
-  }, [hasScannedReceipt, receiptOutletLabel, savedOutletName]);
+  }, [receiptOutletLabel, savedOutletName]);
 
   const outletSourceKind: 'receipt' | 'manual' | 'empty' = receiptOutletLabel
     ? 'receipt'
@@ -1388,6 +1391,61 @@ export function SalesPhotoOcrPanel({
           <ImagePlus className="w-4 h-4 shrink-0" />
           <span>Pilih Galeri</span>
         </button>
+      </div>
+
+      {/* Panduan Foto Struk Multi-Kolom (Item, Modifier/Level/Toping, Summary Pembayaran) */}
+      <div className="rounded-xl bg-slate-50/90 border border-slate-200/80 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowMultiColGuide((prev) => !prev)}
+          aria-expanded={showMultiColGuide}
+          className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-slate-100/70 transition-colors"
+        >
+          <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 min-w-0">
+            <Info className="w-3.5 h-3.5 text-red-600 shrink-0" />
+            <span className="truncate">
+              Panduan Foto Struk Multi-Kolom (Item · Modifier · Summary)
+            </span>
+          </span>
+          {showMultiColGuide ? (
+            <ChevronUp className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          ) : (
+            <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          )}
+        </button>
+        {showMultiColGuide && (
+          <div className="px-3 pb-2.5 pt-0.5 text-[11px] text-slate-600 space-y-1.5 border-t border-slate-200/60">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1.5">
+              <div className="p-2 rounded-lg bg-white border border-slate-200/80">
+                <p className="font-bold text-slate-900">1. Kolom Item (Kiri)</p>
+                <p className="text-[10.5px] leading-snug mt-0.5">
+                  Nama outlet (<code className="font-mono-num">CIMOL BOJOT AA ...</code>), blok{' '}
+                  <code className="font-mono-num">Category:</code>, hingga total porsi.
+                </p>
+              </div>
+              <div className="p-2 rounded-lg bg-white border border-slate-200/80">
+                <p className="font-bold text-slate-900">2. Kolom Modifier (Tengah)</p>
+                <p className="text-[10.5px] leading-snug mt-0.5">
+                  Bagian <code className="font-mono-num">---MODIFIER---</code> (bumbu, level pedas,
+                  toping) dipisah otomatis agar tidak menggandakan qty.
+                </p>
+              </div>
+              <div className="p-2 rounded-lg bg-white border border-slate-200/80">
+                <p className="font-bold text-slate-900">3. Kolom Summary (Kanan)</p>
+                <p className="text-[10.5px] leading-snug mt-0.5">
+                  <code className="font-mono-num">SUMMARY SALES</code>,{' '}
+                  <code className="font-mono-num">METHOD OF PAYMENT</code> (Cash, QR BCA), &amp; Total
+                  Qty.
+                </p>
+              </div>
+            </div>
+            <p className="text-[10.5px] text-slate-500 leading-snug">
+              Tips: Luruskan posisi kertas &amp; beri jarak antar potongan jika difoto sekaligus,
+              atau foto tiap kolom terpisah lalu unggah bersamaan lewat <strong>Kamera Bawaan</strong>{' '}
+              / <strong>Pilih Galeri</strong>.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Uploaded thumbnails (if any) */}
@@ -1519,18 +1577,40 @@ export function SalesPhotoOcrPanel({
         </div>
       )}
 
-      {/* Error / Status Alert tepat di area foto agar segera terlihat */}
+      {/* Error / Status Alert tepat di area foto + tombol manual terpisah untuk OCR lokal */}
       {(errorMsg || errorCount > 0) && !isBusy && (
         <div
           role="alert"
-          className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 flex items-start gap-2 text-xs leading-snug"
+          className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 space-y-2 text-xs leading-snug"
         >
-          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-600" />
-          <span>
-            {errorMsg ||
-              photos.find((p) => p.status === 'error')?.error ||
-              'Sebagian foto gagal dibaca. Tekan "Ulangi" atau foto ulang bagian struk agar lebih jelas.'}
-          </span>
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-600" />
+            <span className="flex-1">
+              {errorMsg ||
+                photos.find((p) => p.status === 'error')?.error ||
+                'Sebagian foto gagal dibaca. Tekan "Ulangi" atau foto ulang bagian struk agar lebih jelas.'}
+            </span>
+          </div>
+          {ocrMode === 'online' && photos.some((p) => !isPhotoScannedValid(p)) && (
+            <div className="flex flex-wrap items-center gap-2 pl-6">
+              <button
+                type="button"
+                onClick={() =>
+                  void runOcrBatch(
+                    photosRef.current.filter((p) => !isPhotoScannedValid(p)),
+                    {forceLocalOnce: true},
+                  )
+                }
+                className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-900 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <ScanLine className="w-3.5 h-3.5 text-amber-700" />
+                <span>Coba OCR Lokal (Tesseract)</span>
+              </button>
+              <span className="text-[11px] text-red-700/80">
+                Opsional: baca manual di perangkat tanpa pindah mode otomatis.
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -1603,11 +1683,7 @@ export function SalesPhotoOcrPanel({
               <MapPin className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-1">
                 <span className="text-slate-500 font-medium">Outlet / Daerah:</span>
-                <span
-                  className={`font-bold ${
-                    outletSourceKind === 'empty' ? 'text-slate-400 italic' : 'text-slate-900'
-                  }`}
-                >
+                <span className={displayOutletLabel ? 'font-bold text-slate-900' : 'text-slate-400 italic'}>
                   {displayOutletLabel || 'Outlet belum diisi'}
                 </span>
                 {outletSourceKind === 'receipt' && (
@@ -1617,7 +1693,7 @@ export function SalesPhotoOcrPanel({
                 )}
                 {outletSourceKind === 'manual' && (
                   <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold whitespace-nowrap">
-                    Outlet Manual
+                    Outlet Tersimpan
                   </span>
                 )}
               </div>

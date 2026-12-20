@@ -197,9 +197,8 @@ export function extractBranchRegionName(rawOutlet?: string | null): string | nul
   return toTitleCaseBranch(sanitized);
 }
 
-export function isLegacySeededOutletOrPetugas(value?: string | null): boolean {
-  if (!value || !value.trim()) return false;
-  return /(?:alun\s*-?\s*alun\s*bekasi|achmad\s*hidayat\s*jasir)/i.test(value);
+export function isLegacySeededOutletOrPetugas(_value?: string | null): boolean {
+  return false;
 }
 
 export function formatOutletDisplayLabel(rawOutlet?: string | null): string {

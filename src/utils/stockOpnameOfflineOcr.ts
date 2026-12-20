@@ -1,5 +1,6 @@
-import {PSM, createWorker} from 'tesseract.js';
+import {createWorker, PSM} from 'tesseract.js';
 import type Tesseract from 'tesseract.js';
+import {resolveTesseractAssetBase} from './apiConfig';
 import type {
   ImportedSoImagePayload,
   ImportedSoImageRowInput,
@@ -1750,11 +1751,11 @@ export async function scanStockOpnameImageOffline(
     invertCanvasColors(headerCanvas);
   }
 
-  const origin = window.location.origin;
+  const tesseractBase = resolveTesseractAssetBase();
   const worker = await createWorker('eng', 1, {
-    workerPath: `${origin}/tesseract/worker.min.js`,
-    corePath: `${origin}/tesseract`,
-    langPath: `${origin}/tesseract`,
+    workerPath: `${tesseractBase}/worker.min.js`,
+    corePath: tesseractBase,
+    langPath: tesseractBase,
     workerBlobURL: false,
   });
 

@@ -3,6 +3,7 @@
 import {PSM, createWorker} from 'tesseract.js';
 import type Tesseract from 'tesseract.js';
 import type {OcrResult} from './ocrContract';
+import {resolveTesseractAssetBase} from '../utils/apiConfig';
 
 const MAX_CANVAS_DIM = 8192;
 const MAX_CANVAS_PIXELS = 16_000_000;
@@ -18,11 +19,11 @@ async function acquireSalesTesseractWorker(): Promise<Tesseract.Worker> {
     return singletonWorker;
   }
   if (!singletonWorkerPromise) {
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const tesseractBase = resolveTesseractAssetBase();
     singletonWorkerPromise = createWorker('eng', 1, {
-      workerPath: `${origin}/tesseract/worker.min.js`,
-      corePath: `${origin}/tesseract`,
-      langPath: `${origin}/tesseract`,
+      workerPath: `${tesseractBase}/worker.min.js`,
+      corePath: tesseractBase,
+      langPath: tesseractBase,
       workerBlobURL: false,
     })
       .then((worker) => {

@@ -117,6 +117,8 @@ const STORAGE_PRICES_KEY = 'hitung_cimol_prices_v2';
 const STORAGE_ACTIVE_SO_ID_KEY = 'hitung_cimol_active_so_id_v1';
 const STORAGE_OCR_MODE_KEY = 'hitung_cimol_ocr_mode_v1';
 const STORAGE_OCR_MODE_EXPLICIT_KEY = 'hitung_cimol_ocr_mode_user_v1';
+const STORAGE_SAVED_OUTLET_KEY = 'hitung_cimol_so_saved_outlet_v1';
+const STORAGE_SAVED_PETUGAS_KEY = 'hitung_cimol_so_saved_petugas_v1';
 
 const EMPTY_MANUAL_FLAGS: Record<CimolCategoryKey, boolean> = {
   bojot: false,
@@ -171,11 +173,12 @@ function loadJson<T>(key: string, fallback: T): T {
   }
 }
 
-function isAutoSeededPetugasValue(value?: string | null): boolean {
-  if (!value || !value.trim()) return false;
-  return /^(?:jas[i1l]r\s*14|achmad\s*hidayat\s*jasir|nama\s*petugas)$/i.test(
-    value.trim(),
-  );
+function loadStoredPetugas(): string {
+  try {
+    return localStorage.getItem(STORAGE_SAVED_PETUGAS_KEY)?.trim() || '';
+  } catch {
+    return '';
+  }
 }
 
 function normalizeStock(
@@ -232,9 +235,7 @@ function computeInitialBootstrap() {
       return null;
     }
   })();
-  const initialRecords = loadJson<CalculationRecord[]>(STORAGE_HISTORY_KEY, []).map((item) =>
-    isAutoSeededPetugasValue(item.petugasSo) ? {...item, petugasSo: ''} : item,
-  );
+  const initialRecords = loadJson<CalculationRecord[]>(STORAGE_HISTORY_KEY, []);
   const hasSavedActiveSo = Boolean(
     savedActiveSoId && initialRecords.some((item) => item.id === savedActiveSoId),
   );
@@ -686,12 +687,16 @@ export default function App() {
     const saved = initialDraft.outletName?.trim() || '';
     if (saved) return saved;
     try {
-      return localStorage.getItem('hitung_cimol_so_saved_outlet_v1')?.trim() || '';
+      return localStorage.getItem(STORAGE_SAVED_OUTLET_KEY)?.trim() || '';
     } catch {
       return '';
     }
   });
-  const [operatorName, setOperatorName] = useState<string>('');
+  const [operatorName, setOperatorName] = useState<string>(() => {
+    const fromDraft = typeof initialDraft.operatorName === 'string' ? initialDraft.operatorName.trim() : '';
+    if (fromDraft) return fromDraft;
+    return loadStoredPetugas();
+  });
   const [shiftTimeRange, setShiftTimeRange] = useState<string>(() => {
     if (initialDraft.shiftTimeRange?.trim()) return initialDraft.shiftTimeRange.trim();
     return initialHeaderMeta?.shiftTimeRange ?? '';
@@ -780,10 +785,7 @@ export default function App() {
       if (explicit && (saved === 'online' || saved === 'offline')) {
         return saved;
       }
-      if (saved === 'online') {
-        return 'online';
-      }
-      return typeof navigator === 'undefined' || navigator.onLine ? 'online' : 'offline';
+      return 'online';
     } catch {
       return 'online';
     }
@@ -827,37 +829,29 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.removeItem('hitung_cimol_so_saved_petugas_v1');
-      if (savedActiveSoId) {
-        const draftKey = getSoDraftStorageKey(savedActiveSoId);
-        const rawSoDraft = localStorage.getItem(draftKey);
-        if (rawSoDraft) {
-          const parsedSoDraft = JSON.parse(rawSoDraft) as {petugasSo?: unknown};
-          if (
-            typeof parsedSoDraft.petugasSo === 'string' &&
-            isAutoSeededPetugasValue(parsedSoDraft.petugasSo)
-          ) {
-            parsedSoDraft.petugasSo = '';
-            localStorage.setItem(draftKey, JSON.stringify(parsedSoDraft));
-          }
-        }
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    try {
       const cleanOutlet = outletName.trim();
       if (cleanOutlet) {
-        localStorage.setItem('hitung_cimol_so_saved_outlet_v1', cleanOutlet);
+        localStorage.setItem(STORAGE_SAVED_OUTLET_KEY, cleanOutlet);
+      } else {
+        localStorage.removeItem(STORAGE_SAVED_OUTLET_KEY);
       }
     } catch {
       // Ignore storage errors
     }
   }, [outletName]);
+
+  useEffect(() => {
+    try {
+      const cleanPetugas = operatorName.trim();
+      if (cleanPetugas) {
+        localStorage.setItem(STORAGE_SAVED_PETUGAS_KEY, cleanPetugas);
+      } else {
+        localStorage.removeItem(STORAGE_SAVED_PETUGAS_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [operatorName]);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -1619,9 +1613,8 @@ export default function App() {
       setOutletName(resolvedOutlet);
     } else if (allowResetOnEmpty) {
       setOutletName('');
-    }
-    if (allowResetOnEmpty) {
-      setOperatorName('');
+    } else {
+      setOutletName((prev) => prev.trim());
     }
     if (resolvedTimeRange) {
       setShiftTimeRange(resolvedTimeRange);
@@ -2285,12 +2278,8 @@ export default function App() {
     setStockOpnameDate(rec.soDate ?? null);
     setActiveSessionRecordId(rec.id);
     sessionEditedSinceLinkRef.current = false;
-    if (rec.outletName?.trim()) setOutletName(rec.outletName.trim());
-    setOperatorName(
-      rec.petugasSo?.trim() && !isAutoSeededPetugasValue(rec.petugasSo)
-        ? rec.petugasSo.trim()
-        : '',
-    );
+    setOutletName(rec.outletName?.trim() || '');
+    setOperatorName(rec.petugasSo?.trim() ?? '');
     setSessionNote(rec.label === 'Hitungan Harian' ? '' : rec.label);
     const parsedPayFromOcr = nextLoadedOcr.trim()
       ? parseSalesReceiptWithRules(nextLoadedOcr, parseReceiptFromText).detectedPayments
@@ -2454,12 +2443,12 @@ export default function App() {
       : paymentMetrics.expectedCash;
     let savedOutletFallback = '';
     try {
-      savedOutletFallback = localStorage.getItem('hitung_cimol_so_saved_outlet_v1')?.trim() || '';
+      savedOutletFallback = localStorage.getItem(STORAGE_SAVED_OUTLET_KEY)?.trim() || '';
     } catch {
       // Ignore storage errors
     }
-    const resolvedOutlet = formatSoBranchName(outletName || savedOutletFallback);
-    const resolvedPetugas = '';
+    const resolvedOutlet = formatSoBranchName(outletName || savedOutletFallback) || '';
+    const resolvedPetugas = operatorName.trim();
     const priorityFromOcr = resolveSettlementPriorityDate(ocrTextRef.current);
     const ocrFallbackDate =
       priorityFromOcr ||
@@ -2533,6 +2522,14 @@ export default function App() {
       }
       return next;
     });
+    if (updated.id === activeSessionRecordId || updated.id === selectedSoRecordId) {
+      if (typeof updated.petugasSo === 'string') {
+        setOperatorName(updated.petugasSo.trim());
+      }
+      if (typeof updated.outletName === 'string') {
+        setOutletName(updated.outletName.trim());
+      }
+    }
     try {
       const latestDraft = localStorage.getItem(getSoDraftStorageKey(updated.id));
       soMountedBaselineRef.current = latestDraft;
@@ -2606,7 +2603,7 @@ export default function App() {
     setSelectedSoRecordId(null);
     setActiveSessionRecordId(null);
     sessionEditedSinceLinkRef.current = false;
-    setOcrMode('offline');
+    setOcrMode('online');
     setActiveView('old-stock');
   };
 
@@ -2641,17 +2638,6 @@ export default function App() {
 
     try {
       const draftKey = getSoDraftStorageKey(recordId);
-      const rawSoDraft = localStorage.getItem(draftKey);
-      if (rawSoDraft) {
-        const parsedSoDraft = JSON.parse(rawSoDraft) as {petugasSo?: unknown};
-        if (
-          typeof parsedSoDraft.petugasSo === 'string' &&
-          isAutoSeededPetugasValue(parsedSoDraft.petugasSo)
-        ) {
-          parsedSoDraft.petugasSo = '';
-          localStorage.setItem(draftKey, JSON.stringify(parsedSoDraft));
-        }
-      }
       soPreEntryDraftRawRef.current = localStorage.getItem(draftKey);
       localStorage.setItem(STORAGE_ACTIVE_SO_ID_KEY, recordId);
     } catch {
@@ -2672,12 +2658,12 @@ export default function App() {
 
     let savedOutletFallback = '';
     try {
-      savedOutletFallback = localStorage.getItem('hitung_cimol_so_saved_outlet_v1')?.trim() || '';
+      savedOutletFallback = localStorage.getItem(STORAGE_SAVED_OUTLET_KEY)?.trim() || '';
     } catch {
       // Ignore storage errors
     }
-    const resolvedOutlet = formatSoBranchName(outletName || savedOutletFallback);
-    const resolvedPetugas = '';
+    const resolvedOutlet = formatSoBranchName(outletName || savedOutletFallback) || '';
+    const resolvedPetugas = operatorName.trim();
     const priorityFromOcr = resolveSettlementPriorityDate(ocrTextRef.current);
     const ocrFallbackDate =
       priorityFromOcr ||
@@ -3290,7 +3276,6 @@ export default function App() {
                         setReceiptDate(null);
                         setStockOpnameDate(null);
                         setOutletName('');
-                        setOperatorName('');
                         setShiftTimeRange('');
                         setReportNo('');
                       }

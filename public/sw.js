@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'hitung-cimol-bojot-aa-v4';
+const CACHE_VERSION = 'hitung-cimol-bojot-aa-v6';
 const BASE_URL = new URL('./', self.location.href);
 
 const resolveRelativeUrl = (relPath) => new URL(relPath, BASE_URL).href;

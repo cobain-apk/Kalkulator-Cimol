@@ -32,7 +32,31 @@ function readConfiguredApiBaseUrl(): string {
     typeof import.meta !== 'undefined'
       ? (import.meta as unknown as {env?: Record<string, string | undefined>}).env
       : undefined;
-  return normalizeApiBaseUrl(viteEnv?.VITE_OCR_API_BASE_URL ?? '');
+  return normalizeApiBaseUrl(
+    viteEnv?.VITE_OCR_API_BASE_URL ?? viteEnv?.VITE_OCR_API_URL ?? '',
+  );
+}
+
+/**
+ * Mengembalikan base URL folder `/tesseract` yang aman untuk subpath GitHub Pages
+ * (misal `https://cobain-apk.github.io/Kalkulator-Cimol/tesseract`).
+ */
+export function resolveTesseractAssetBase(): string {
+  if (typeof document !== 'undefined' && document.baseURI) {
+    try {
+      return new URL('./tesseract', document.baseURI).href.replace(/\/+$/, '');
+    } catch {
+      // Fallback ke window.location
+    }
+  }
+  if (typeof window !== 'undefined' && window.location) {
+    try {
+      return new URL('./tesseract', window.location.href).href.replace(/\/+$/, '');
+    } catch {
+      return `${window.location.origin}/tesseract`;
+    }
+  }
+  return './tesseract';
 }
 
 export function isStaticHostingHostname(hostname: string): boolean {
@@ -148,6 +172,30 @@ export function getActiveApiBaseLabel(options: ResolveApiBaseOptions = {}): stri
 }
 
 /**
+ * Mendeteksi kegagalan endpoint cloud OCR (HTTP 404/405/401/403/5xx, CORS, atau network/offline error)
+ * agar aplikasi dapat beralih otomatis ke OCR lokal Tesseract.js.
+ */
+export function isCloudEndpointUnavailableError(errOrStatus: unknown): boolean {
+  if (typeof errOrStatus === 'number') {
+    return [401, 403, 404, 405, 408, 500, 502, 503, 504].includes(errOrStatus);
+  }
+  const msg =
+    errOrStatus instanceof Error
+      ? errOrStatus.message
+      : typeof errOrStatus === 'string'
+        ? errOrStatus
+        : '';
+  if (!msg) return false;
+  return (
+    /\bHTTP\s*(?:Error\s*)?(?:401|403|404|405|408|500|502|503|504)\b/i.test(msg) ||
+    /\b(?:405|404)\b.*(?:not\s+allowed|not\s+found|saat\s+membaca)/i.test(msg) ||
+    /method\s+not\s+allowed|not\s+found|failed\s+to\s+fetch|networkerror|load\s+failed|cors|err_failed|fetch\s+error|terlalu\s+lambat|melebihi\s+65\s+detik|offline|koneksi\s+internet|unexpected\s+token\s*'<'|server\s+tujuan.*menolak|tidak\s+dapat\s+terhubung\s+ke\s+server/i.test(
+      msg,
+    )
+  );
+}
+
+/**
  * Memformat pesan error OCR/API agar jelas bagi pengguna (termasuk HTTP 405 dari static host atau kendala CORS/jaringan)
  * tanpa menyentuh/merusak data yang sudah ada di layar maupun localStorage.
  */
@@ -178,6 +226,14 @@ export function formatOcrServerError(
     return `Server tujuan (${apiBase}) menolak permintaan POST (HTTP 405 Method Not Allowed). Pastikan endpoint OCR mengarah ke server backend Express/Cloud Run yang aktif (bukan hosting statis GitHub Pages), atau gunakan mode Offline di header. Data di layar tetap aman.`;
   }
 
+  const is404 =
+    statusCode === 404 ||
+    /\bHTTP\s*(?:Error\s*)?404\b/i.test(rawMsg);
+
+  if (is404) {
+    return `Endpoint OCR di server (${apiBase}) tidak ditemukan (HTTP 404). Gunakan mode Offline atau periksa URL backend. Data di layar tetap aman.`;
+  }
+
   const isNetworkOrCors =
     /failed to fetch|networkerror|load failed|cors|err_failed|fetch error/i.test(rawMsg);
 
@@ -186,7 +242,18 @@ export function formatOcrServerError(
   }
 
   if (statusCode === 401 || statusCode === 403 || /\bHTTP\s*(?:Error\s*)?(?:401|403)\b/i.test(rawMsg)) {
-    return `Akses ke server OCR (${apiBase}) ditolak (HTTP ${statusCode ?? '401/403'}). Pastikan aplikasi backend sudah dipublikasikan untuk akses publik, atau gunakan mode Offline di header. Data di layar tetap aman.`;
+    return `Akses ke server OCR (${apiBase}) ditolak (HTTP ${statusCode ?? '401/403'}). Pastikan aplikasi backend sudah dipublikasikan untuk akses publik, atau gunakan tombol "Coba OCR Lokal". Data di layar tetap aman.`;
+  }
+
+  const server5xxMatch = rawMsg.match(/\bHTTP\s*(?:Error\s*)?(5\d{2})\b/i);
+  const resolved5xx =
+    statusCode && statusCode >= 500 && statusCode <= 599
+      ? statusCode
+      : server5xxMatch
+        ? Number(server5xxMatch[1])
+        : null;
+  if (resolved5xx) {
+    return `Server OCR online (${apiBase}) sedang mengalami gangguan (HTTP ${resolved5xx}). Coba ulangi beberapa saat lagi atau gunakan tombol "Coba OCR Lokal". Data di layar tetap aman.`;
   }
 
   if (rawMsg) {
