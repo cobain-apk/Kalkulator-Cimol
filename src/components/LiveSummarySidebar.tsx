@@ -1423,7 +1423,9 @@ export function LiveSummarySidebar({
               <div className="pt-2 border-t border-orange-200/60">
                 <p className="text-[10px] text-orange-900/75 leading-snug">
                   {discountBill > 0
-                    ? `Mengurangi Total Omset sebesar ${formatRupiah(discountBill)}.`
+                    ? grossSales > 0 && netOmset === grossSales
+                      ? `Tercatat ${formatRupiah(discountBill)} di struk (tidak mengurangi Omset Bersih).`
+                      : `Mengurangi Total Omset sebesar ${formatRupiah(discountBill)}.`
                     : 'Potongan diskon merchant & platform.'}
                 </p>
               </div>

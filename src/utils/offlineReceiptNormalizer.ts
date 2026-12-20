@@ -168,8 +168,8 @@ function normalizeOfflineCategoryHeader(rawHeaderLine: string): string | null {
   if (/(?:BEEF|BEET|BEE|BE\b|CRO|PHOLBE|SAPI)/.test(compact)) return 'Category:Cimol Beef';
   if (/(?:BOJOT|BOJO|BOJ|POOR|CIMOLBO)/.test(compact)) return 'Category:Cimol Bojot';
   if (/(?:FR[O0]Z[E3]?N|BEKU)/.test(compact)) return 'Category:Cimol Frozen';
-  if (/(?:KUAH|KUA|ZARELLA|ARELLA|RELLA)/.test(compact)) return 'Category:Cimol Kuah';
-  if (/(?:MOZZA|MOZZ|MOZ|M0Z|LM0|LMO|KEJU|CIMO)/.test(compact)) return 'Category:Cimol Mozza';
+  if (/(?:KUAH|KUA|BOWL)/.test(compact)) return 'Category:Cimol Kuah';
+  if (/(?:MOZZA|MOZZ|MOZ|M0Z|LM0|LMO|KEJU|CIMO|ZARELLA|ARELLA|RELLA)/.test(compact)) return 'Category:Cimol Mozza';
   if (/(?:MINERAL|AQUA)/.test(compact)) return 'Category:Air Mineral';
   if (/(?:BUNDL|NGEJU)/.test(compact)) return 'Category:Bundling';
   if (/(?:ADDON|TAMBAHAN)/.test(compact)) return 'Category:Add-On';
@@ -999,7 +999,7 @@ function standardizeOfflineItemName(
     explicitCategory = 'Category:Air Mineral';
   } else if (compact.includes('FROZEN')) {
     explicitCategory = 'Category:Cimol Frozen';
-  } else if (compact.includes('KUAH') || compact.includes('ZARELLA')) {
+  } else if (compact.includes('KUAH') || compact.includes('BOWL')) {
     explicitCategory = 'Category:Cimol Kuah';
   } else if (compact.includes('AYAM')) {
     explicitCategory = 'Category:Cimol Ayam';
@@ -1007,7 +1007,7 @@ function standardizeOfflineItemName(
     explicitCategory = 'Category:Cimol Beef';
   } else if (compact.includes('BOJOT')) {
     explicitCategory = 'Category:Cimol Bojot';
-  } else if (compact.includes('MOZZA')) {
+  } else if (compact.includes('MOZZA') || compact.includes('ZARELLA')) {
     explicitCategory = 'Category:Cimol Mozza';
   }
 
@@ -1137,7 +1137,7 @@ function detectMenuBlockCategory(
     if (/(?:FR[O0]Z[E3]?N|BEKU)/.test(compact)) {
       return {kind: 'frozen', header: 'Category:Cimol Frozen'};
     }
-    if (/(?:KUAH|ZARELLA)/.test(compact)) {
+    if (/(?:KUAH|BOWL)/.test(compact)) {
       return {kind: 'kuah', header: 'Category:Cimol Kuah'};
     }
     if (/(?:AYAM|AYM|AYAN|PYAM|CIMOLAY|CMLAY)/.test(compact)) {
@@ -1149,7 +1149,7 @@ function detectMenuBlockCategory(
     if (/(?:BOJOT|BOJO|B[O0]J|CIMOBOJ|CIMOLBO|CMLBO)/.test(compact)) {
       return {kind: 'bojot', header: 'Category:Cimol Bojot'};
     }
-    if (/(?:MOZZA|MOZZ|M[O0]Z)/.test(compact)) {
+    if (/(?:MOZZA|MOZZ|M[O0]Z|ZARELLA)/.test(compact)) {
       return {kind: 'mozza', header: 'Category:Cimol Mozza'};
     }
     if (/(?:MINERAL|AQUA)/.test(compact)) {
@@ -3124,7 +3124,35 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       rawOmsetVal <= itemSalesVal &&
       (itemSalesVal - rawOmsetVal) % 100 === 0;
 
-    if (rawDiscountVal > 0 && rawDiscountVal < itemSalesVal * 0.5) {
+    const effectiveMethodSum =
+      qrBcaVal +
+      tiktokVal +
+      gofoodVal +
+      (methodCashVal > 0
+        ? methodCashVal
+        : settlementCashVal > 0
+          ? Math.max(0, settlementCashVal + cashOutVal - cashInVal)
+          : 0);
+
+    const omsetMatchesPrintedGross =
+      rawOmsetVal > 0 &&
+      ((grossSalesVal > 0 && rawOmsetVal === grossSalesVal) ||
+        rawOmsetVal === itemSalesVal);
+    const paymentsMatchOmsetOrGross =
+      effectiveMethodSum > 0 &&
+      ((rawOmsetVal > 0 && effectiveMethodSum === rawOmsetVal) ||
+        (grossSalesVal > 0 && effectiveMethodSum === grossSalesVal) ||
+        effectiveMethodSum === itemSalesVal);
+
+    if (rawDiscountVal > 0 && (omsetMatchesPrintedGross || paymentsMatchOmsetOrGross)) {
+      discountVal = rawDiscountVal;
+      omsetVal =
+        rawOmsetVal > 0
+          ? rawOmsetVal
+          : grossSalesVal > 0
+            ? grossSalesVal
+            : itemSalesVal;
+    } else if (rawDiscountVal > 0 && rawDiscountVal < itemSalesVal * 0.5) {
       if (rawOmsetPlausible) {
         if (itemSalesVal - rawOmsetVal === rawDiscountVal) {
           discountVal = rawDiscountVal;
@@ -3241,10 +3269,10 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       itemSalesLineIdx = i;
     } else if (/\b(?:GROSS\s*SALES|GROSS\s*TOTAL)\b/i.test(line)) {
       const displayGross =
-        omsetVal > 0 && omsetVal !== itemSalesVal
-          ? omsetVal
-          : grossSalesVal > 0
-            ? grossSalesVal
+        grossSalesVal > 0
+          ? grossSalesVal
+          : omsetVal > 0 && omsetVal !== itemSalesVal
+            ? omsetVal
             : itemSalesVal;
       if (displayGross > 0) {
         line = `GROSS SALES ${formatOfflineIdNumber(displayGross)}`;

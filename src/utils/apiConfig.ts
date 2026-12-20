@@ -18,11 +18,11 @@ const MISSING_GEMINI_PROXY_MESSAGE =
   'Endpoint/proxy Gemini untuk OCR Online belum dikonfigurasi pada hosting statis ini. Atur variabel VITE_GEMINI_PROXY_URL saat build, atau gunakan toggle Offline di header / tombol "Coba OCR Lokal (Tesseract)". Data di layar dan localStorage tetap aman.';
 
 /**
- * Membersihkan base URL API/proxy Gemini agar tidak memiliki trailing slash atau akhiran `/api`.
+ * Membersihkan base URL API/proxy Gemini agar tidak memiliki kutip, whitespace, trailing slash, atau akhiran `/api`.
  */
 export function normalizeApiBaseUrl(raw?: string | null): string {
   if (typeof raw !== 'string') return '';
-  let trimmed = raw.trim();
+  let trimmed = raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
   if (!trimmed) return '';
   trimmed = trimmed.replace(/\/+$/, '');
   if (/\/api$/i.test(trimmed)) {
@@ -32,7 +32,7 @@ export function normalizeApiBaseUrl(raw?: string | null): string {
 }
 
 /**
- * Memvalidasi URL proxy Gemini yang diinput manual agar hanya menerima http/https yang valid.
+ * Memvalidasi URL proxy Gemini yang dikonfigurasi agar hanya menerima http/https yang valid.
  */
 export function isValidProxyHttpUrl(raw: string): boolean {
   const cleaned = raw.trim();
@@ -45,54 +45,64 @@ export function isValidProxyHttpUrl(raw: string): boolean {
   }
 }
 
-export function getConfiguredGeminiProxyUrl(): string {
-  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
-    return '';
-  }
+/**
+ * Mendeteksi apakah URL merupakan endpoint Web App Google Apps Script (`/exec` atau `/dev`).
+ */
+export function isAppsScriptExecUrl(raw?: string | null): boolean {
+  if (typeof raw !== 'string') return false;
+  const cleaned = raw.trim();
+  if (!cleaned) return false;
   try {
-    const stored = window.localStorage.getItem(STORAGE_GEMINI_PROXY_URL_KEY) ?? '';
-    const normalized = normalizeApiBaseUrl(stored);
-    return normalized && isValidProxyHttpUrl(normalized) ? normalized : '';
+    const parsed = new URL(cleaned);
+    const host = parsed.hostname.toLowerCase();
+    const isGasHost =
+      host === 'script.google.com' ||
+      host === 'script.googleusercontent.com' ||
+      host.endsWith('.script.google.com');
+    if (!isGasHost) return false;
+    return /\/(?:exec|dev)\/?$/i.test(parsed.pathname);
   } catch {
-    return '';
+    return /^https?:\/\/script\.google(?:usercontent)?\.com\/macros\/.*\/(?:exec|dev)(?:[/?#]|$)/i.test(
+      cleaned,
+    );
   }
 }
 
-export function setConfiguredGeminiProxyUrl(rawUrl: string): string {
-  const normalized = normalizeApiBaseUrl(rawUrl);
+export function clearStaleGeminiProxyStorage(): void {
   if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
-    return normalized;
+    return;
   }
   try {
-    if (!normalized) {
-      window.localStorage.removeItem(STORAGE_GEMINI_PROXY_URL_KEY);
-      return '';
-    }
-    if (!isValidProxyHttpUrl(normalized)) {
-      throw new Error('URL proxy Gemini harus diawali https:// atau http://');
-    }
-    window.localStorage.setItem(STORAGE_GEMINI_PROXY_URL_KEY, normalized);
-    return normalized;
-  } catch (err) {
-    if (err instanceof Error && /https?:\/\//i.test(err.message)) {
-      throw err;
-    }
-    return normalized;
+    window.localStorage.removeItem(STORAGE_GEMINI_PROXY_URL_KEY);
+  } catch {
+    // Abaikan error akses localStorage (misal private mode)
   }
 }
 
 function readEnvConfiguredApiBaseUrl(): string {
-  const viteEnv =
-    typeof import.meta !== 'undefined'
-      ? (import.meta as unknown as {env?: Record<string, string | undefined>}).env
-      : undefined;
-  return normalizeApiBaseUrl(
-    viteEnv?.VITE_GEMINI_PROXY_URL ??
-      viteEnv?.VITE_GEMINI_OCR_ENDPOINT ??
-      viteEnv?.VITE_OCR_API_BASE_URL ??
-      viteEnv?.VITE_OCR_API_URL ??
-      '',
-  );
+  // Akses properti import.meta.env.VITE_* secara langsung agar Vite melakukan substitusi statis saat vite build.
+  const candidates = [
+    typeof import.meta !== 'undefined' ? import.meta.env?.VITE_GEMINI_PROXY_URL : undefined,
+    typeof import.meta !== 'undefined' ? import.meta.env?.VITE_GEMINI_OCR_ENDPOINT : undefined,
+    typeof import.meta !== 'undefined' ? import.meta.env?.VITE_OCR_API_BASE_URL : undefined,
+    typeof import.meta !== 'undefined' ? import.meta.env?.VITE_OCR_API_URL : undefined,
+  ];
+  for (const rawCandidate of candidates) {
+    const normalized = normalizeApiBaseUrl(rawCandidate);
+    if (normalized && isValidProxyHttpUrl(normalized)) {
+      return normalized;
+    }
+  }
+  return '';
+}
+
+export function getConfiguredGeminiProxyUrl(): string {
+  return readEnvConfiguredApiBaseUrl();
+}
+
+export function setConfiguredGeminiProxyUrl(_rawUrl: string): string {
+  clearStaleGeminiProxyStorage();
+  return readEnvConfiguredApiBaseUrl();
 }
 
 /**
@@ -172,15 +182,14 @@ function isKnownStaticOrPreviewLocation(loc?: ResolveApiBaseOptions['location'])
 /**
  * Menentukan base URL proxy/server Gemini OCR.
  * - Jika berjalan same-origin dengan server Express (`localhost:3000` atau `*.run.app`), kembalikan '' (path relatif `/api/...`).
- * - Jika berjalan di hosting statis seperti `*.github.io`, kembalikan URL proxy yang dikonfigurasi
- *   (`localStorage` / `VITE_GEMINI_PROXY_URL` / `VITE_OCR_API_BASE_URL`), atau '' jika belum dikonfigurasi
- *   (tanpa pernah hardcode URL preview Cloud Run yang mati).
+ * - Jika berjalan di hosting statis seperti `*.github.io`, selalu baca nilai build/runtime terbaru dari `VITE_GEMINI_PROXY_URL`
+ *   (tanpa mengunci atau menampilkan URL fallback deployment lama dari localStorage).
  */
 export function resolveApiBaseUrl(options: ResolveApiBaseOptions = {}): string {
   const configured =
     options.configuredBase !== undefined
       ? normalizeApiBaseUrl(options.configuredBase)
-      : getConfiguredGeminiProxyUrl() || readEnvConfiguredApiBaseUrl();
+      : readEnvConfiguredApiBaseUrl();
 
   const runtimeLocation =
     options.location ??
@@ -206,7 +215,7 @@ export function resolveApiBaseUrl(options: ResolveApiBaseOptions = {}): string {
 
 /**
  * Mengembalikan true bila target Gemini Online OCR tersedia (same-origin Express server
- * atau URL proxy Gemini yang telah dikonfigurasi).
+ * atau URL proxy Gemini yang telah dikonfigurasi lewat `VITE_GEMINI_PROXY_URL`).
  */
 export function isOnlineGeminiEndpointAvailable(
   options: ResolveApiBaseOptions = {},
@@ -238,7 +247,8 @@ function extractApiRelativePath(inputPath: string): string | null {
 }
 
 /**
- * Mengubah path endpoint `/api/...` menjadi URL tujuan lengkap sesuai konfigurasi Gemini proxy / runtime.
+ * Mengubah path endpoint `/api/...` menjadi URL tujuan lengkap sesuai konfigurasi `VITE_GEMINI_PROXY_URL`.
+ * Khusus endpoint Google Apps Script (`/exec` atau `/dev`), path `/api/...` TIDAK ditempelkan setelah `/exec`.
  */
 export function resolveApiUrl(
   path: string,
@@ -249,7 +259,13 @@ export function resolveApiUrl(
     return path;
   }
   const base = resolveApiBaseUrl(options);
-  return base ? `${base}${relPath}` : relPath;
+  if (!base) {
+    return relPath;
+  }
+  if (isAppsScriptExecUrl(base)) {
+    return base;
+  }
+  return `${base}${relPath}`;
 }
 
 export function getActiveApiBaseLabel(options: ResolveApiBaseOptions = {}): string {
@@ -265,11 +281,177 @@ export function getActiveApiBaseLabel(options: ResolveApiBaseOptions = {}): stri
 }
 
 /**
+ * Menyiapkan RequestInit yang aman untuk Google Apps Script (`/exec`):
+ * - Menggunakan `Content-Type: text/plain;charset=utf-8` untuk menghindari CORS preflight OPTIONS yang ditolak Apps Script.
+ * - Memasang `redirect: 'follow'` dan menyisipkan metadata `endpoint`/`route` ke JSON body.
+ */
+export function buildProxyFetchInit(
+  targetUrl: string,
+  relApiPath: string,
+  init?: RequestInit,
+): RequestInit {
+  if (!isAppsScriptExecUrl(targetUrl)) {
+    return {
+      ...init,
+      redirect: init?.redirect ?? 'follow',
+    };
+  }
+
+  let nextBody = init?.body;
+  if (typeof init?.body === 'string' && relApiPath) {
+    try {
+      const parsed = JSON.parse(init.body) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        nextBody = JSON.stringify({
+          ...parsed,
+          endpoint: parsed.endpoint ?? relApiPath,
+          route: parsed.route ?? relApiPath,
+        });
+      }
+    } catch {
+      // Biarkan body apa adanya jika bukan JSON string
+    }
+  }
+
+  return {
+    ...init,
+    method: init?.method ?? 'POST',
+    mode: 'cors',
+    redirect: 'follow',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: nextBody,
+  };
+}
+
+function summarizeHtmlErrorBody(htmlText: string): string {
+  const titleMatch = htmlText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const rawTitle = titleMatch ? titleMatch[1] : '';
+  const stripped = (rawTitle || htmlText.replace(/<[^>]+>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped) return '';
+  return stripped.length > 140 ? `${stripped.slice(0, 140)}...` : stripped;
+}
+
+async function normalizeProxyHttpResponse(
+  res: Response,
+  targetUrl: string,
+): Promise<Response> {
+  const contentType = res.headers?.get?.('content-type') ?? '';
+  const redirectedToAuth =
+    Boolean(res.url) && /accounts\.google\.com/i.test(res.url);
+
+  if (res.ok) {
+    if (!isAppsScriptExecUrl(targetUrl) && !redirectedToAuth) {
+      return res;
+    }
+    if (contentType && /application\/json/i.test(contentType) && !redirectedToAuth) {
+      return res;
+    }
+    try {
+      const bodyText = await res.clone().text();
+      const trimmed = bodyText.trim();
+      if (!trimmed || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        return res;
+      }
+      const isHtml =
+        /text\/html/i.test(contentType) ||
+        /^<(?:!doctype|html|head|body)/i.test(trimmed) ||
+        redirectedToAuth;
+      if (!isHtml) {
+        return res;
+      }
+      const snippet = summarizeHtmlErrorBody(trimmed);
+      const needsAuth =
+        redirectedToAuth ||
+        /memerlukan otorisasi|authorization required|sign in|login|akses ditolak/i.test(
+          `${res.url} ${snippet}`,
+        );
+      const effectiveStatus = needsAuth ? 401 : 502;
+      const reason = needsAuth
+        ? 'Endpoint Apps Script (/exec) mengarahkan ke halaman otorisasi Google. Pastikan Deploy Web App diatur "Who has access: Anyone" (Siapa saja).'
+        : `Endpoint Apps Script (/exec) mengembalikan HTML bukan JSON${snippet ? ` (${snippet})` : ''}.`;
+      return new Response(
+        JSON.stringify({
+          error: `${reason} [Endpoint: ${targetUrl}] [HTTP ${effectiveStatus}]`,
+          status: effectiveStatus,
+          endpoint: targetUrl,
+        }),
+        {
+          status: effectiveStatus,
+          headers: {'Content-Type': 'application/json'},
+        },
+      );
+    } catch {
+      return res;
+    }
+  }
+
+  // Response non-OK (!res.ok): pastikan jika body bukan JSON tetap membawa status + endpoint URL + ringkasan error
+  try {
+    const bodyText = await res.clone().text();
+    const trimmed = bodyText.trim();
+    if (trimmed.startsWith('{')) {
+      const parsed = JSON.parse(trimmed) as {error?: string; message?: string} | null;
+      if (parsed && (parsed.error || parsed.message)) {
+        return res;
+      }
+    }
+    const snippet = /^</.test(trimmed)
+      ? summarizeHtmlErrorBody(trimmed)
+      : trimmed.slice(0, 140);
+    const statusLabel = res.statusText ? ` ${res.statusText}` : '';
+    return new Response(
+      JSON.stringify({
+        error: `HTTP Error ${res.status}${statusLabel} pada endpoint ${targetUrl}${snippet ? ` — ${snippet}` : ''}`,
+        status: res.status,
+        endpoint: targetUrl,
+      }),
+      {
+        status: res.status,
+        headers: {'Content-Type': 'application/json'},
+      },
+    );
+  } catch {
+    return res;
+  }
+}
+
+/**
+ * Menjalankan fetch ke endpoint `/api/...` atau proxy URL dengan proteksi penuh CORS/redirect GAS `/exec`
+ * dan pelaporan URL + HTTP status yang lengkap bila gagal.
+ */
+export async function executeProxyFetch(
+  targetUrl: string,
+  relApiPath: string,
+  init?: RequestInit,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  const effectiveInit = buildProxyFetchInit(targetUrl, relApiPath, init);
+  try {
+    const res = await fetchImpl(targetUrl, effectiveInit);
+    return await normalizeProxyHttpResponse(res, targetUrl);
+  } catch (err) {
+    const rawMsg =
+      err instanceof Error ? err.message : typeof err === 'string' ? err : 'Failed to fetch';
+    const isGas = isAppsScriptExecUrl(targetUrl);
+    const hint = isGas
+      ? 'Kemungkinan diblokir CORS/redirect Google Apps Script (/exec) atau koneksi terputus.'
+      : 'Kemungkinan diblokir CORS, proxy tidak aktif, atau koneksi internet terputus.';
+    throw new Error(
+      `Gagal menghubungi endpoint ${targetUrl} (HTTP 0 — Network/CORS/Redirect: ${rawMsg}). ${hint}`,
+    );
+  }
+}
+
+/**
  * Mendeteksi kegagalan endpoint Gemini OCR (HTTP 404/405/401/403/5xx, CORS, atau network/offline error).
  */
 export function isCloudEndpointUnavailableError(errOrStatus: unknown): boolean {
   if (typeof errOrStatus === 'number') {
-    return [401, 403, 404, 405, 408, 500, 502, 503, 504].includes(errOrStatus);
+    return [401, 403, 404, 405, 408, 429, 500, 502, 503, 504].includes(errOrStatus);
   }
   const msg =
     errOrStatus instanceof Error
@@ -279,27 +461,59 @@ export function isCloudEndpointUnavailableError(errOrStatus: unknown): boolean {
         : '';
   if (!msg) return false;
   return (
-    /\bHTTP\s*(?:Error\s*)?(?:401|403|404|405|408|500|502|503|504)\b/i.test(msg) ||
+    /\bHTTP\s*(?:Error\s*|Status:\s*)?(?:0|302|401|403|404|405|408|429|500|502|503|504)\b/i.test(
+      msg,
+    ) ||
     /\b(?:405|404)\b.*(?:not\s+allowed|not\s+found|saat\s+membaca)/i.test(msg) ||
-    /method\s+not\s+allowed|not\s+found|failed\s+to\s+fetch|networkerror|load\s+failed|cors|err_failed|fetch\s+error|terlalu\s+lambat|melebihi\s+65\s+detik|offline|koneksi\s+internet|unexpected\s+token\s*'<'|server\s+tujuan.*menolak|tidak\s+dapat\s+terhubung|belum\s+dikonfigurasi/i.test(
+    /method\s+not\s+allowed|not\s+found|failed\s+to\s+fetch|networkerror|load\s+failed|cors|err_failed|fetch\s+error|terlalu\s+lambat|melebihi\s+65\s+detik|offline|koneksi\s+internet|unexpected\s+token\s*'<'|server\s+tujuan.*menolak|tidak\s+dapat\s+terhubung|belum\s+dikonfigurasi|apps\s+script/i.test(
       msg,
     )
   );
 }
 
+function resolveDisplayEndpointUrl(rawMsg: string, explicitEndpointUrl?: string): string {
+  const explicit = explicitEndpointUrl?.trim();
+  if (explicit) {
+    if (explicit.startsWith('/') && typeof window !== 'undefined' && window.location?.origin) {
+      return `${window.location.origin}${explicit}`;
+    }
+    return explicit;
+  }
+  const urlMatch = rawMsg.match(/https?:\/\/[^\s\]\)]+/i);
+  if (urlMatch) {
+    return urlMatch[0].replace(/[.,;]+$/, '');
+  }
+  const resolved = resolveApiUrl('/api/ocr-sales');
+  if (resolved.startsWith('/') && typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}${resolved}`;
+  }
+  if (resolved && !resolved.startsWith('/')) {
+    return resolved;
+  }
+  return getActiveApiBaseLabel();
+}
+
+function extractHttpStatusCode(errOrStatus: unknown, rawMsg: string): number | null {
+  if (typeof errOrStatus === 'number' && Number.isFinite(errOrStatus)) {
+    return errOrStatus;
+  }
+  const match = rawMsg.match(/\bHTTP\s*(?:Error\s*|Status:\s*)?(\d{3}|0)\b/i);
+  if (match) {
+    return Number(match[1]);
+  }
+  return null;
+}
+
 /**
- * Memformat pesan error OCR/Gemini agar jelas bagi pengguna (endpoint belum dikonfigurasi, HTTP 404/405, CORS, kuota/key Gemini)
+ * Memformat pesan error OCR/Gemini agar jelas bagi pengguna:
+ * selalu menyertakan URL endpoint lengkap yang dipakai, HTTP status, dan pesan singkat
  * tanpa menyentuh/merusak data yang sudah ada di layar maupun localStorage.
  */
 export function formatOcrServerError(
   errOrStatus: unknown,
   fallbackMessage = 'Gagal menghubungi endpoint Gemini OCR.',
+  endpointUrl?: string,
 ): string {
-  const statusCode =
-    typeof errOrStatus === 'number'
-      ? errOrStatus
-      : undefined;
-
   const rawMsg =
     errOrStatus instanceof Error
       ? errOrStatus.message.trim()
@@ -311,59 +525,75 @@ export function formatOcrServerError(
     return rawMsg;
   }
 
+  const statusCode = extractHttpStatusCode(errOrStatus, rawMsg);
+  const displayUrl = resolveDisplayEndpointUrl(rawMsg, endpointUrl);
+  const isGasTarget = isAppsScriptExecUrl(displayUrl);
+
   const is405 =
     statusCode === 405 ||
-    /\bHTTP\s*(?:Error\s*)?405\b/i.test(rawMsg) ||
     /method\s+not\s+allowed/i.test(rawMsg);
 
-  const apiBase = getActiveApiBaseLabel();
-
   if (is405) {
-    return `Endpoint tujuan (${apiBase}) menolak permintaan POST (HTTP 405 Method Not Allowed). Pastikan URL Proxy Gemini mengarah ke proxy backend aktif (bukan hosting statis GitHub Pages), atau gunakan mode Offline di header. Data di layar tetap aman.`;
+    return `Endpoint Proxy Gemini OCR gagal [${displayUrl}] (HTTP 405 Method Not Allowed). Target menolak permintaan POST—periksa VITE_GEMINI_PROXY_URL atau gunakan mode Offline di header / "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
   }
 
-  const is404 =
-    statusCode === 404 ||
-    /\bHTTP\s*(?:Error\s*)?404\b/i.test(rawMsg);
-
+  const is404 = statusCode === 404 || /\bnot\s+found\b/i.test(rawMsg);
   if (is404) {
-    return `Endpoint Gemini OCR (${apiBase}) tidak ditemukan (HTTP 404). Periksa konfigurasi URL Proxy Gemini atau gunakan mode Offline di header. Data di layar tetap aman.`;
+    return `Endpoint Gemini OCR tidak ditemukan [${displayUrl}] (HTTP 404). Periksa nilai VITE_GEMINI_PROXY_URL saat deploy atau gunakan "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
+  }
+
+  const isAuthErr = statusCode === 401 || statusCode === 403;
+  if (isAuthErr) {
+    const gasHint = isGasTarget
+      ? ' Pastikan deployment Google Apps Script (/exec) diatur akses "Anyone" (Siapa saja).'
+      : ' Periksa GEMINI_API_KEY atau akses proxy Gemini.';
+    return `Akses endpoint Gemini OCR ditolak [${displayUrl}] (HTTP ${statusCode}).${gasHint} Atau gunakan "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
   }
 
   const isNetworkOrCors =
-    /failed to fetch|networkerror|load failed|cors|err_failed|fetch error/i.test(rawMsg);
+    statusCode === 0 ||
+    /failed to fetch|networkerror|load failed|cors|err_failed|fetch error|redirect/i.test(rawMsg);
 
   if (isNetworkOrCors) {
-    if (!isOnlineGeminiEndpointAvailable()) {
+    if (!isOnlineGeminiEndpointAvailable() && !endpointUrl) {
       return MISSING_GEMINI_PROXY_MESSAGE;
     }
-    return `Tidak dapat terhubung ke endpoint Gemini OCR (${apiBase}). Pastikan koneksi internet lancar dan proxy Gemini aktif, atau gunakan toggle Offline di header. Data di layar tetap aman.`;
+    const statusLabel = 'HTTP 0 — Fetch/CORS/Redirect';
+    const gasHint = isGasTarget
+      ? ' Untuk Apps Script (/exec), pastikan Web App di-deploy "Execute as: Me" & "Who has access: Anyone" serta URL deployment terbaru benar.'
+      : ' Pastikan URL proxy Gemini aktif, mendukung CORS, dan koneksi internet lancar.';
+    return `Gagal menghubungi endpoint Gemini OCR [${displayUrl}] (${statusLabel}).${gasHint} Gunakan "Coba OCR Lokal (Tesseract)" atau toggle Offline. Data di layar tetap aman.`;
   }
 
-  if (statusCode === 401 || statusCode === 403 || /\bHTTP\s*(?:Error\s*)?(?:401|403)\b/i.test(rawMsg)) {
-    return `Akses ke endpoint Gemini OCR (${apiBase}) ditolak (HTTP ${statusCode ?? '401/403'}). Periksa GEMINI_API_KEY / akses proxy Gemini Anda, atau gunakan tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
+  if (statusCode !== null && statusCode >= 500 && statusCode <= 599) {
+    return `Endpoint Gemini OCR bermasalah [${displayUrl}] (HTTP ${statusCode}). Coba ulangi beberapa saat lagi atau gunakan tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
   }
 
-  const server5xxMatch = rawMsg.match(/\bHTTP\s*(?:Error\s*)?(5\d{2})\b/i);
-  const resolved5xx =
-    statusCode && statusCode >= 500 && statusCode <= 599
-      ? statusCode
-      : server5xxMatch
-        ? Number(server5xxMatch[1])
-        : null;
-  if (resolved5xx) {
-    return `Endpoint Gemini OCR (${apiBase}) sedang mengalami gangguan (HTTP ${resolved5xx}). Coba ulangi beberapa saat lagi atau gunakan tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
+  if (statusCode !== null) {
+    const brief = rawMsg
+      ? rawMsg.replace(/\s*Data di layar(?: dan localStorage)? tetap aman\.?/gi, '').trim()
+      : fallbackMessage;
+    return `${brief} [${displayUrl}] (HTTP ${statusCode}). Data di layar tetap aman.`;
   }
 
   if (rawMsg) {
-    return rawMsg;
+    const hasUrl = /https?:\/\//i.test(rawMsg);
+    const hasSafety = /data di layar.*tetap aman/i.test(rawMsg);
+    const withUrl = hasUrl || !displayUrl || displayUrl === 'belum dikonfigurasi'
+      ? rawMsg
+      : `${rawMsg} [${displayUrl}]`;
+    return hasSafety ? withUrl : `${withUrl} Data di layar tetap aman.`;
   }
-  return fallbackMessage;
+
+  return `${fallbackMessage} [${displayUrl}] Data di layar tetap aman.`;
 }
 
-function createMissingProxyErrorResponse(): Response {
+function createMissingProxyErrorResponse(requestedUrl = '/api/ocr-sales'): Response {
   return new Response(
-    JSON.stringify({error: MISSING_GEMINI_PROXY_MESSAGE}),
+    JSON.stringify({
+      error: MISSING_GEMINI_PROXY_MESSAGE,
+      target: requestedUrl,
+    }),
     {
       status: 503,
       headers: {'Content-Type': 'application/json'},
@@ -374,10 +604,13 @@ function createMissingProxyErrorResponse(): Response {
 /**
  * Menginstal pembungkus `window.fetch` ringan & idempoten agar modul terkunci seperti `onlineAiOcr.ts`
  * yang memanggil `fetch('/api/ocr-sales', ...)`:
- * - diarahkan ke endpoint/proxy Gemini yang dikonfigurasi (`VITE_GEMINI_PROXY_URL` / `VITE_OCR_API_BASE_URL` / `localStorage`), atau
- * - dicegah agar tidak melempar POST ke static host GitHub Pages (HTTP 405) saat belum ada proxy yang dikonfigurasi.
+ * - selalu diarahkan ke `VITE_GEMINI_PROXY_URL` build/runtime terbaru (termasuk Google Apps Script `/exec`),
+ * - membersihkan sisa cache proxy lama di localStorage agar tidak mengunci URL deployment lawas,
+ * - mengubah request ke Apps Script `/exec` menjadi CORS-safe (`text/plain;charset=utf-8` + `redirect: 'follow'`) dan melaporkan URL + HTTP status saat gagal.
  */
 export function installApiFetchRewrite(): void {
+  clearStaleGeminiProxyStorage();
+
   try {
     if (typeof window === 'undefined' || typeof window.fetch !== 'function') {
       return;
@@ -422,23 +655,54 @@ export function installApiFetchRewrite(): void {
         }
 
         if (isApiString || isApiUrl || isApiRequest) {
+          const relPath = isApiString
+            ? extractApiRelativePath(input as string) || '/api/ocr-sales'
+            : isApiUrl
+              ? `${(input as URL).pathname}${(input as URL).search}`
+              : parsedRequestUrl
+                ? `${parsedRequestUrl.pathname}${parsedRequestUrl.search}`
+                : '/api/ocr-sales';
+
           if (!base && !isOnlineGeminiEndpointAvailable()) {
-            return Promise.resolve(createMissingProxyErrorResponse());
+            return Promise.resolve(createMissingProxyErrorResponse(relPath));
           }
           if (base) {
-            if (isApiString) {
-              return originalFetch(resolveApiUrl(input as string), init);
+            const targetUrl = isAppsScriptExecUrl(base)
+              ? base
+              : `${base}${relPath}`;
+            if (isApiRequest && typeof Request !== 'undefined' && input instanceof Request) {
+              return (input as Request)
+                .clone()
+                .text()
+                .then((bodyText) =>
+                  executeProxyFetch(
+                    targetUrl,
+                    relPath,
+                    {
+                      method: input.method,
+                      headers: init?.headers ?? input.headers,
+                      body: init?.body ?? (bodyText || undefined),
+                      signal: init?.signal ?? input.signal,
+                    },
+                    originalFetch,
+                  ),
+                );
             }
-            if (isApiUrl) {
-              const urlObj = input as URL;
-              return originalFetch(`${base}${urlObj.pathname}${urlObj.search}`, init);
-            }
-            if (isApiRequest && parsedRequestUrl) {
-              const rewritten = `${base}${parsedRequestUrl.pathname}${parsedRequestUrl.search}`;
-              const clonedReq = new Request(rewritten, input as Request);
-              return originalFetch(clonedReq, init);
-            }
+            return executeProxyFetch(targetUrl, relPath, init, originalFetch);
           }
+        }
+
+        // Tangani juga pemanggilan langsung ke URL Apps Script `/exec` atau proxy terkonfigurasi
+        const rawUrl =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.href
+              : typeof Request !== 'undefined' && input instanceof Request
+                ? input.url
+                : '';
+        if (rawUrl && (isAppsScriptExecUrl(rawUrl) || (base && rawUrl.startsWith(base)))) {
+          return executeProxyFetch(rawUrl, '', init, originalFetch);
         }
       } catch {
         // Abaikan error rewrite URL dan lanjutkan dengan fetch asli
@@ -457,3 +721,4 @@ export function installApiFetchRewrite(): void {
     // Jangan gagalkan boot aplikasi bila environment mengunci window.fetch (getter-only)
   }
 }
+

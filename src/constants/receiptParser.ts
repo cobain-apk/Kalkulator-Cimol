@@ -841,12 +841,7 @@ function inferContextFromParentHeader(rawName: string): CategoryContextKey {
   ) {
     return 'mozza';
   }
-  if (
-    core.includes('KUAH') ||
-    core.includes('ZARELLA') ||
-    core.includes('ARELLA') ||
-    core.includes('RELLA')
-  ) {
+  if (core.includes('KUAH') || core.includes('BOWL')) {
     return 'kuah';
   }
   if (core.includes('AYAM') || core.includes('AYAN') || core.includes('AYM') || core.includes('CHICKEN')) {
@@ -1976,7 +1971,7 @@ const COMPLETE_TAIL_WORD_REGEX =
   /^(?:CIMOL|MIX|CAMPUR|BOJOT|MOZZA|MOZZ?ARELLA|AYAM|BEEF|KUAH|KEJU|PORSI|BESAR|KECIL|SMALL|BIG|LARGE|FROZEN|NGEJU|AIR|MINERAL|600|ML)$/i;
 
 const CONTINUATION_SUFFIX_FRAGMENT_REGEX =
-  /^(?:JOT|OT|T|ZZ?A|IA|7A|RELLA|LLA|LA|AH|H|JU|U|YAM|AM|M|EN|ZEN|SAR|AR|CIL|IL|SI|RSI)$/i;
+  /^(?:JOT|OT|T|ZZ?A|ZA|A|IA|7A|ZARELLA|ARELLA|RELLA|LLA|LA|AH|H|JU|U|YAM|AM|M|EF|EN|ZEN|SAR|AR|CIL|IL|SI|RSI)$/i;
 
 function hasNonTextNumericToken(line: string): boolean {
   const withoutSafeWords = line
@@ -2027,14 +2022,40 @@ function joinWrappedItemName(prevName: string, continuation: string): string {
   const prevLastWord = prevTrimmed.split(/\s+/).pop() ?? '';
   const nextFirstWord = nextTrimmed.split(/\s+/)[0] ?? '';
 
-  // Mid-word cut across narrow receipt wrap (e.g. "CIMOL BO" + "JOT PORSI BESAR" -> "CIMOL BOJOT PORSI BESAR", "MIX BOJO" + "T BEEF" -> "MIX BOJOT BEEF")
-  // Keep space when next word is already a complete word like PORSI/BESAR/KECIL/MOZZA/AYAM/BEEF.
-  if (
-    CONTINUATION_SUFFIX_FRAGMENT_REGEX.test(nextFirstWord) ||
+  // Avoid duplicating already-expanded syllables across OCR normalization + wrap
+  if (/^mozza$/i.test(prevLastWord) && /^(?:zz?a|a|mozarell?a)$/i.test(nextFirstWord)) {
+    const rest = nextTrimmed.replace(/^(?:zz?a|a|mozarell?a)\s*/i, '').trim();
+    return rest ? `${prevTrimmed} ${rest}`.replace(/\s+/g, ' ').trim() : prevTrimmed;
+  }
+  if (/^ayam$/i.test(prevLastWord) && /^am$/i.test(nextFirstWord)) {
+    const rest = nextTrimmed.replace(/^am\s*/i, '').trim();
+    return rest ? `${prevTrimmed} ${rest}`.replace(/\s+/g, ' ').trim() : prevTrimmed;
+  }
+  if (/^beef$/i.test(prevLastWord) && /^(?:ef|eef)$/i.test(nextFirstWord)) {
+    const rest = nextTrimmed.replace(/^(?:ef|eef)\s*/i, '').trim();
+    return rest ? `${prevTrimmed} ${rest}`.replace(/\s+/g, ' ').trim() : prevTrimmed;
+  }
+  if (/^bojot$/i.test(prevLastWord) && /^(?:t|jot)$/i.test(nextFirstWord)) {
+    const rest = nextTrimmed.replace(/^(?:t|jot)\s*/i, '').trim();
+    return rest ? `${prevTrimmed} ${rest}`.replace(/\s+/g, ' ').trim() : prevTrimmed;
+  }
+
+  // Mid-word cut across narrow receipt wrap:
+  // AY+AM, BE+EF, BO+JOT, BOJO+T, MO+ZZA, MO+ZARELLA, MOZZ+A
+  const isMidWordCutPair =
+    (/^ay$/i.test(prevLastWord) && /^am$/i.test(nextFirstWord)) ||
+    (/^be$/i.test(prevLastWord) && /^(?:ef|eef)$/i.test(nextFirstWord)) ||
+    (/^bo$/i.test(prevLastWord) && /^jot?$/i.test(nextFirstWord)) ||
+    (/^bojo$/i.test(prevLastWord) && /^t$/i.test(nextFirstWord)) ||
+    (/^mo$/i.test(prevLastWord) && /^(?:zz?a|zarell?a|arell?a|rell?a|7a)$/i.test(nextFirstWord)) ||
+    (/^moz+$/i.test(prevLastWord) && /^(?:a|za|arell?a|rell?a)$/i.test(nextFirstWord)) ||
+    (CONTINUATION_SUFFIX_FRAGMENT_REGEX.test(nextFirstWord) &&
+      !COMPLETE_TAIL_WORD_REGEX.test(prevLastWord)) ||
     (!COMPLETE_TAIL_WORD_REGEX.test(prevLastWord) &&
       !COMPLETE_TAIL_WORD_REGEX.test(nextFirstWord) &&
-      !/^(?:EEF|EF|B0J[O0]?|M[O0]Z+|AYAN)$/i.test(nextFirstWord))
-  ) {
+      !/^(?:B0J[O0]?|M[O0]Z+|AYAN)$/i.test(nextFirstWord));
+
+  if (isMidWordCutPair) {
     return `${prevTrimmed}${nextTrimmed}`.replace(/\s+/g, ' ').trim();
   }
   return `${prevTrimmed} ${nextTrimmed}`.replace(/\s+/g, ' ').trim();
@@ -3583,6 +3604,28 @@ export function parseReceiptFromText(text: string): ParsedReceiptTextResult {
     for (const qKey of qtyCanonicalKeysAddedInChunk) {
       seenQtyCanonicalInEarlierChunks.add(qKey);
     }
+  }
+
+  const hasExplicitKuahOrBowlKeyword = /\b(?:kuah|ku4h|bowl)\b/i.test(text);
+  if (!hasExplicitKuahOrBowlKeyword) {
+    kuahVariants.bojot = 0;
+    kuahVariants.mozza = 0;
+    kuahVariants.ayam = 0;
+    kuahVariants.beef = 0;
+    for (let i = subItems.length - 1; i >= 0; i--) {
+      if (subItems[i].category === 'kuah') {
+        subItems.splice(i, 1);
+      }
+    }
+    for (let i = itemImpacts.length - 1; i >= 0; i--) {
+      if (/kuah\s*\(bowl\)/i.test(itemImpacts[i].impactsText)) {
+        itemImpacts.splice(i, 1);
+      }
+    }
+    parsedItemsOmset = subItems.reduce(
+      (sum, it) => sum + (it.lineTotal && it.lineTotal > 0 ? it.lineTotal : (it.price ?? 0) * Math.max(0, it.qty)),
+      0,
+    );
   }
 
   breakdown.kuah = sumKuahVariants(kuahVariants);

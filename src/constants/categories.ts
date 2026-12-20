@@ -574,7 +574,9 @@ export function computePaymentMetrics(
 
   const netOmset =
     grossSales > 0
-      ? hasManualOmset && customOmset > 0 && grossSales - discountBill === customOmset
+      ? hasManualOmset &&
+        customOmset > 0 &&
+        (grossSales - discountBill === customOmset || customOmset === grossSales)
         ? customOmset
         : Math.max(0, grossSales - discountBill)
       : hasManualOmset && customOmset > 0
@@ -624,6 +626,8 @@ export function finalizeDetectedPayments(
   raw: Partial<DetectedPayments>,
 ): DetectedPayments {
   const grossSales = Math.max(0, Math.round(raw.grossSales ?? 0));
+  const itemSalesAmount = Math.max(0, Math.round(raw.itemSalesAmount ?? 0));
+  const printedGrossSales = Math.max(0, Math.round(raw.printedGrossSales ?? 0));
   const rawPrintedDiscount = Math.max(
     0,
     Math.round(raw.printedDiscount ?? raw.tiktokGoDiscount ?? 0),
@@ -634,15 +638,49 @@ export function finalizeDetectedPayments(
   const gofood = Math.max(0, Math.round(raw.gofood ?? 0));
   const cashOut = Math.max(0, Math.round(raw.cashOut ?? 0));
   const cashIn = Math.max(0, Math.round(raw.cashIn ?? 0));
+  const rawPosCash = Math.max(0, Math.round(raw.posCash ?? 0));
+  const settlementCash = Math.max(0, Math.round(raw.settlementCash ?? 0));
   const printedCash = Math.round(raw.totalCash ?? 0);
   const printedOmset = Math.max(0, Math.round(raw.printedOmset ?? raw.totalOmset ?? 0));
 
-  if (grossSales > 0 && printedOmset > 0 && grossSales > printedOmset) {
-    tiktokGoDiscount = grossSales - printedOmset;
+  const totalNonTunai = qrBca + tiktokGo + gofood;
+  const effectivePosCash =
+    rawPosCash > 0
+      ? rawPosCash
+      : settlementCash > 0
+        ? Math.max(0, settlementCash + cashOut - cashIn)
+        : printedCash > 0
+          ? cashOut > 0 || cashIn > 0
+            ? Math.max(0, printedCash + cashOut - cashIn)
+            : printedCash
+          : 0;
+  const totalMethodPayments =
+    effectivePosCash > 0 ? effectivePosCash + totalNonTunai : 0;
+
+  const grossBaseline = printedGrossSales > 0 ? printedGrossSales : grossSales;
+  if (grossBaseline > 0 && printedOmset > 0 && grossBaseline > printedOmset) {
+    tiktokGoDiscount = grossBaseline - printedOmset;
   }
 
+  const omsetMatchesPrintedGross =
+    printedOmset > 0 &&
+    ((printedGrossSales > 0 && printedOmset === printedGrossSales) ||
+      (grossSales > 0 && printedOmset === grossSales));
+  const paymentsMatchOmsetOrGross =
+    totalMethodPayments > 0 &&
+    ((printedOmset > 0 && totalMethodPayments === printedOmset) ||
+      (printedGrossSales > 0 && totalMethodPayments === printedGrossSales) ||
+      (grossSales > 0 && totalMethodPayments === grossSales));
+
   let totalOmset = printedOmset;
-  if (grossSales > 0) {
+  if (omsetMatchesPrintedGross || paymentsMatchOmsetOrGross) {
+    totalOmset =
+      printedOmset > 0
+        ? printedOmset
+        : printedGrossSales > 0
+          ? printedGrossSales
+          : totalMethodPayments;
+  } else if (grossSales > 0) {
     const formulaOmset = Math.max(0, grossSales - tiktokGoDiscount);
     totalOmset =
       printedOmset > 0 &&
@@ -653,14 +691,21 @@ export function finalizeDetectedPayments(
         : formulaOmset;
   }
 
-  const totalNonTunai = qrBca + tiktokGo + gofood;
   const expectedTotalCash = totalOmset - totalNonTunai - cashOut + cashIn;
   const cashValidationDiff =
-    printedCash !== 0 ? printedCash - expectedTotalCash : null;
+    settlementCash > 0
+      ? settlementCash - expectedTotalCash
+      : rawPosCash > 0 && (cashOut > 0 || cashIn > 0)
+        ? rawPosCash - (totalOmset - totalNonTunai)
+        : printedCash !== 0
+          ? printedCash - expectedTotalCash
+          : null;
   const cashOutNote = raw.cashOutNote?.trim() || undefined;
 
   return {
     grossSales,
+    ...(itemSalesAmount > 0 ? {itemSalesAmount} : {}),
+    ...(printedGrossSales > 0 ? {printedGrossSales} : {}),
     qrBca,
     tiktokGo,
     gofood,
@@ -668,6 +713,8 @@ export function finalizeDetectedPayments(
     cashOut,
     ...(cashOutNote ? {cashOutNote} : {}),
     cashIn,
+    ...(effectivePosCash > 0 ? {posCash: effectivePosCash} : {}),
+    ...(settlementCash > 0 ? {settlementCash} : {}),
     totalCash: printedCash,
     totalOmset,
     printedOmset,
@@ -702,6 +749,14 @@ export function mergeDetectedPayments(
       primary?.grossSales && primary.grossSales > 0
         ? primary.grossSales
         : (fallback?.grossSales ?? 0),
+    itemSalesAmount:
+      primary?.itemSalesAmount && primary.itemSalesAmount > 0
+        ? primary.itemSalesAmount
+        : (fallback?.itemSalesAmount ?? 0),
+    printedGrossSales:
+      primary?.printedGrossSales && primary.printedGrossSales > 0
+        ? primary.printedGrossSales
+        : (fallback?.printedGrossSales ?? 0),
     qrBca: primary?.qrBca && primary.qrBca > 0 ? primary.qrBca : (fallback?.qrBca ?? 0),
     tiktokGo:
       primary?.tiktokGo && primary.tiktokGo > 0 ? primary.tiktokGo : (fallback?.tiktokGo ?? 0),
@@ -719,6 +774,12 @@ export function mergeDetectedPayments(
         : (fallback?.cashOutNote?.trim() || undefined),
     cashIn:
       primary?.cashIn && primary.cashIn > 0 ? primary.cashIn : (fallback?.cashIn ?? 0),
+    posCash:
+      primary?.posCash && primary.posCash > 0 ? primary.posCash : (fallback?.posCash ?? 0),
+    settlementCash:
+      primary?.settlementCash && primary.settlementCash > 0
+        ? primary.settlementCash
+        : (fallback?.settlementCash ?? 0),
     totalCash:
       primary?.totalCash && primary.totalCash > 0 ? primary.totalCash : (fallback?.totalCash ?? 0),
     totalOmset:
@@ -905,9 +966,43 @@ const PAYMENT_LABEL_PATTERNS: Array<{
   },
 ];
 
+function joinWrappedMenuPrefixAndTail(prefix: string, tail: string): string {
+  const p = prefix.trim();
+  const t = tail.trim();
+  if (!p) return t;
+  if (!t) return p;
+  if (
+    (/\b(?:ay)$/i.test(p) && /^am\b/i.test(t)) ||
+    (/\b(?:be)$/i.test(p) && /^(?:ef|eef)\b/i.test(t)) ||
+    (/\b(?:bo)$/i.test(p) && /^jot?\b/i.test(t)) ||
+    (/\b(?:bojo)$/i.test(p) && /^t\b/i.test(t)) ||
+    (/\b(?:mo)$/i.test(p) && /^(?:zz?a|zarell?a|arell?a|rell?a)\b/i.test(t)) ||
+    (/\b(?:moz+)$/i.test(p) && /^(?:a|za|arell?a|rell?a)\b/i.test(t))
+  ) {
+    return `${p}${t}`.replace(/\s{2,}/g, ' ').trim();
+  }
+  if (/\bmozza$/i.test(p) && /^(?:zz?a|a|mozarell?a)\b/i.test(t)) {
+    const rest = t.replace(/^(?:zz?a|a|mozarell?a)(?:\s+|$)/i, '').trim();
+    return rest ? `${p} ${rest}` : p;
+  }
+  if (/\bayam$/i.test(p) && /^am\b/i.test(t)) {
+    const rest = t.replace(/^am(?:\s+|$)/i, '').trim();
+    return rest ? `${p} ${rest}` : p;
+  }
+  if (/\bbeef$/i.test(p) && /^(?:ef|eef)\b/i.test(t)) {
+    const rest = t.replace(/^(?:ef|eef)(?:\s+|$)/i, '').trim();
+    return rest ? `${p} ${rest}` : p;
+  }
+  if (/\bbojot$/i.test(p) && /^(?:t|jot)\b/i.test(t)) {
+    const rest = t.replace(/^(?:t|jot)(?:\s+|$)/i, '').trim();
+    return rest ? `${p} ${rest}` : p;
+  }
+  return `${p} ${t}`.replace(/\s{2,}/g, ' ').trim();
+}
+
 export function mergeWrappedOcrMenuLines(text: string): string {
   if (!text) return '';
-  return text
+  const preMerged = text
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
     // Rejoin known split Cimol menu words across line breaks (never merging numeric rows or dividers)
@@ -919,6 +1014,8 @@ export function mergeWrappedOcrMenuLines(text: string): string {
     .replace(/\b(moz(?:z?a)?)[ \t]*\n[ \t]*(rel+a\b)/gi, 'MOZARELLA')
     .replace(/\b(cimol[ \t]+ku)[ \t]*\n[ \t]*(ah\b)/gi, 'CIMOL KUAH')
     .replace(/\b(kuah)[ \t]*\n[ \t]*(kej(?:u)?\b)/gi, 'KUAH KEJU')
+    .replace(/\b(mix[ \t]+bojo)[ \t]*\n[ \t]*(t\b)/gi, 'MIX BOJOT')
+    .replace(/\b(mix[ \t]+moz+)[ \t]*\n[ \t]*(a[ \t]+(?:beef|ayam)\b)/gi, 'MIX MOZZA $2')
     .replace(/\b(mix[ \t]+moz+)[ \t]*\n[ \t]*(za(?:rel+a)?[ \t]+beef\b)/gi, 'MIX MOZZA BEEF')
     .replace(/\b(mix[ \t]+moz+a(?:rel+a)?)[ \t]*\n[ \t]*(beef|ayam)\b/gi, 'MIX MOZZA $2')
     .replace(/\b(mix[ \t]+ay)[ \t]*\n[ \t]*(am[ \t]+beef\b)/gi, 'MIX AYAM BEEF')
@@ -933,12 +1030,48 @@ export function mergeWrappedOcrMenuLines(text: string): string {
     .replace(
       /(^|\n)[ \t]*(ay|be|bo|mo|za)[ \t]*\n[ \t]*(am|ef|jot|zz?a|rel+a)(?=[ \t]+(?:porsi|kuah|besar|kecil|\d)|\n|$)/gi,
       '$1$2$3',
-    )
+    );
+
+  // Also join 2-line wrapped narrow-paper item rows where prices sit at the end of line 1
+  // and the rest of the menu name wraps onto line 2 (e.g. "CIMOL AY 22.000 1 22.000" + "AM PORSI BESAR").
+  const rawLines = preMerged.split('\n');
+  const joinedLines: string[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const cur = rawLines[i];
+    const next = i + 1 < rawLines.length ? rawLines[i + 1]?.trim() : '';
+    const m =
+      /^(.*?)(\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+\s+\d{1,4}(?:\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+)?)\s*$/i.exec(
+        cur.trim(),
+      );
+    const isStructuralOrSummary = (ln: string) =>
+      /^(?:category\s*:|kategori\s*:|total\b|\[foto\s+\d+\]|-+|summary\s*sales|method\s*of\s*payment|payment|cash|qr\s*bca|qris|tiktok|gofood|item\s*sales|gross\s*sales|discount|diskon|om[sz]et|net\s*sales|ringkasan|void|jenis\s*pemesanan|order\s*type)/i.test(
+        ln,
+      );
+    const isTailContinuation =
+      Boolean(next) &&
+      !isStructuralOrSummary(next) &&
+      !/\d{1,3}(?:[.,]\d{3})+|\d+|[×x]\s*\d+/i.test(next) &&
+      /^(?:am|ef|eef|jot|ot|t|zz?a|za|a|zarell?a|arell?a|rell?a|kuah|keju|kej|porsi|besar|kecil|small|large|beef|ayam|mozza|bojot)\b/i.test(
+        next,
+      );
+    if (m && /[A-Za-z]/.test(m[1]) && !isStructuralOrSummary(cur.trim()) && isTailContinuation) {
+      const mergedName = joinWrappedMenuPrefixAndTail(m[1], next);
+      joinedLines.push(`${mergedName}${m[2]}`);
+      i++;
+      continue;
+    }
+    joinedLines.push(cur);
+  }
+
+  return joinedLines
+    .join('\n')
     // Also rejoin same-line OCR word splits
     .replace(/\bcimol[ \t]+ay[ \t]+am\b/gi, 'CIMOL AYAM')
     .replace(/\bcimol[ \t]+be[ \t]+ef\b/gi, 'CIMOL BEEF')
     .replace(/\bcimol[ \t]+bo[ \t]+jot\b/gi, 'CIMOL BOJOT')
     .replace(/\bcimol[ \t]+mo[ \t]+(zz?a(?:rel+a)?)\b/gi, 'CIMOL MO$1')
+    .replace(/\bmix[ \t]+bojo[ \t]+t\b/gi, 'MIX BOJOT')
+    .replace(/\bmix[ \t]+mozz[ \t]+a\b/gi, 'MIX MOZZA')
     .replace(/\b(?:cimol[ \t]+)?(?:mo[ \t]+)?zarell?a[ \t]+kuah[ \t]+kej(?:u)?\b/gi, (m) =>
       /\bcimol\b/i.test(m) ? 'CIMOL MOZARELLA KUAH KEJU' : 'MOZARELLA KUAH KEJU',
     )
@@ -1835,14 +1968,14 @@ function extractBlockPayments(blockText: string): DetectedPayments {
     result.totalOmset = explicitOmset;
   }
 
+  const methodCashPos = cashByPriority[1] ?? 0;
+  const settlementCashPos = cashByPriority[5] ?? cashByPriority[3] ?? 0;
   result.totalCash =
-    cashByPriority[5] ?? cashByPriority[3] ?? cashByPriority[1] ?? 0;
+    settlementCashPos > 0 ? settlementCashPos : methodCashPos;
 
   // Fallback aman jika pada struk terdapat bagian Cash In/Out serta kedua angka
   // CASH POS (priority 1) dan Total Settlement Cash (priority 5) yang berbeda,
   // namun nominal detail Cash Out/In terpotong atau buram.
-  const methodCashPos = cashByPriority[1] ?? 0;
-  const settlementCashPos = cashByPriority[5] ?? 0;
   if (
     result.cashOut === 0 &&
     result.cashIn === 0 &&
@@ -1865,12 +1998,21 @@ function extractBlockPayments(blockText: string): DetectedPayments {
     }
   }
 
-  return finalizeDetectedPayments(result);
+  return finalizeDetectedPayments({
+    ...result,
+    itemSalesAmount: itemSalesVal,
+    printedGrossSales: grossSalesFallback,
+    printedOmset: explicitOmset,
+    posCash: methodCashPos,
+    settlementCash: settlementCashPos,
+  });
 }
 
 export function extractPaymentsFromOcrText(text: string): DetectedPayments {
-  const total = {
+  const total: Partial<DetectedPayments> = {
     grossSales: 0,
+    itemSalesAmount: 0,
+    printedGrossSales: 0,
     qrBca: 0,
     tiktokGo: 0,
     gofood: 0,
@@ -1878,6 +2020,8 @@ export function extractPaymentsFromOcrText(text: string): DetectedPayments {
     cashOut: 0,
     cashOutNote: '',
     cashIn: 0,
+    posCash: 0,
+    settlementCash: 0,
     totalCash: 0,
     totalOmset: 0,
     printedOmset: 0,
@@ -1915,6 +2059,8 @@ export function extractPaymentsFromOcrText(text: string): DetectedPayments {
     // Jangan pernah menjumlahkan (+=) angka summary/payment yang muncul ganda akibat foto tumpang tindih:
     // selalu gunakan nilai tunggal (overwrite jika > 0) agar 454.000 tidak menjadi 908.000.
     if ((parsed.grossSales ?? 0) > 0) total.grossSales = parsed.grossSales ?? 0;
+    if ((parsed.itemSalesAmount ?? 0) > 0) total.itemSalesAmount = parsed.itemSalesAmount ?? 0;
+    if ((parsed.printedGrossSales ?? 0) > 0) total.printedGrossSales = parsed.printedGrossSales ?? 0;
     if (parsed.qrBca > 0) total.qrBca = parsed.qrBca;
     if (parsed.tiktokGo > 0) total.tiktokGo = parsed.tiktokGo;
     if ((parsed.gofood ?? 0) > 0) total.gofood = parsed.gofood ?? 0;
@@ -1926,6 +2072,8 @@ export function extractPaymentsFromOcrText(text: string): DetectedPayments {
       }
     }
     if ((parsed.cashIn ?? 0) > 0) total.cashIn = parsed.cashIn ?? 0;
+    if ((parsed.posCash ?? 0) > 0) total.posCash = parsed.posCash ?? 0;
+    if ((parsed.settlementCash ?? 0) > 0) total.settlementCash = parsed.settlementCash ?? 0;
     if (parsed.totalCash > 0) total.totalCash = parsed.totalCash;
     if (parsed.totalOmset > 0) total.totalOmset = parsed.totalOmset;
     if ((parsed.printedOmset ?? 0) > 0) total.printedOmset = parsed.printedOmset ?? 0;
@@ -4779,7 +4927,7 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
       // Mid-word joins (no space): AY+AM, BE+EF, BO+JOT, MO+ZZA, MO+ZARELLA, MOZZ+A, BOJO+T
       if (
         (/\b(?:ay)$/i.test(p) && /^am\b/i.test(t)) ||
-        (/\b(?:be)$/i.test(p) && /^ef\b/i.test(t)) ||
+        (/\b(?:be)$/i.test(p) && /^(?:ef|eef)\b/i.test(t)) ||
         (/\b(?:bo)$/i.test(p) && /^jot?\b/i.test(t)) ||
         (/\b(?:bojo)$/i.test(p) && /^t\b/i.test(t)) ||
         (/\b(?:mo)$/i.test(p) && /^(?:zz?a|zarell?a|arell?a|rell?a)\b/i.test(t)) ||
@@ -4787,7 +4935,7 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
       ) {
         return `${p}${t}`.replace(/\s{2,}/g, ' ').trim();
       }
-      // Avoid duplicating already-expanded MOZZA + ZZA / MOZZA + A / MOZZA + MOZARELLA / BEEF + EF / AYAM + AM
+      // Avoid duplicating already-expanded MOZZA + ZZA / MOZZA + A / MOZZA + MOZARELLA / BEEF + EF / AYAM + AM / BOJOT + T
       if (
         (/\bmozza$/i.test(p) && /^(?:zz?a|a)\b/i.test(t)) ||
         (/\bmozza$/i.test(p) && /^mozarell?a\b/i.test(t))
@@ -4800,8 +4948,11 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
       if (/\bayam$/i.test(p) && /^am\b/i.test(t)) {
         return `${p} ${t.replace(/^am\s*/i, '')}`.replace(/\s{2,}/g, ' ').trim();
       }
-      if (/\bbeef$/i.test(p) && /^ef\b/i.test(t)) {
-        return `${p} ${t.replace(/^ef\s*/i, '')}`.replace(/\s{2,}/g, ' ').trim();
+      if (/\bbeef$/i.test(p) && /^(?:ef|eef)\b/i.test(t)) {
+        return `${p} ${t.replace(/^(?:ef|eef)\s*/i, '')}`.replace(/\s{2,}/g, ' ').trim();
+      }
+      if (/\bbojot$/i.test(p) && /^(?:t|jot)\b/i.test(t)) {
+        return `${p} ${t.replace(/^(?:t|jot)\s*/i, '')}`.replace(/\s{2,}/g, ' ').trim();
       }
       return `${p} ${t}`.replace(/\s{2,}/g, ' ').trim();
     };
@@ -5219,6 +5370,7 @@ export function detectTruncatedOrMissingOcrItems(
   const omsetDiff = itemSalesReceipt > 0 ? itemSalesReceipt - parsedItemsOmset : 0;
   const qtyDiff = receiptQty !== null && receiptQty > 0 ? receiptQty - parsedQtySum : 0;
   const hasAnyMismatch = omsetDiff !== 0 || qtyDiff !== 0;
+  const hasExplicitKuahOrBowlKeyword = /\b(?:kuah|ku4h|bowl)\b/i.test(rawText || '');
 
   if (rawText && rawText.trim()) {
     const lines = rawText
@@ -5246,7 +5398,7 @@ export function detectTruncatedOrMissingOcrItems(
       const catM = /^(?:category|kategori)\s*:\s*(.+)$/i.exec(ln);
       if (catM) {
         const ck = getCanonicalDretailCategoryKey(catM[1].trim());
-        inKuahCat = ck === 'kuah';
+        inKuahCat = ck === 'kuah' && hasExplicitKuahOrBowlKeyword;
         inIgnored = ck === '__ignored__';
         activeCatKey = ck !== '__ignored__' ? ck : null;
         activeCatLabel = catM[1].trim();
@@ -5288,7 +5440,7 @@ export function detectTruncatedOrMissingOcrItems(
         }
       }
 
-      if (inKuahCat) {
+      if (inKuahCat && hasExplicitKuahOrBowlKeyword) {
         // Detect truncated Kuah lines in raw OCR (e.g. "CIMOL Be", "CIMOL MO", "CIMOL MOZZA" without KUAH)
         if (/\bcimol\s+(?:be|bee|ay|aya|bo|boj|mo|moz)\b(?![A-Za-z])/i.test(ln)) {
           const norm = normalizeDretailKuahItemName(ln.replace(/\s+(?:\d|[×x]).*$/i, ''), 15000);
@@ -5315,7 +5467,11 @@ export function detectTruncatedOrMissingOcrItems(
       }
 
       // Check explicitly named Kuah items in raw text that are missing from subItems
-      if (/\bkuah\b/i.test(ln) && /\b(?:ayam|beef|mozz?a|zarella|bojot)\b/i.test(ln)) {
+      if (
+        hasExplicitKuahOrBowlKeyword &&
+        /\b(?:kuah|bowl)\b/i.test(ln) &&
+        /\b(?:ayam|beef|mozz?a|zarella|bojot)\b/i.test(ln)
+      ) {
         const kv = resolveKuahVariantFromName(ln, true);
         if (kv && kuahVariants[kv] === 0) {
           const labelMap: Record<KuahVariantKey, string> = {
@@ -5358,8 +5514,8 @@ export function detectTruncatedOrMissingOcrItems(
       }
     }
 
-    // Compare Category:Cimol Kuah printed Total vs validated parsed Kuah total (NEVER warn if already 10/10!)
-    if (kuahPrintedTotalQty > parsedKuahSum) {
+    // Compare Category:Cimol Kuah printed Total ONLY when explicit Kuah/Bowl keyword appears in receipt!
+    if (hasExplicitKuahOrBowlKeyword && kuahPrintedTotalQty > parsedKuahSum) {
       const missingKuahQty = kuahPrintedTotalQty - parsedKuahSum;
       const missingAmt =
         kuahPrintedTotalAmt > parsedKuahSum * 15000
@@ -5391,36 +5547,17 @@ export function detectTruncatedOrMissingOcrItems(
     }
   }
 
-  // Fallback deficit suggestion when ITEM SALES exceeds parsed menu total by multiple of 15.000
-  if (
-    hasAnyMismatch &&
-    omsetDiff >= 15000 &&
-    omsetDiff % 15000 === 0 &&
-    !issues.some((x) => x.kind === 'missing_kuah')
-  ) {
-    const estQty = Math.round(omsetDiff / 15000);
-    const guessVariant: KuahVariantKey =
-      kuahVariants.ayam === 0
-        ? 'ayam'
-        : kuahVariants.beef === 0
-          ? 'beef'
-          : kuahVariants.mozza === 0
-            ? 'mozza'
-            : 'bojot';
-    const labelMap: Record<KuahVariantKey, string> = {
-      ayam: 'Cimol Ayam Kuah Keju',
-      beef: 'Cimol Beef Kuah Keju',
-      mozza: 'Cimol Mozzarella Kuah Keju',
-      bojot: 'Cimol Bojot Kuah Keju',
-    };
+  // Neutral deficit warning when ITEM SALES / qty disagrees with parsed items — NEVER guess Kuah or Paper Bowl!
+  if (hasAnyMismatch && issues.length === 0) {
+    const absDiff = Math.abs(omsetDiff);
     pushIssue({
-      id: 'omset-kuah-deficit',
-      rawName: `Selisih −${estQty} / Rp ${omsetDiff.toLocaleString('id-ID')}`,
-      reason: `Total menu kurang Rp ${omsetDiff.toLocaleString('id-ID')} dari ITEM SALES — cocok dengan ${estQty}× ${labelMap[guessVariant]}.`,
+      id: 'item-sales-diff-neutral',
+      rawName:
+        absDiff > 0
+          ? `Selisih menu vs ITEM SALES: Rp ${absDiff.toLocaleString('id-ID')}`
+          : `Selisih Qty menu vs struk: ${qtyDiff > 0 ? `+${qtyDiff}` : qtyDiff} porsi`,
+      reason: 'cek item yang terpotong/belum terbaca',
       kind: 'deficit_summary',
-      suggestedKuahVariant: guessVariant,
-      suggestedQty: estQty,
-      suggestedPrice: 15000,
     });
   }
 

@@ -5,6 +5,7 @@ import {
   breakdownWithKuahToTotals,
   calcPaperBagFromSales,
   calcTotalOmsetFromBreakdown,
+  computePaymentMetrics,
   computeSalesReconciliation,
   detectTruncatedOrMissingOcrItems,
   getVarianceItems,
@@ -733,5 +734,162 @@ assert.ok(
   'Must emit unparsed_line deficit for missing Mozza category rows',
 );
 console.log('PASS regular/Mix category deficit detection (unparsed_line)');
+
+// 14. Two-line wrapped Shift Report Settlement items (6 patterns) + Payment Check + Cash Out GAS
+const SHIFT_REPORT_WRAPPED_AND_CASHOUT = `------------Shift Report Settlement------------
+OP : Kasir Shift 1
+ReportNo : 26-0301
+Category:Cimol Ayam
+CIMOL AY 22.000 1 22.000
+AM PORSI BESAR
+Total 1 22.000
+Category:Cimol Bojot
+CIMOL BO 12.000 8 96.000
+JOT PORSI BESAR
+Total 8 96.000
+Category:Cimol Mozza
+CIMOL MO 22.000 7 154.000
+ZZA PORSI BESAR
+Total 7 154.000
+Category:Cimol Beef
+CIMOL BE 11.000 1 11.000
+EF PORSI KECIL
+Total 1 11.000
+Category:Cimol Mix
+MIX BOJO 17.000 2 34.000
+T BEEF
+MIX MOZZ 22.000 2 44.000
+A AYAM
+Total 4 78.000
+----------------SUMMARY SALES--------------------
+ITEM SALES 584.000
+DISCOUNT BILL 15.000
+GROSS SALES 584.000
+OMSET 584.000
+----------------METHOD OF PAYMENT--------------------
+CASH 137.000
+QR BCA 368.000
+TIKTOK GO 79.000
+Total 584.000
+----------------CASH MANAGEMENT--------------------
+Cash Out 22.000 GAS
+Total Settlement Cash 115.000`;
+
+const merged6Patterns = mergeWrappedOcrMenuLines(
+  [
+    'CIMOL AY 22.000 1 22.000',
+    'AM PORSI BESAR',
+    'CIMOL BO 12.000 8 96.000',
+    'JOT PORSI BESAR',
+    'CIMOL MO 22.000 7 154.000',
+    'ZZA PORSI BESAR',
+    'CIMOL BE 11.000 1 11.000',
+    'EF PORSI KECIL',
+    'MIX BOJO 17.000 2 34.000',
+    'T BEEF',
+    'MIX MOZZ 22.000 2 44.000',
+    'A AYAM',
+  ].join('\n'),
+);
+assert.ok(merged6Patterns.includes('CIMOL AYAM PORSI BESAR 22.000 1 22.000'), 'Join AY+AM PORSI BESAR');
+assert.ok(merged6Patterns.includes('CIMOL BOJOT PORSI BESAR 12.000 8 96.000'), 'Join BO+JOT PORSI BESAR');
+assert.ok(merged6Patterns.includes('CIMOL MOZZA PORSI BESAR 22.000 7 154.000'), 'Join MO+ZZA PORSI BESAR');
+assert.ok(merged6Patterns.includes('CIMOL BEEF PORSI KECIL 11.000 1 11.000'), 'Join BE+EF PORSI KECIL');
+assert.ok(merged6Patterns.includes('MIX BOJOT BEEF 17.000 2 34.000'), 'Join MIX BOJO+T BEEF');
+assert.ok(merged6Patterns.includes('MIX MOZZA AYAM 22.000 2 44.000'), 'Join MIX MOZZ+A AYAM');
+
+const rShift = parseSalesReceiptWithRules(SHIFT_REPORT_WRAPPED_AND_CASHOUT, parseReceiptFromText);
+assert.deepEqual(rShift.detectedBreakdown.ayam, {besar: 1, kecil: 0}, 'Wrapped Ayam 1 Besar');
+assert.deepEqual(rShift.detectedBreakdown.bojot, {besar: 8, kecil: 0}, 'Wrapped Bojot 8 Besar');
+assert.deepEqual(rShift.detectedBreakdown.mozza, {besar: 7, kecil: 0}, 'Wrapped Mozza 7 Besar');
+assert.deepEqual(rShift.detectedBreakdown.beef, {besar: 0, kecil: 1}, 'Wrapped Beef 1 Kecil');
+assert.equal(rShift.mixSales.bojotBeef, 2, 'Wrapped Mix Bojot Beef = 2');
+assert.equal(rShift.mixSales.mozzaAyam, 2, 'Wrapped Mix Mozza Ayam = 2');
+assert.deepEqual(rShift.kuahVariants, {bojot: 0, mozza: 0, ayam: 0, beef: 0}, 'NO phantom Kuah when Kuah/Bowl absent');
+assert.equal(rShift.detectedBreakdown.kuah, 0, 'Kuah count MUST stay 0');
+
+const reconShift = computeSalesReconciliation(
+  rShift.detectedBreakdown,
+  rShift.kuahVariants,
+  rShift.mixSales,
+);
+assert.equal(reconShift.paperBowlAuto, 0, 'Paper Bowl MUST stay 0 when Kuah/Bowl absent');
+
+// 15. Rp 15.000 difference without Kuah/Bowl keyword -> neutral Cek Item warning, NO +1 Kuah Ayam suggestion
+const DIFF_15K_NO_KUAH = `ReportNo : 26-0302
+Category:Cimol Ayam
+CIMOL AYAM PORSI BESAR 22.000 1 22.000
+Total 1 22.000
+Category:Cimol Mozza
+CIMOL MOZZA PORSI BESAR 22.000 7 154.000
+Total 7 154.000
+---SUMMARY SALES---
+ITEM SALES 191.000
+GROSS SALES 191.000
+OMSET 191.000`;
+const rDiffNoKuah = parseSalesReceiptWithRules(DIFF_15K_NO_KUAH, parseReceiptFromText);
+assert.equal(rDiffNoKuah.parsedItemsOmset, 176000);
+assert.equal(rDiffNoKuah.detectedPayments.itemSalesAmount, 191000);
+assert.deepEqual(rDiffNoKuah.kuahVariants, {bojot: 0, mozza: 0, ayam: 0, beef: 0});
+const noKuahIssues = detectTruncatedOrMissingOcrItems(
+  DIFF_15K_NO_KUAH,
+  rDiffNoKuah.subItems,
+  rDiffNoKuah.kuahVariants,
+  rDiffNoKuah.detectedPayments.itemSalesAmount ?? rDiffNoKuah.detectedPayments.grossSales,
+  rDiffNoKuah.parsedItemsOmset,
+  null,
+);
+assert.ok(
+  !noKuahIssues.some((x) => x.kind === 'missing_kuah' || Boolean(x.suggestedKuahVariant)),
+  'MUST NEVER guess Kuah or suggest +1 Kuah Ayam when Kuah/Bowl absent from text',
+);
+assert.ok(
+  noKuahIssues.some(
+    (x) =>
+      x.id === 'item-sales-diff-neutral' &&
+      /Selisih menu vs ITEM SALES:\s*Rp\s*15\.000/i.test(x.rawName) &&
+      /cek item yang terpotong\/belum terbaca/i.test(x.reason),
+  ),
+  'MUST emit neutral Selisih menu vs ITEM SALES: Rp 15.000 warning',
+);
+
+// 16. Cek Pembayaran preserves GROSS SALES == OMSET == (CASH + QR BCA + TIKTOK GO) & Cash Out 22.000 GAS
+assert.equal(rShift.detectedPayments.itemSalesAmount, 584000);
+assert.equal(rShift.detectedPayments.printedGrossSales, 584000);
+assert.equal(rShift.detectedPayments.totalOmset, 584000, 'Must NOT subtract DISCOUNT BILL when GROSS SALES == OMSET == methods');
+assert.equal(rShift.detectedPayments.posCash, 137000, 'POS CASH = 137.000');
+assert.equal(rShift.detectedPayments.qrBca, 368000, 'QR BCA = 368.000');
+assert.equal(rShift.detectedPayments.tiktokGo, 79000, 'TIKTOK GO = 79.000');
+assert.equal(rShift.detectedPayments.cashOut, 22000, 'Cash Out = 22.000');
+assert.equal(rShift.detectedPayments.cashOutNote, 'GAS', 'Cash Out note = GAS');
+assert.equal(rShift.detectedPayments.settlementCash, 115000, 'Total Settlement Cash = 115.000');
+assert.equal(rShift.detectedPayments.expectedTotalCash, 115000, 'Expected Cash = 137.000 - 22.000 = 115.000');
+assert.equal(rShift.detectedPayments.cashValidationDiff, 0, 'Cash Settlement diff = 0');
+
+const paymentMetricsShift = computePaymentMetrics(
+  {
+    grossSales: rShift.detectedPayments.printedGrossSales ?? rShift.detectedPayments.grossSales,
+    tiktokGoDiscount: rShift.detectedPayments.tiktokGoDiscount,
+    qrBca: rShift.detectedPayments.qrBca,
+    qrBcaDretail: rShift.detectedPayments.qrBca,
+    tiktokGo: rShift.detectedPayments.tiktokGo,
+    tiktokScanAmount: rShift.detectedPayments.tiktokGo,
+    gofood: rShift.detectedPayments.gofood,
+    posGofood: rShift.detectedPayments.gofood,
+    gofoodScanAmount: rShift.detectedPayments.gofood,
+    cashOut: rShift.detectedPayments.cashOut,
+    cashOutNote: rShift.detectedPayments.cashOutNote,
+    cashIn: rShift.detectedPayments.cashIn,
+    totalCash: rShift.detectedPayments.totalCash,
+    manualTotalCash: true,
+    customTotalOmset: rShift.detectedPayments.totalOmset,
+    manualTotalOmset: true,
+  },
+  rShift.parsedItemsOmset,
+);
+assert.equal(paymentMetricsShift.netOmset, 584000, 'computePaymentMetrics keeps netOmset=584000');
+assert.equal(paymentMetricsShift.expectedCash, 115000, 'computePaymentMetrics calculates 137k - 22k = 115k');
+assert.equal(paymentMetricsShift.cashDiff, 0, 'computePaymentMetrics cashDiff = 0');
+console.log('PASS 6 two-line wrapped joins, no phantom Kuah, separated Cek Item vs Cek Pembayaran, & Cash Out 22.000 GAS');
 
 console.log('\nALL BASELINE & REGRESSION UNIT TESTS PASSED!');

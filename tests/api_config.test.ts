@@ -4,9 +4,13 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   DEFAULT_REMOTE_OCR_API_BASE,
+  STORAGE_GEMINI_PROXY_URL_KEY,
+  buildProxyFetchInit,
+  executeProxyFetch,
   formatOcrServerError,
   getMissingGeminiProxyErrorMessage,
   installApiFetchRewrite,
+  isAppsScriptExecUrl,
   isCloudEndpointUnavailableError,
   isOnlineGeminiEndpointAvailable,
   normalizeApiBaseUrl,
@@ -36,9 +40,9 @@ test('Tidak ada hardcode URL preview Cloud Run yang mati di konfigurasi default 
     'utf8',
   );
 
-  assert.doesNotMatch(workflowSource, /ais-pre-[^'"]+\.run\.app/i);
-  assert.doesNotMatch(envExampleSource, /ais-pre-[^'"]+\.run\.app/i);
-  assert.doesNotMatch(apiConfigSource, /ais-pre-[^'"]+\.run\.app/i);
+  assert.doesNotMatch(workflowSource, /ais-pre-[^'"]+\.run\.app|AKfycbYSHgZb29dCC/i);
+  assert.doesNotMatch(envExampleSource, /ais-pre-[^'"]+\.run\.app|AKfycbYSHgZb29dCC/i);
+  assert.doesNotMatch(apiConfigSource, /ais-pre-[^'"]+\.run\.app|AKfycbYSHgZb29dCC/i);
 });
 
 test('normalizeApiBaseUrl membersihkan trailing slash dan akhiran /api', () => {
@@ -229,13 +233,116 @@ test('installApiFetchRewrite aman saat window.fetch berupa getter-only', () => {
   }
 });
 
-test('public/sw.js mem-bypass semua request non-GET, cross-origin, dan endpoint /api/ / Gemini dengan cache v7', () => {
+test('public/sw.js mem-bypass semua request non-GET, cross-origin, dan endpoint /api/ / Gemini dengan cache v8', () => {
   const swSource = fs.readFileSync(path.resolve(process.cwd(), 'public/sw.js'), 'utf8');
-  assert.match(swSource, /hitung-cimol-bojot-aa-v7/);
+  assert.match(swSource, /hitung-cimol-bojot-aa-v8/);
   assert.match(swSource, /if\s*\(request\.method\s*!==\s*'GET'\)\s*\{\s*return;\s*\}/);
   assert.match(swSource, /if\s*\(url\.origin\s*!==\s*self\.location\.origin\)\s*\{\s*return;\s*\}/);
   assert.match(swSource, /if\s*\(isApiOrOnlineOcrPath\(url\.pathname\)\)\s*\{\s*return;\s*\}/);
   assert.match(swSource, /ocr-sales/);
   assert.match(swSource, /gemini/);
   assert.match(swSource, /count-physical-stock/);
+});
+
+test('Google Apps Script (/exec) mempertahankan URL utuh, memakai text/plain CORS-safe + redirect follow, dan menghapus cache localStorage lama', async () => {
+  const gasUrl = 'https://script.google.com/macros/s/AKfycbTestFreshDeployment123/exec';
+  const ghLoc = {
+    protocol: 'https:',
+    hostname: 'cobain-apk.github.io',
+    port: '',
+    origin: 'https://cobain-apk.github.io',
+  };
+
+  assert.equal(isAppsScriptExecUrl(gasUrl), true);
+  assert.equal(isAppsScriptExecUrl('https://gemini-proxy.example.com'), false);
+
+  // /exec tidak boleh ditambah /api/ocr-sales di belakangnya
+  assert.equal(resolveApiUrl('/api/ocr-sales', {location: ghLoc, configuredBase: gasUrl}), gasUrl);
+  assert.equal(
+    resolveApiUrl('/api/count-physical-stock', {location: ghLoc, configuredBase: gasUrl}),
+    gasUrl,
+  );
+
+  // Cache localStorage lama tidak boleh mengunci / meng-override build runtime
+  const prevWin = (globalThis as Record<string, unknown>).window;
+  const storageMap = new Map<string, string>([
+    [STORAGE_GEMINI_PROXY_URL_KEY, 'https://script.google.com/macros/s/AKfycbOldCached/exec'],
+  ]);
+  const mockWin: Record<string, unknown> = {
+    location: ghLoc,
+    localStorage: {
+      getItem: (k: string) => storageMap.get(k) ?? null,
+      removeItem: (k: string) => {
+        storageMap.delete(k);
+      },
+    },
+    fetch: async () => new Response('{}'),
+  };
+  (globalThis as Record<string, unknown>).window = mockWin;
+  try {
+    installApiFetchRewrite();
+    assert.equal(storageMap.has(STORAGE_GEMINI_PROXY_URL_KEY), false);
+    assert.equal(resolveApiBaseUrl({location: ghLoc}), '');
+  } finally {
+    if (prevWin === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWin;
+    }
+  }
+
+  // Request init untuk GAS /exec memakai text/plain + redirect: follow + metadata endpoint
+  const gasInit = buildProxyFetchInit(gasUrl, '/api/ocr-sales', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({imageBase64: 'data:image/jpeg;base64,abc', mimeType: 'image/jpeg'}),
+  });
+  assert.equal(gasInit.redirect, 'follow');
+  assert.equal(gasInit.mode, 'cors');
+  assert.deepEqual(gasInit.headers, {'Content-Type': 'text/plain;charset=utf-8'});
+  const parsedBody = JSON.parse(String(gasInit.body)) as {endpoint?: string; route?: string};
+  assert.equal(parsedBody.endpoint, '/api/ocr-sales');
+  assert.equal(parsedBody.route, '/api/ocr-sales');
+
+  // Kegagalan fetch/CORS pada GAS /exec menyertakan URL lengkap + HTTP 0
+  await assert.rejects(
+    () =>
+      executeProxyFetch(
+        gasUrl,
+        '/api/ocr-sales',
+        {method: 'POST', body: '{}'},
+        async () => {
+          throw new TypeError('Failed to fetch');
+        },
+      ),
+    (err: unknown) => {
+      assert(err instanceof Error);
+      assert.match(err.message, /AKfycbTestFreshDeployment123\/exec/);
+      assert.match(err.message, /HTTP 0/);
+      return true;
+    },
+  );
+
+  // Respon HTML otorisasi Google (200 OK text/html) dikonversi menjadi error terstruktur HTTP 401 dengan URL lengkap
+  const authRes = await executeProxyFetch(
+    gasUrl,
+    '/api/ocr-sales',
+    {method: 'POST', body: '{}'},
+    async () =>
+      new Response('<html><title>Sign in - Google Accounts</title></html>', {
+        status: 200,
+        headers: {'Content-Type': 'text/html'},
+      }),
+  );
+  assert.equal(authRes.status, 401);
+  const authPayload = (await authRes.json()) as {error?: string};
+  assert.match(authPayload.error ?? '', /AKfycbTestFreshDeployment123\/exec/);
+  assert.match(authPayload.error ?? '', /HTTP 401/);
+
+  // formatOcrServerError menampilkan URL lengkap, HTTP status, dan menjaga data tetap aman
+  const formattedCors = formatOcrServerError(new TypeError('Failed to fetch'), 'Gagal', gasUrl);
+  assert.match(formattedCors, /AKfycbTestFreshDeployment123\/exec/);
+  assert.match(formattedCors, /HTTP 0/);
+  assert.match(formattedCors, /Anyone/i);
+  assert.match(formattedCors, /Data di layar tetap aman/);
 });

@@ -73,6 +73,7 @@ import {
   type OcrMode as HybridOcrSource,
 } from './ocr/ocrContract';
 import {
+  executeProxyFetch,
   formatOcrServerError,
   getMissingGeminiProxyErrorMessage,
   isOnlineGeminiEndpointAvailable,
@@ -1591,7 +1592,14 @@ export default function App() {
             ? parsed.totalItemSoldReceipt
             : null,
         parsedItemsOmset: Math.max(0, Math.round(parsed.parsedItemsOmset ?? 0)),
-        itemSalesReceipt: Math.max(0, Math.round(parsed.detectedPayments?.grossSales ?? 0)),
+        itemSalesReceipt: Math.max(
+          0,
+          Math.round(
+            parsed.detectedPayments?.itemSalesAmount ??
+              parsed.detectedPayments?.grossSales ??
+              0,
+          ),
+        ),
         subItems: parsed.subItems ?? [],
       });
     }
@@ -1673,8 +1681,14 @@ export default function App() {
       const nextCashOutNote = dp.cashOutNote?.trim() || '';
       const nextCashIn = Math.max(0, dp.cashIn ?? 0);
       const hasOcrOmset = nextGross > 0 || dp.totalOmset > 0;
-      const nextOmsetVal =
-        nextGross > 0
+      const shouldKeepReceiptOmset =
+        dp.totalOmset > 0 &&
+        ((dp.printedOmset ?? 0) > 0 ||
+          (dp.totalOmset === nextGross && nextGross > 0) ||
+          (dp.printedGrossSales ?? 0) === dp.totalOmset);
+      const nextOmsetVal = shouldKeepReceiptOmset
+        ? dp.totalOmset
+        : nextGross > 0
           ? Math.max(0, nextGross - nextDisc)
           : dp.totalOmset > 0
             ? dp.totalOmset
@@ -2061,7 +2075,8 @@ export default function App() {
           if (!isOnlineGeminiEndpointAvailable()) {
             throw new Error(getMissingGeminiProxyErrorMessage());
           }
-          const res = await fetch(resolveApiUrl('/api/count-physical-stock'), {
+          const targetUrl = resolveApiUrl('/api/count-physical-stock');
+          const res = await executeProxyFetch(targetUrl, '/api/count-physical-stock', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({
@@ -2078,6 +2093,7 @@ export default function App() {
               formatOcrServerError(
                 data?.error || res.status,
                 'Gagal menghitung stok fisik dari foto.',
+                targetUrl,
               ),
             );
           }
@@ -2102,6 +2118,7 @@ export default function App() {
           const msg = formatOcrServerError(
             err,
             'Gagal membaca foto stok fisik.',
+            resolveApiUrl('/api/count-physical-stock'),
           );
           setPhotoCountError(msg);
           const errList = physicalPhotosRef.current.map((item) =>
@@ -3386,6 +3403,9 @@ export default function App() {
                     </div>
 
                     {(() => {
+                      const hasExplicitKuahOrBowlKeyword = /\b(?:kuah|ku4h|bowl)\b/i.test(
+                        ocrText || '',
+                      );
                       const qtyMismatch =
                         ocrRecon.receiptQty !== null &&
                         ocrRecon.receiptQty !== salesRecon.totalAllPortions;
@@ -3412,146 +3432,221 @@ export default function App() {
                       const actionIssues = ocrIssues.filter(
                         (x) =>
                           (itemSalesMismatch || qtyMismatch) &&
-                          (x.kind === 'missing_kuah' ||
+                          ((x.kind === 'missing_kuah' && hasExplicitKuahOrBowlKeyword) ||
                             x.kind === 'deficit_summary' ||
                             x.kind === 'truncated_name' ||
                             x.kind === 'unparsed_line'),
                       );
-                      const hasAnyWarning =
+                      const hasPaymentMethods =
+                        paymentMetrics.netOmset > 0 &&
+                        (paymentMetrics.qrBca > 0 ||
+                          paymentMetrics.tiktokGoNet > 0 ||
+                          paymentMetrics.gofood > 0 ||
+                          paymentMetrics.expectedCash > 0 ||
+                          (paymentSummary.cashOut ?? 0) > 0 ||
+                          (paymentSummary.cashIn ?? 0) > 0);
+                      const posCashMethod =
+                        paymentMetrics.netOmset - paymentMetrics.totalNonTunai;
+                      const paymentTargetOmset =
+                        paymentMetrics.netOmset > 0
+                          ? paymentMetrics.netOmset
+                          : paymentMetrics.grossSales;
+                      const totalMethodPaymentSum =
+                        posCashMethod +
+                        paymentMetrics.qrBca +
+                        paymentMetrics.tiktokGoNet +
+                        paymentMetrics.gofood;
+                      const paymentMatch =
+                        paymentTargetOmset > 0 && totalMethodPaymentSum === paymentTargetOmset;
+
+                      const hasItemWarning =
                         salesRecon.internalStockDiff !== 0 ||
                         qtyMismatch ||
                         itemSalesMismatch ||
                         bagManualMismatch;
-                      if (salesRecon.totalAllPortions === 0 && !hasAnyWarning) return null;
+                      if (
+                        salesRecon.totalAllPortions === 0 &&
+                        !hasItemWarning &&
+                        !hasPaymentMethods
+                      ) {
+                        return null;
+                      }
                       const effectiveCheckOmset =
-                        ocrRecon.parsedItemsOmset > 0 ? ocrRecon.parsedItemsOmset : calculatedOmset;
+                        ocrRecon.parsedItemsOmset > 0
+                          ? ocrRecon.parsedItemsOmset
+                          : calculatedOmset;
                       const omsetDelta =
                         ocrRecon.itemSalesReceipt > 0
                           ? ocrRecon.itemSalesReceipt - effectiveCheckOmset
                           : 0;
-                      const fallbackKuahVariant: KuahVariantKey =
-                        kuahVariants.ayam === 0
-                          ? 'ayam'
-                          : kuahVariants.beef === 0
-                            ? 'beef'
-                            : kuahVariants.mozza === 0
-                              ? 'mozza'
-                              : 'bojot';
+                      const absOmsetDelta = Math.abs(omsetDelta);
+
                       return (
-                        <div
-                          role="status"
-                          className={`rounded-xl px-3 py-2.5 text-[11px] font-mono-num space-y-1.5 ${
-                            hasAnyWarning
-                              ? 'bg-amber-50 border border-amber-200 text-amber-950'
-                              : 'bg-emerald-50/70 border border-emerald-200/80 text-emerald-900'
-                          }`}
-                        >
-                          <p className="font-semibold flex items-center gap-1.5">
-                            {hasAnyWarning ? (
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                            ) : (
-                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            )}
-                            <span>
-                              Stok: {salesRecon.regStock} reg + {salesRecon.mixStock} mix (
-                              {salesRecon.mixPortions} porsi) + {salesRecon.kuahStock} kuah ={' '}
-                              {salesRecon.totalCimolStock} stok ({salesRecon.totalCimolPortions}{' '}
-                              porsi)
-                            </span>
-                          </p>
-                          {salesRecon.internalStockDiff !== 0 && (
-                            <p className="text-amber-800 font-semibold">
-                              Selisih internal kategori vs total Pakai:{' '}
-                              {salesRecon.internalStockDiff > 0 ? '+' : ''}
-                              {salesRecon.internalStockDiff} stok
+                        <div className="space-y-2">
+                          {/* 1. Cek Item: Total Qty & Subtotal vs ITEM SALES struk */}
+                          <div
+                            role="status"
+                            className={`rounded-xl px-3 py-2.5 text-[11px] font-mono-num space-y-1.5 ${
+                              hasItemWarning
+                                ? 'bg-amber-50 border border-amber-200 text-amber-950'
+                                : 'bg-emerald-50/70 border border-emerald-200/80 text-emerald-900'
+                            }`}
+                          >
+                            <p className="font-semibold flex items-center gap-1.5">
+                              {hasItemWarning ? (
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              )}
+                              <span>
+                                Cek Item — Stok: {salesRecon.regStock} reg +{' '}
+                                {salesRecon.mixStock} mix ({salesRecon.mixPortions} porsi)
+                                {salesRecon.kuahStock > 0
+                                  ? ` + ${salesRecon.kuahStock} kuah`
+                                  : ''}{' '}
+                                = {salesRecon.totalCimolStock} stok (
+                                {salesRecon.totalCimolPortions} porsi)
+                              </span>
                             </p>
-                          )}
-                          {qtyMismatch && (
-                            <p className="text-amber-800 font-semibold">
-                              Selisih Qty vs Struk: input {salesRecon.totalAllPortions} porsi vs
-                              struk {ocrRecon.receiptQty} porsi
-                            </p>
-                          )}
-                          {itemSalesMismatch && (
-                            <p className="text-amber-800 font-semibold">
-                              Selisih vs ITEM SALES: hitung {formatRupiah(effectiveCheckOmset)} vs
-                              struk {formatRupiah(ocrRecon.itemSalesReceipt)}
-                              {omsetDelta > 0 ? ` (kurang ${formatRupiah(omsetDelta)})` : ''}
-                            </p>
-                          )}
-                          {bagManualMismatch && (
-                            <p className="text-amber-800 font-semibold">
-                              Paper Bag manual ({effectivePaperBagUsed}) ≠ otomatis (
-                              {salesRecon.paperBagAuto} = {salesRecon.regPortions} reg +{' '}
-                              {salesRecon.mixPortions} mix)
-                            </p>
-                          )}
-                          {actionIssues.length > 0 && (
-                            <div className="pt-1 border-t border-amber-200/80 space-y-1 font-sans">
-                              <p className="text-[11px] font-bold text-amber-950">
-                                Daftar item terpotong / perlu koreksi:
+                            {salesRecon.internalStockDiff !== 0 && (
+                              <p className="text-amber-800 font-semibold">
+                                Selisih internal kategori vs total Pakai:{' '}
+                                {salesRecon.internalStockDiff > 0 ? '+' : ''}
+                                {salesRecon.internalStockDiff} stok
                               </p>
-                              <ul className="space-y-1">
-                                {actionIssues.map((issue) => (
-                                  <li
-                                    key={issue.id}
-                                    className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-amber-900"
-                                  >
-                                    <span>
-                                      <strong className="font-mono-num">{issue.rawName}</strong> —{' '}
-                                      {issue.reason}
-                                    </span>
-                                    {issue.suggestedKuahVariant && issue.suggestedQty && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleQuickAddKuah(
-                                            issue.suggestedKuahVariant!,
-                                            issue.suggestedQty!,
-                                            issue.suggestedPrice ?? 15000,
-                                          )
-                                        }
-                                        className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
-                                      >
-                                        +{issue.suggestedQty} Kuah{' '}
-                                        {issue.suggestedKuahVariant.charAt(0).toUpperCase() +
-                                          issue.suggestedKuahVariant.slice(1)}
-                                      </button>
-                                    )}
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
-                          )}
-                          {itemSalesMismatch &&
-                            omsetDelta >= 15000 &&
-                            !actionIssues.some((x) => x.suggestedKuahVariant && x.suggestedQty) && (
-                              <div className="pt-1 flex flex-wrap items-center justify-between gap-2 font-sans">
-                                <span className="text-[11px] text-amber-900">
-                                  Koreksi cepat item Kuah sebelum lanjut ke Stock Tersisa:
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleQuickAddKuah(fallbackKuahVariant, 1, 15000)}
-                                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
-                                >
-                                  +1 Kuah{' '}
-                                  {fallbackKuahVariant.charAt(0).toUpperCase() +
-                                    fallbackKuahVariant.slice(1)}{' '}
-                                  (Rp 15.000)
-                                </button>
+                            )}
+                            {qtyMismatch && (
+                              <p className="text-amber-800 font-semibold">
+                                Selisih Qty vs Struk: input {salesRecon.totalAllPortions} porsi vs
+                                struk {ocrRecon.receiptQty} porsi
+                              </p>
+                            )}
+                            {itemSalesMismatch && (
+                              <p className="text-amber-800 font-semibold">
+                                Selisih menu vs ITEM SALES: {formatRupiah(absOmsetDelta)} (hitung{' '}
+                                {formatRupiah(effectiveCheckOmset)} vs struk{' '}
+                                {formatRupiah(ocrRecon.itemSalesReceipt)}, cek item yang
+                                terpotong/belum terbaca)
+                              </p>
+                            )}
+                            {bagManualMismatch && (
+                              <p className="text-amber-800 font-semibold">
+                                Paper Bag manual ({effectivePaperBagUsed}) ≠ otomatis (
+                                {salesRecon.paperBagAuto} = {salesRecon.regPortions} reg +{' '}
+                                {salesRecon.mixPortions} mix)
+                              </p>
+                            )}
+                            {actionIssues.length > 0 && (
+                              <div className="pt-1 border-t border-amber-200/80 space-y-1 font-sans">
+                                <p className="text-[11px] font-bold text-amber-950">
+                                  Daftar item terpotong / belum terbaca:
+                                </p>
+                                <ul className="space-y-1">
+                                  {actionIssues.map((issue) => (
+                                    <li
+                                      key={issue.id}
+                                      className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-amber-900"
+                                    >
+                                      <span>
+                                        <strong className="font-mono-num">{issue.rawName}</strong>{' '}
+                                        — {issue.reason}
+                                      </span>
+                                      {hasExplicitKuahOrBowlKeyword &&
+                                        issue.suggestedKuahVariant &&
+                                        issue.suggestedQty && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleQuickAddKuah(
+                                                issue.suggestedKuahVariant!,
+                                                issue.suggestedQty!,
+                                                issue.suggestedPrice ?? 15000,
+                                              )
+                                            }
+                                            className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                          >
+                                            +{issue.suggestedQty} Kuah{' '}
+                                            {issue.suggestedKuahVariant.charAt(0).toUpperCase() +
+                                              issue.suggestedKuahVariant.slice(1)}
+                                          </button>
+                                        )}
+                                    </li>
+                                  ))}
+                                </ul>
                               </div>
                             )}
-                          {!hasAnyWarning &&
-                            ocrRecon.itemSalesReceipt > 0 &&
-                            calculatedOmset === ocrRecon.itemSalesReceipt && (
-                              <p className="text-emerald-800">
-                                Cocok dgn ITEM SALES ({formatRupiah(ocrRecon.itemSalesReceipt)})
-                                {' • '}Bag: {salesRecon.paperBagAuto} ({salesRecon.regPortions}{' '}
-                                reg + {salesRecon.mixPortions} mix) • Bowl:{' '}
-                                {salesRecon.paperBowlAuto}
+                            {!hasItemWarning &&
+                              ocrRecon.itemSalesReceipt > 0 &&
+                              calculatedOmset === ocrRecon.itemSalesReceipt && (
+                                <p className="text-emerald-800">
+                                  Cocok dgn ITEM SALES ({formatRupiah(ocrRecon.itemSalesReceipt)})
+                                  {' • '}Bag: {salesRecon.paperBagAuto} ({salesRecon.regPortions}{' '}
+                                  reg + {salesRecon.mixPortions} mix)
+                                  {salesRecon.paperBowlAuto > 0
+                                    ? ` • Bowl: ${salesRecon.paperBowlAuto}`
+                                    : ''}
+                                </p>
+                              )}
+                          </div>
+
+                          {/* 2. Cek Pembayaran: (CASH + QR BCA + TIKTOK GO) vs OMSET / GROSS SALES */}
+                          {hasPaymentMethods && (
+                            <div
+                              role="status"
+                              className={`rounded-xl px-3 py-2 text-[11px] font-mono-num space-y-1 ${
+                                paymentMatch
+                                  ? 'bg-emerald-50/70 border border-emerald-200/80 text-emerald-900'
+                                  : 'bg-amber-50 border border-amber-200 text-amber-950'
+                              }`}
+                            >
+                              <p className="font-semibold flex items-center gap-1.5">
+                                {paymentMatch ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                )}
+                                <span>
+                                  Cek Pembayaran:{' '}
+                                  {[
+                                    `CASH ${formatRupiah(posCashMethod)}`,
+                                    paymentMetrics.qrBca > 0
+                                      ? `QR BCA ${formatRupiah(paymentMetrics.qrBca)}`
+                                      : null,
+                                    paymentMetrics.tiktokGoNet > 0
+                                      ? `TIKTOK GO ${formatRupiah(paymentMetrics.tiktokGoNet)}`
+                                      : null,
+                                    paymentMetrics.gofood > 0
+                                      ? `GOFOOD ${formatRupiah(paymentMetrics.gofood)}`
+                                      : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' + ')}{' '}
+                                  = {formatRupiah(totalMethodPaymentSum)} (
+                                  {paymentMatch
+                                    ? `Cocok dgn OMSET ${formatRupiah(paymentTargetOmset)}`
+                                    : `OMSET ${formatRupiah(paymentTargetOmset)}`}
+                                  )
+                                </span>
                               </p>
-                            )}
+                              {((paymentSummary.cashOut ?? 0) > 0 ||
+                                (paymentSummary.cashIn ?? 0) > 0) && (
+                                <p className="text-[10.5px] opacity-90">
+                                  Settlement Cash: CASH {formatRupiah(posCashMethod)}
+                                  {(paymentSummary.cashOut ?? 0) > 0
+                                    ? ` - Cash Out ${formatRupiah(paymentSummary.cashOut ?? 0)}${
+                                        paymentSummary.cashOutNote?.trim()
+                                          ? ` (${paymentSummary.cashOutNote.trim()})`
+                                          : ''
+                                      }`
+                                    : ''}
+                                  {(paymentSummary.cashIn ?? 0) > 0
+                                    ? ` + Cash In ${formatRupiah(paymentSummary.cashIn ?? 0)}`
+                                    : ''}{' '}
+                                  = <strong>{formatRupiah(paymentMetrics.expectedCash)}</strong>
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })()}

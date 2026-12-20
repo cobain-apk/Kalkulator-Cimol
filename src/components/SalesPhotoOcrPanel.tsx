@@ -56,6 +56,7 @@ import {routeOcr} from '../ocr/ocrRouter';
 import type {HybridOcrSource} from '../ocr/ocrContract';
 import {getApiKeysPayload} from '../utils/apiKeys';
 import {
+  executeProxyFetch,
   formatOcrServerError,
   getMissingGeminiProxyErrorMessage,
   isOnlineGeminiEndpointAvailable,
@@ -431,7 +432,7 @@ export function SalesPhotoOcrPanel({
     setSyncedImpacts(finalImpacts);
     setSyncedSubItemsQty(finalQtySum);
     setSyncedReceiptTotal(finalReceiptTotal);
-    setSyncedItemSalesReceipt(finalPayments.grossSales ?? 0);
+    setSyncedItemSalesReceipt(finalPayments.itemSalesAmount ?? finalPayments.grossSales ?? 0);
     setSyncedItemsOmset(finalItemsOmset);
     setSyncedSubItems(finalSubItems);
     setSyncedKuahVariants(finalKuahVariants);
@@ -525,7 +526,7 @@ export function SalesPhotoOcrPanel({
       const targetUrl = resolveApiUrl('/api/ocr-sales');
       let response: Response;
       try {
-        response = await fetch(targetUrl, {
+        response = await executeProxyFetch(targetUrl, '/api/ocr-sales', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -536,7 +537,7 @@ export function SalesPhotoOcrPanel({
         });
       } catch (fetchErr) {
         throw new Error(
-          formatOcrServerError(fetchErr, 'Gagal menghubungi server OCR PDF.'),
+          formatOcrServerError(fetchErr, 'Gagal menghubungi server OCR PDF.', targetUrl),
         );
       }
       const data = (await response.json().catch(() => null)) as {
@@ -549,6 +550,7 @@ export function SalesPhotoOcrPanel({
           formatOcrServerError(
             data?.error || data?.message || response.status,
             `HTTP Error ${response.status} saat membaca PDF di server.`,
+            targetUrl,
           ),
         );
       }
@@ -629,9 +631,11 @@ export function SalesPhotoOcrPanel({
     const errorMap = new Map<string, string>();
 
     const formatOnlineFailureMessage = (err: unknown): string => {
+      const targetUrl = resolveApiUrl('/api/ocr-sales');
       const formatted = formatOcrServerError(
         err,
         'Gagal membaca foto lewat jalur Online.',
+        targetUrl,
       );
       if (/(?:ulangi|foto ulang|tetap aman|coba ocr lokal)/i.test(formatted)) {
         return formatted;
@@ -719,7 +723,7 @@ export function SalesPhotoOcrPanel({
 
         if (!finalRawText || !finalRawText.trim()) {
           throw new Error(
-            ocrMode === 'online'
+            !useOfflineEngine
               ? 'Teks struk tidak terbaca oleh mode Online. Tekan "Ulangi" atau foto ulang bagian struk dengan pencahayaan lebih jelas.'
               : 'Teks struk tidak terbaca oleh mode Offline. Tekan "Ulangi" atau foto ulang bagian struk agar lebih jelas.',
           );
@@ -1593,7 +1597,7 @@ export function SalesPhotoOcrPanel({
         >
           <div className="flex items-start gap-2">
             <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-600" />
-            <span className="flex-1">
+            <span className="flex-1 break-words">
               {errorMsg ||
                 photos.find((p) => p.status === 'error')?.error ||
                 'Sebagian foto gagal dibaca. Tekan "Ulangi" atau foto ulang bagian struk agar lebih jelas.'}
@@ -1899,198 +1903,284 @@ export function SalesPhotoOcrPanel({
           </div>
         )}
 
-        {/* Accordion: Item yang Ditambahkan ke Penjualan (Default CLOSED) + 1-line Qty Badge */}
-        {(activeImpacts.length > 0 || hasReceiptTotal) && (
+        {/* Accordion: Item yang Ditambahkan ke Penjualan + Separated Cek Item & Cek Pembayaran */}
+        {(activeImpacts.length > 0 || hasReceiptTotal || syncedDetectedPayments) && (
           <div className="space-y-2 pt-0.5">
-            <div className="rounded-xl bg-slate-50 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setIsItemImpactsOpen((prev) => !prev)}
-                aria-expanded={isItemImpactsOpen}
-                className="w-full px-3 py-2 flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-slate-100/70"
-              >
-                <span className="font-semibold text-slate-800 truncate">
-                  Item yang Ditambahkan ke Penjualan ({activeImpacts.length} item)
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {hasReceiptTotal ? (
-                    qtyDiff === 0 ? (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold font-mono-num">
-                        <Check className="w-3 h-3" />
-                        <span>Qty Cocok ({syncedSubItemsQty})</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-bold font-mono-num">
-                        <span>
-                          Selisih {qtyDiff > 0 ? `+${qtyDiff}` : qtyDiff} ({syncedSubItemsQty} vs{' '}
-                          {syncedReceiptTotal})
+            {(activeImpacts.length > 0 || hasReceiptTotal) && (
+              <div className="rounded-xl bg-slate-50 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setIsItemImpactsOpen((prev) => !prev)}
+                  aria-expanded={isItemImpactsOpen}
+                  className="w-full px-3 py-2 flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-slate-100/70"
+                >
+                  <span className="font-semibold text-slate-800 truncate">
+                    Item yang Ditambahkan ke Penjualan ({activeImpacts.length} item)
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {hasReceiptTotal ? (
+                      qtyDiff === 0 ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold font-mono-num">
+                          <Check className="w-3 h-3" />
+                          <span>Qty Cocok ({syncedSubItemsQty})</span>
                         </span>
-                      </span>
-                    )
-                  ) : (
-                    <span className="text-[11px] font-mono-num text-slate-600 font-semibold">
-                      {syncedSubItemsQty} porsi
-                    </span>
-                  )}
-                  {syncedItemSalesReceipt > 0 &&
-                    (effectiveItemsOmset === syncedItemSalesReceipt ? (
-                      <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold font-mono-num">
-                        <Check className="w-3 h-3" />
-                        <span>{formatRupiah(syncedItemSalesReceipt)}</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-bold font-mono-num">
-                        <AlertTriangle className="w-3 h-3" />
-                        <span>
-                          Δ{' '}
-                          {formatRupiah(
-                            Math.abs(effectiveItemsOmset - syncedItemSalesReceipt),
-                          )}
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-bold font-mono-num">
+                          <span>
+                            Selisih {qtyDiff > 0 ? `+${qtyDiff}` : qtyDiff} ({syncedSubItemsQty} vs{' '}
+                            {syncedReceiptTotal})
+                          </span>
                         </span>
+                      )
+                    ) : (
+                      <span className="text-[11px] font-mono-num text-slate-600 font-semibold">
+                        {syncedSubItemsQty} porsi
                       </span>
-                    ))}
-                  {isItemImpactsOpen ? (
-                    <ChevronUp className="w-4 h-4 text-slate-500" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-slate-500" />
-                  )}
-                </div>
-              </button>
+                    )}
+                    {syncedItemSalesReceipt > 0 &&
+                      (effectiveItemsOmset === syncedItemSalesReceipt ? (
+                        <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold font-mono-num">
+                          <Check className="w-3 h-3" />
+                          <span>{formatRupiah(syncedItemSalesReceipt)}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-bold font-mono-num">
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>
+                            Δ{' '}
+                            {formatRupiah(
+                              Math.abs(effectiveItemsOmset - syncedItemSalesReceipt),
+                            )}
+                          </span>
+                        </span>
+                      ))}
+                    {isItemImpactsOpen ? (
+                      <ChevronUp className="w-4 h-4 text-slate-500" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-slate-500" />
+                    )}
+                  </div>
+                </button>
 
-              {isItemImpactsOpen && (
-                <div className="px-3 pb-2.5 divide-y divide-slate-200/70">
-                  {activeImpacts.map((item, idx) => (
-                    <div
-                      key={`${item.name}-${idx}`}
-                      className="py-1.5 flex items-center justify-between gap-2 text-[11px]"
-                    >
-                      <span className="font-medium text-slate-800 truncate min-w-0">
-                        {item.name} ×{item.qty}
-                      </span>
-                      <span className="font-mono-num font-semibold text-emerald-700 shrink-0">
-                        → {item.impactsText}
-                      </span>
-                    </div>
-                  ))}
-                  {activeImpacts.some((i) => i.lineTotal || i.price) && (
-                    <div className="pt-1.5 space-y-0.5 text-[10px] font-mono-num">
-                      <p className="text-slate-500">
-                        Total harga menu struk:{' '}
-                        <strong className="text-slate-700">
-                          {formatRupiah(effectiveItemsOmset)}
-                        </strong>
-                      </p>
-                      {syncedItemSalesReceipt > 0 && (
-                        <p
-                          className={
-                            effectiveItemsOmset === syncedItemSalesReceipt
-                              ? 'text-emerald-700 font-semibold'
-                              : 'text-amber-700 font-semibold'
-                          }
-                        >
-                          {effectiveItemsOmset === syncedItemSalesReceipt
-                            ? `✓ Cocok dengan ITEM SALES (${formatRupiah(syncedItemSalesReceipt)})`
-                            : `⚠ ITEM SALES struk: ${formatRupiah(syncedItemSalesReceipt)}`}
-                        </p>
-                      )}
-                      {syncedDetectedPayments &&
-                        (syncedDetectedPayments.totalOmset > 0 ||
-                          syncedDetectedPayments.totalCash > 0 ||
-                          syncedDetectedPayments.qrBca > 0 ||
-                          syncedDetectedPayments.tiktokGo > 0) && (() => {
-                          const disc = syncedDetectedPayments.tiktokGoDiscount ?? 0;
-                          const omset = syncedDetectedPayments.totalOmset ?? 0;
-                          const cash = syncedDetectedPayments.totalCash ?? 0;
-                          const qr = syncedDetectedPayments.qrBca ?? 0;
-                          const tt = syncedDetectedPayments.tiktokGo ?? 0;
-                          const gf = syncedDetectedPayments.gofood ?? 0;
-                          const cashOut = syncedDetectedPayments.cashOut ?? 0;
-                          const cashIn = syncedDetectedPayments.cashIn ?? 0;
-                          const paidWithFlow = cash + qr + tt + gf + cashOut - cashIn;
-                          const paymentParts = [
-                            cash > 0 ? `CASH ${formatRupiah(cash)}` : null,
-                            qr > 0 ? `QR BCA ${formatRupiah(qr)}` : null,
-                            tt > 0 ? `TIKTOK GO ${formatRupiah(tt)}` : null,
-                            gf > 0 ? `GOFOOD ${formatRupiah(gf)}` : null,
-                          ].filter(Boolean);
-                          const isPaymentMatch =
-                            omset > 0 && cash > 0 ? paidWithFlow === omset : null;
-                          return (
-                            <>
-                              {(disc > 0 || omset > 0) && (
-                                <p className="text-slate-600">
-                                  {disc > 0 ? `Diskon Bill: ${formatRupiah(disc)} · ` : ''}
-                                  {omset > 0 ? `Omset: ${formatRupiah(omset)}` : ''}
-                                </p>
-                              )}
-                              {paymentParts.length > 0 && (
-                                <p
-                                  className={
-                                    isPaymentMatch === false
-                                      ? 'text-amber-700 font-semibold'
-                                      : 'text-emerald-700 font-semibold'
-                                  }
-                                >
-                                  {paymentParts.join(' + ')}
-                                  {isPaymentMatch === true ? ' (✓ Cocok dgn Omset)' : ''}
-                                  {isPaymentMatch === false
-                                    ? ` (⚠ Total ${formatRupiah(paidWithFlow)} vs Omset ${formatRupiah(omset)})`
-                                    : ''}
-                                </p>
-                              )}
-                            </>
-                          );
-                        })()}
-                    </div>
+                {isItemImpactsOpen && (
+                  <div className="px-3 pb-2.5 divide-y divide-slate-200/70">
+                    {activeImpacts.map((item, idx) => (
+                      <div
+                        key={`${item.name}-${idx}`}
+                        className="py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <span className="font-medium text-slate-800 truncate min-w-0">
+                          {item.name} ×{item.qty}
+                        </span>
+                        <span className="font-mono-num font-semibold text-emerald-700 shrink-0">
+                          → {item.impactsText}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Cek 1: Cek Item (Total Qty & Subtotal Kategori vs ITEM SALES Struk) */}
+            {(hasReceiptTotal || syncedItemSalesReceipt > 0) && (() => {
+              const itemSubtotalDiff =
+                syncedItemSalesReceipt > 0
+                  ? Math.abs(syncedItemSalesReceipt - effectiveItemsOmset)
+                  : 0;
+              const isItemMatched =
+                (!hasReceiptTotal || qtyDiff === 0) &&
+                (syncedItemSalesReceipt === 0 || itemSubtotalDiff === 0);
+              return (
+                <div
+                  role="status"
+                  className={`rounded-xl px-3 py-2 text-[11px] font-mono-num space-y-1 border ${
+                    isItemMatched
+                      ? 'bg-emerald-50/70 border-emerald-200/80 text-emerald-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-950'
+                  }`}
+                >
+                  <p className="font-semibold flex items-center gap-1.5">
+                    {isItemMatched ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    )}
+                    <span>
+                      Cek Item:{' '}
+                      {syncedItemSalesReceipt > 0 && itemSubtotalDiff > 0
+                        ? `Selisih menu vs ITEM SALES: ${formatRupiah(itemSubtotalDiff)} (cek item yang terpotong/belum terbaca)`
+                        : isItemMatched
+                          ? `Cocok (${syncedSubItemsQty} porsi${
+                              syncedItemSalesReceipt > 0
+                                ? ` • ${formatRupiah(syncedItemSalesReceipt)}`
+                                : ''
+                            })`
+                          : `Qty terbaca ${syncedSubItemsQty} vs struk ${syncedReceiptTotal}`}
+                    </span>
+                  </p>
+                  {syncedItemSalesReceipt > 0 && (
+                    <p className="text-[10.5px] opacity-90">
+                      Subtotal kategori: {formatRupiah(effectiveItemsOmset)} • ITEM SALES struk:{' '}
+                      {formatRupiah(syncedItemSalesReceipt)}
+                    </p>
                   )}
                 </div>
-              )}
-            </div>
+              );
+            })()}
+
+            {/* Cek 2: Cek Pembayaran ((CASH + QR BCA + TIKTOK GO) vs OMSET / GROSS SALES Struk) */}
+            {syncedDetectedPayments &&
+              (syncedDetectedPayments.totalOmset > 0 ||
+                (syncedDetectedPayments.printedGrossSales ?? 0) > 0 ||
+                syncedDetectedPayments.totalCash > 0 ||
+                (syncedDetectedPayments.posCash ?? 0) > 0 ||
+                syncedDetectedPayments.qrBca > 0 ||
+                syncedDetectedPayments.tiktokGo > 0) &&
+              (() => {
+                const dp = syncedDetectedPayments;
+                const disc = dp.tiktokGoDiscount ?? 0;
+                const cashOut = dp.cashOut ?? 0;
+                const cashIn = dp.cashIn ?? 0;
+                const posCash =
+                  (dp.posCash ?? 0) > 0
+                    ? dp.posCash!
+                    : dp.totalCash > 0
+                      ? cashOut > 0 || cashIn > 0
+                        ? Math.max(0, dp.totalCash + cashOut - cashIn)
+                        : dp.totalCash
+                      : 0;
+                const settlementCash =
+                  (dp.settlementCash ?? 0) > 0
+                    ? dp.settlementCash!
+                    : Math.max(0, posCash - cashOut + cashIn);
+                const qr = dp.qrBca ?? 0;
+                const tt = dp.tiktokGo ?? 0;
+                const gf = dp.gofood ?? 0;
+                const targetOmset =
+                  (dp.printedOmset ?? 0) > 0
+                    ? dp.printedOmset!
+                    : (dp.printedGrossSales ?? 0) > 0
+                      ? dp.printedGrossSales!
+                      : dp.totalOmset ?? 0;
+                const totalPaymentMethods = posCash + qr + tt + gf;
+                const paymentParts = [
+                  posCash > 0 ? `CASH ${formatRupiah(posCash)}` : null,
+                  qr > 0 ? `QR BCA ${formatRupiah(qr)}` : null,
+                  tt > 0 ? `TIKTOK GO ${formatRupiah(tt)}` : null,
+                  gf > 0 ? `GOFOOD ${formatRupiah(gf)}` : null,
+                ].filter(Boolean);
+                const isPaymentMatch =
+                  targetOmset > 0 && totalPaymentMethods > 0
+                    ? totalPaymentMethods === targetOmset
+                    : null;
+
+                return (
+                  <div
+                    role="status"
+                    className={`rounded-xl px-3 py-2 text-[11px] font-mono-num space-y-1 border ${
+                      isPaymentMatch === false
+                        ? 'bg-amber-50 border-amber-200 text-amber-950'
+                        : 'bg-emerald-50/70 border-emerald-200/80 text-emerald-900'
+                    }`}
+                  >
+                    {paymentParts.length > 0 && (
+                      <p className="font-semibold flex items-center gap-1.5">
+                        {isPaymentMatch === false ? (
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        )}
+                        <span>
+                          Cek Pembayaran: {paymentParts.join(' + ')} ={' '}
+                          {formatRupiah(totalPaymentMethods)}
+                          {isPaymentMatch === true
+                            ? ` (Cocok dgn OMSET ${formatRupiah(targetOmset)})`
+                            : ''}
+                          {isPaymentMatch === false
+                            ? ` (vs OMSET ${formatRupiah(targetOmset)})`
+                            : ''}
+                        </span>
+                      </p>
+                    )}
+                    {(cashOut > 0 || cashIn > 0) && (
+                      <p className="text-[10.5px] opacity-90">
+                        Settlement Cash: CASH {formatRupiah(posCash)}
+                        {cashOut > 0
+                          ? ` - Cash Out ${formatRupiah(cashOut)}${
+                              dp.cashOutNote?.trim() ? ` (${dp.cashOutNote.trim()})` : ''
+                            }`
+                          : ''}
+                        {cashIn > 0 ? ` + Cash In ${formatRupiah(cashIn)}` : ''} ={' '}
+                        <strong>{formatRupiah(settlementCash)}</strong>
+                      </p>
+                    )}
+                    {disc > 0 && (
+                      <p className="text-[10px] opacity-80">
+                        Discount Bill: {formatRupiah(disc)} · Omset Struk:{' '}
+                        {formatRupiah(dp.totalOmset ?? targetOmset)}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
             {ocrIssues.length > 0 &&
               ((hasReceiptTotal && qtyDiff !== 0) ||
-                (syncedItemSalesReceipt > 0 && effectiveItemsOmset !== syncedItemSalesReceipt)) && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2.5 text-[11px] space-y-1.5"
-                >
-                  <p className="font-bold text-amber-950 flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    <span>Item terpotong / belum terbaca terdeteksi:</span>
-                  </p>
-                  <ul className="space-y-1 text-amber-900">
-                    {ocrIssues.map((issue) => (
-                      <li key={issue.id} className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="font-mono-num">
-                          <strong>{issue.rawName}</strong> — {issue.reason}
-                        </span>
-                        {onQuickAddKuah && issue.suggestedKuahVariant && issue.suggestedQty && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const variant = issue.suggestedKuahVariant!;
-                              const qty = issue.suggestedQty!;
-                              const unitPrice = issue.suggestedPrice ?? 15000;
-                              onQuickAddKuah(variant, qty, unitPrice);
-                              setSyncedKuahVariants((prev) => ({
-                                ...prev,
-                                [variant]: (prev[variant] ?? 0) + qty,
-                              }));
-                              setSyncedSubItemsQty((prev) => prev + qty);
-                              setSyncedItemsOmset((prev) => prev + qty * unitPrice);
-                            }}
-                            className="px-2 py-0.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
-                          >
-                            +{issue.suggestedQty} Kuah{' '}
-                            {issue.suggestedKuahVariant.charAt(0).toUpperCase() +
-                              issue.suggestedKuahVariant.slice(1)}
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+                (syncedItemSalesReceipt > 0 && effectiveItemsOmset !== syncedItemSalesReceipt)) &&
+              (() => {
+                const hasExplicitKuahOrBowlKeyword = /\b(?:kuah|ku4h|bowl)\b/i.test(
+                  ocrText || '',
+                );
+                return (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2.5 text-[11px] space-y-1.5"
+                  >
+                    <p className="font-bold text-amber-950 flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>Item terpotong / belum terbaca terdeteksi:</span>
+                    </p>
+                    <ul className="space-y-1 text-amber-900">
+                      {ocrIssues.map((issue) => (
+                        <li
+                          key={issue.id}
+                          className="flex flex-wrap items-center justify-between gap-1.5"
+                        >
+                          <span className="font-mono-num">
+                            <strong>{issue.rawName}</strong> — {issue.reason}
+                          </span>
+                          {hasExplicitKuahOrBowlKeyword &&
+                            onQuickAddKuah &&
+                            issue.suggestedKuahVariant &&
+                            issue.suggestedQty && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const variant = issue.suggestedKuahVariant!;
+                                  const qty = issue.suggestedQty!;
+                                  const unitPrice = issue.suggestedPrice ?? 15000;
+                                  onQuickAddKuah(variant, qty, unitPrice);
+                                  setSyncedKuahVariants((prev) => ({
+                                    ...prev,
+                                    [variant]: (prev[variant] ?? 0) + qty,
+                                  }));
+                                  setSyncedSubItemsQty((prev) => prev + qty);
+                                  setSyncedItemsOmset((prev) => prev + qty * unitPrice);
+                                }}
+                                className="px-2 py-0.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                              >
+                                +{issue.suggestedQty} Kuah{' '}
+                                {issue.suggestedKuahVariant.charAt(0).toUpperCase() +
+                                  issue.suggestedKuahVariant.slice(1)}
+                              </button>
+                            )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })()}
           </div>
         )}
       </div>

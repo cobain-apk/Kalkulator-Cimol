@@ -121,6 +121,8 @@ export interface SalesPaymentSummary {
 
 export interface DetectedPayments {
   grossSales?: number;
+  itemSalesAmount?: number;
+  printedGrossSales?: number;
   qrBca: number;
   tiktokGo: number;
   gofood?: number;
@@ -128,6 +130,8 @@ export interface DetectedPayments {
   cashOut?: number;
   cashOutNote?: string;
   cashIn?: number;
+  posCash?: number;
+  settlementCash?: number;
   totalCash: number;
   totalOmset: number;
   printedOmset?: number;
