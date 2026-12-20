@@ -5,8 +5,10 @@ import test from 'node:test';
 import {
   DEFAULT_REMOTE_OCR_API_BASE,
   formatOcrServerError,
+  getMissingGeminiProxyErrorMessage,
   installApiFetchRewrite,
   isCloudEndpointUnavailableError,
+  isOnlineGeminiEndpointAvailable,
   normalizeApiBaseUrl,
   resolveApiBaseUrl,
   resolveApiUrl,
@@ -18,14 +20,44 @@ import {
   isLegacySeededOutletOrPetugas,
 } from '../src/utils/receiptParser';
 
+test('Tidak ada hardcode URL preview Cloud Run yang mati di konfigurasi default & workflow', () => {
+  assert.equal(DEFAULT_REMOTE_OCR_API_BASE, '');
+
+  const workflowSource = fs.readFileSync(
+    path.resolve(process.cwd(), '.github/workflows/deploy-pages.yml'),
+    'utf8',
+  );
+  const envExampleSource = fs.readFileSync(
+    path.resolve(process.cwd(), '.env.example'),
+    'utf8',
+  );
+  const apiConfigSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/apiConfig.ts'),
+    'utf8',
+  );
+
+  assert.doesNotMatch(workflowSource, /ais-pre-[^'"]+\.run\.app/i);
+  assert.doesNotMatch(envExampleSource, /ais-pre-[^'"]+\.run\.app/i);
+  assert.doesNotMatch(apiConfigSource, /ais-pre-[^'"]+\.run\.app/i);
+});
+
 test('normalizeApiBaseUrl membersihkan trailing slash dan akhiran /api', () => {
-  assert.equal(normalizeApiBaseUrl('https://example.run.app/'), 'https://example.run.app');
-  assert.equal(normalizeApiBaseUrl('https://example.run.app/api/'), 'https://example.run.app');
-  assert.equal(normalizeApiBaseUrl('  https://example.run.app/api  '), 'https://example.run.app');
+  assert.equal(
+    normalizeApiBaseUrl('https://gemini-proxy.example.com/'),
+    'https://gemini-proxy.example.com',
+  );
+  assert.equal(
+    normalizeApiBaseUrl('https://gemini-proxy.example.com/api/'),
+    'https://gemini-proxy.example.com',
+  );
+  assert.equal(
+    normalizeApiBaseUrl('  https://gemini-proxy.example.com/api  '),
+    'https://gemini-proxy.example.com',
+  );
   assert.equal(normalizeApiBaseUrl(''), '');
 });
 
-test('GitHub Pages (cobain-apk.github.io/Kalkulator-Cimol) mengarahkan /api/* ke backend remote dan /tesseract ke subpath repo', () => {
+test('GitHub Pages mengarahkan /api/* ke proxy Gemini bila dikonfigurasi & menolak POST saat belum dikonfigurasi', async () => {
   const ghLoc = {
     protocol: 'https:',
     hostname: 'cobain-apk.github.io',
@@ -34,18 +66,32 @@ test('GitHub Pages (cobain-apk.github.io/Kalkulator-Cimol) mengarahkan /api/* ke
     href: 'https://cobain-apk.github.io/Kalkulator-Cimol/',
   };
 
+  assert.equal(isOnlineGeminiEndpointAvailable({location: ghLoc, configuredBase: ''}), false);
+  assert.equal(resolveApiBaseUrl({location: ghLoc, configuredBase: ''}), '');
+
   assert.equal(
-    resolveApiUrl('/api/ocr-sales', {location: ghLoc, configuredBase: ''}),
-    `${DEFAULT_REMOTE_OCR_API_BASE}/api/ocr-sales`,
+    isOnlineGeminiEndpointAvailable({
+      location: ghLoc,
+      configuredBase: 'https://gemini-proxy.example.com/',
+    }),
+    true,
+  );
+  assert.equal(
+    resolveApiUrl('/api/ocr-sales', {
+      location: ghLoc,
+      configuredBase: 'https://gemini-proxy.example.com/',
+    }),
+    'https://gemini-proxy.example.com/api/ocr-sales',
   );
   assert.equal(
     resolveApiUrl('/api/count-physical-stock', {
       location: ghLoc,
-      configuredBase: 'https://my-custom-backend.run.app/',
+      configuredBase: 'https://gemini-proxy.example.com/',
     }),
-    'https://my-custom-backend.run.app/api/count-physical-stock',
+    'https://gemini-proxy.example.com/api/count-physical-stock',
   );
 
+  // Subpath Tesseract aman untuk cobain-apk.github.io/Kalkulator-Cimol/
   const prevDoc = (globalThis as Record<string, unknown>).document;
   (globalThis as Record<string, unknown>).document = {
     baseURI: 'https://cobain-apk.github.io/Kalkulator-Cimol/',
@@ -62,29 +108,53 @@ test('GitHub Pages (cobain-apk.github.io/Kalkulator-Cimol) mengarahkan /api/* ke
       (globalThis as Record<string, unknown>).document = prevDoc;
     }
   }
+
+  // Simulasi fetch('/api/ocr-sales') di GitHub Pages saat proxy belum dikonfigurasi
+  const prevWin = (globalThis as Record<string, unknown>).window;
+  let networkFetchCalled = false;
+  const mockWin: Record<string, unknown> = {
+    location: ghLoc,
+    fetch: async () => {
+      networkFetchCalled = true;
+      return new Response('{}');
+    },
+  };
+  (globalThis as Record<string, unknown>).window = mockWin;
+  try {
+    installApiFetchRewrite();
+    const res = await (mockWin.fetch as (u: string, init?: RequestInit) => Promise<Response>)(
+      '/api/ocr-sales',
+      {method: 'POST'},
+    );
+    assert.equal(networkFetchCalled, false);
+    assert.equal(res.status, 503);
+    const body = (await res.json()) as {error?: string};
+    assert.equal(body.error, getMissingGeminiProxyErrorMessage());
+  } finally {
+    if (prevWin === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWin;
+    }
+  }
 });
 
-test('Server Express lokal (localhost:3000) dan Cloud Run (*.run.app) tetap memakai same-origin /api/*', () => {
+test('Server Express lokal (localhost:3000) tetap memakai same-origin /api/* untuk Gemini', () => {
   const localExpressLoc = {
     protocol: 'http:',
     hostname: 'localhost',
     port: '3000',
     origin: 'http://localhost:3000',
   };
-  assert.equal(resolveApiBaseUrl({location: localExpressLoc, configuredBase: 'https://remote.run.app'}), '');
+  assert.equal(isOnlineGeminiEndpointAvailable({location: localExpressLoc}), true);
+  assert.equal(
+    resolveApiBaseUrl({location: localExpressLoc, configuredBase: 'https://gemini-proxy.example.com'}),
+    '',
+  );
   assert.equal(resolveApiUrl('/api/ocr-sales', {location: localExpressLoc}), '/api/ocr-sales');
-
-  const cloudRunLoc = {
-    protocol: 'https:',
-    hostname: 'ais-pre-f26rbuczwwmzcrxggxzied-153483824817.asia-east1.run.app',
-    port: '',
-    origin: 'https://ais-pre-f26rbuczwwmzcrxggxzied-153483824817.asia-east1.run.app',
-  };
-  assert.equal(resolveApiBaseUrl({location: cloudRunLoc}), '');
-  assert.equal(resolveApiUrl('/api/ocr-sales', {location: cloudRunLoc}), '/api/ocr-sales');
 });
 
-test('isCloudEndpointUnavailableError mendeteksi HTTP 404/405/CORS/network error untuk fallback otomatis Tesseract.js', () => {
+test('isCloudEndpointUnavailableError mendeteksi HTTP 404/405/CORS/network error', () => {
   assert.equal(isCloudEndpointUnavailableError(405), true);
   assert.equal(isCloudEndpointUnavailableError(404), true);
   assert.equal(isCloudEndpointUnavailableError(502), true);
@@ -95,22 +165,23 @@ test('isCloudEndpointUnavailableError mendeteksi HTTP 404/405/CORS/network error
   assert.equal(isCloudEndpointUnavailableError(new Error('Teks struk kosong')), false);
 });
 
-test('formatOcrServerError memberi pesan jelas untuk HTTP 405 dan error jaringan/CORS', () => {
+test('formatOcrServerError memberi pesan jelas untuk HTTP 405, 502, dan jaringan/CORS tanpa menghapus data', () => {
   const msg405 = formatOcrServerError(new Error('HTTP Error 405 saat membaca foto di server.'));
   assert.match(msg405, /405/i);
-  assert.match(msg405, /GitHub Pages/i);
+  assert.match(msg405, /Proxy Gemini/i);
   assert.match(msg405, /Data di layar tetap aman/i);
 
   const msgNet = formatOcrServerError(new TypeError('Failed to fetch'));
-  assert.match(msgNet, /Tidak dapat terhubung ke server OCR online/i);
-  assert.match(msgNet, /Data di layar tetap aman/i);
+  assert.match(msgNet, /Gemini/i);
+  assert.match(msgNet, /Data di layar.*tetap aman/i);
+
   const msg502 = formatOcrServerError(502);
   assert.match(msg502, /HTTP 502/i);
   assert.match(msg502, /Coba OCR Lokal/i);
   assert.match(msg502, /Data di layar tetap aman/i);
 });
 
-test('Aturan Outlet otomatis dari struk + Alun-alun Bekasi & Petugas SO tidak dihapus oleh isLegacySeededOutletOrPetugas', () => {
+test('Aturan Outlet otomatis dari struk + Petugas SO tidak dihapus oleh isLegacySeededOutletOrPetugas', () => {
   const extracted = extractOutletNameFromText('CIMOL BOJOT AA ALUN ALUN BEKASI\nJl. Pramuka No.59');
   assert.equal(formatOutletDisplayLabel(extracted), 'Cimol Bojot AA — Alun-alun Bekasi');
   assert.equal(isLegacySeededOutletOrPetugas('Alun-alun Bekasi'), false);
@@ -158,12 +229,13 @@ test('installApiFetchRewrite aman saat window.fetch berupa getter-only', () => {
   }
 });
 
-test('public/sw.js mem-bypass semua request non-GET, cross-origin, dan endpoint /api/ dengan cache v6', () => {
+test('public/sw.js mem-bypass semua request non-GET, cross-origin, dan endpoint /api/ / Gemini dengan cache v7', () => {
   const swSource = fs.readFileSync(path.resolve(process.cwd(), 'public/sw.js'), 'utf8');
-  assert.match(swSource, /hitung-cimol-bojot-aa-v6/);
+  assert.match(swSource, /hitung-cimol-bojot-aa-v7/);
   assert.match(swSource, /if\s*\(request\.method\s*!==\s*'GET'\)\s*\{\s*return;\s*\}/);
   assert.match(swSource, /if\s*\(url\.origin\s*!==\s*self\.location\.origin\)\s*\{\s*return;\s*\}/);
   assert.match(swSource, /if\s*\(isApiOrOnlineOcrPath\(url\.pathname\)\)\s*\{\s*return;\s*\}/);
   assert.match(swSource, /ocr-sales/);
+  assert.match(swSource, /gemini/);
   assert.match(swSource, /count-physical-stock/);
 });

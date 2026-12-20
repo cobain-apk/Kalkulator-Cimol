@@ -72,7 +72,12 @@ import {
   resetPhotoScanItemsForModeSwitch,
   type OcrMode as HybridOcrSource,
 } from './ocr/ocrContract';
-import {formatOcrServerError, resolveApiUrl} from './utils/apiConfig';
+import {
+  formatOcrServerError,
+  getMissingGeminiProxyErrorMessage,
+  isOnlineGeminiEndpointAvailable,
+  resolveApiUrl,
+} from './utils/apiConfig';
 import type {
   ActiveSessionBackupData,
   AppView,
@@ -2053,6 +2058,9 @@ export default function App() {
               'Koneksi internet diperlukan untuk hitung stok fisik online. Data stok di layar tetap aman.',
             );
           }
+          if (!isOnlineGeminiEndpointAvailable()) {
+            throw new Error(getMissingGeminiProxyErrorMessage());
+          }
           const res = await fetch(resolveApiUrl('/api/count-physical-stock'), {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
@@ -3028,7 +3036,7 @@ export default function App() {
                 ocrMode === 'offline'
                   ? 'Mode OCR: Offline (Tesseract.js tanpa API). Klik untuk beralih ke Online.'
                   : isOnline
-                    ? 'Mode OCR: Online (AI Online langsung). Klik untuk beralih ke Offline.'
+                    ? 'Mode OCR: Online (Gemini OCR langsung). Klik untuk beralih ke Offline.'
                     : 'Mode OCR: Online (Sinyal terputus — sambungkan internet atau klik untuk beralih ke Offline).'
               }
             >

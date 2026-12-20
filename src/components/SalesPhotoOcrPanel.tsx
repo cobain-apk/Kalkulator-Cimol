@@ -57,6 +57,8 @@ import type {HybridOcrSource} from '../ocr/ocrContract';
 import {getApiKeysPayload} from '../utils/apiKeys';
 import {
   formatOcrServerError,
+  getMissingGeminiProxyErrorMessage,
+  isOnlineGeminiEndpointAvailable,
   resolveApiUrl,
 } from '../utils/apiConfig';
 import type {
@@ -516,6 +518,9 @@ export function SalesPhotoOcrPanel({
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       throw new Error('Koneksi internet diperlukan untuk OCR online (baca PDF Z-Report).');
     }
+    if (!isOnlineGeminiEndpointAvailable()) {
+      throw new Error(getMissingGeminiProxyErrorMessage());
+    }
     const requestPromise = (async () => {
       const targetUrl = resolveApiUrl('/api/ocr-sales');
       let response: Response;
@@ -690,6 +695,9 @@ export function SalesPhotoOcrPanel({
               throw new Error(
                 'Koneksi internet diperlukan untuk OCR online. Hubungkan internet lalu tekan "Ulangi", atau klik tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.',
               );
+            }
+            if (!isOnlineGeminiEndpointAvailable()) {
+              throw new Error(getMissingGeminiProxyErrorMessage());
             }
             try {
               ocrRes = await runWithTimeout(

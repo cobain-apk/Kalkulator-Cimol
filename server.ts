@@ -1026,7 +1026,7 @@ function buildSalesDetection(parsed: RawParsedPayload, fallbackText?: string): S
 }
 
 const PRIMARY_MODEL = 'gemini-3.5-flash-lite';
-const FALLBACK_MODELS = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-3.8-flash'] as const;
+const FALLBACK_MODELS = ['gemini-helium', 'gemini-4-hydrogen'] as const;
 
 function extractErrorDetails(error: unknown): {statusCode: number; rawMessage: string} {
   const rawMessage = error instanceof Error ? error.message : String(error ?? '');
@@ -1075,7 +1075,7 @@ function formatGeminiUserError(error: unknown, fallbackMessage: string): {
     return {
       statusCode: 429,
       message:
-        'Kuota Gemini API utama/cadangan habis atau mencapai batas limit. Silakan ganti/isi API Key di tombol "API Key" pada header atau tunggu reset kuota.',
+        'Kuota Gemini API habis atau mencapai batas limit. Tunggu beberapa saat untuk reset kuota atau periksa kuota GEMINI_API_KEY di server/proxy Gemini.',
     };
   }
   if (
@@ -1086,7 +1086,7 @@ function formatGeminiUserError(error: unknown, fallbackMessage: string): {
     return {
       statusCode: statusCode === 400 ? 400 : 403,
       message:
-        'API key Gemini tidak valid atau belum memiliki izin. Periksa kunci Anda di tombol "API Key" pada header.',
+        'API key Gemini tidak valid atau belum memiliki izin. Periksa GEMINI_API_KEY di environment server/proxy Gemini.',
     };
   }
   if (statusCode === 404 || rawMessage.includes('NOT_FOUND')) {
@@ -1104,7 +1104,7 @@ function formatGeminiUserError(error: unknown, fallbackMessage: string): {
   }
   if (rawMessage.includes('GEMINI_API_KEY')) {
     return {
-      statusCode: 500,
+      statusCode: 503,
       message: rawMessage,
     };
   }
@@ -1134,7 +1134,7 @@ async function runWithGeminiKeyFallback<T>(
 ): Promise<T> {
   const keys = resolveCandidateApiKeys(apiKeys);
   if (keys.length === 0) {
-    throw new Error('GEMINI_API_KEY belum dikonfigurasi di environment server maupun tombol API Key.');
+    throw new Error('GEMINI_API_KEY belum dikonfigurasi di server atau proxy Gemini.');
   }
 
   let lastError: unknown;
@@ -1346,7 +1346,8 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
-      service: 'hitung-cimol-ocr',
+      service: 'hitung-cimol-gemini-ocr',
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       timestamp: new Date().toISOString(),
     });
   });
