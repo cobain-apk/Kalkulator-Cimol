@@ -701,6 +701,22 @@ export function neatSalesOcrText(rawText: string): string {
       .replace(/(\[STOCK\s*OPNAME\])\s+/gi, '$1\n');
   }
 
+  // Jika hasil Online OCR (mis. dari proxy Apps Script) berupa 1 baris panjang dipisah koma (", "),
+  // ubah pemisah ", " menjadi baris baru agar mudah dicek & diedit tanpa mengubah kata/angka apa pun.
+  const nonEmptyLinesBefore = normalized.split('\n').filter((l) => l.trim()).length;
+  const hasReceiptMarkers =
+    /\b(?:shift\s*report|report\s*no|category\s*:|summary\s*sales|method\s*of\s*payment|item\s*sales|cash\s*in\s*cash\s*out|total\s*qty\s*item)\b/i.test(
+      normalized,
+    );
+  const commaSepCount = (normalized.match(/,\s+/g) ?? []).length;
+  if (
+    hasReceiptMarkers &&
+    commaSepCount >= 4 &&
+    nonEmptyLinesBefore <= Math.max(4, Math.floor(commaSepCount / 2))
+  ) {
+    normalized = normalized.replace(/,\s+(?=[A-Za-z0-9(\[-])/g, '\n');
+  }
+
   let lines = normalized.split('\n').map((line) =>
     line
       .replace(/[ \t]+$/g, '')

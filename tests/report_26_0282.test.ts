@@ -975,4 +975,44 @@ assert.equal(metricsAudit.totalNonTunai, 427000, 'Total non tunai = 398k + 29k =
 assert.equal(metricsAudit.expectedCash, 135000, 'Expected cash = 584k - 427k - 22k = 135k');
 console.log('PASS Comprehensive Audit Case Test successfully verified!');
 
+// 18. Regression test: single-line comma-separated Online OCR (GitHub Pages Apps Script proxy) for Report 28-0283
+const ONLINE_COMMA_SEPARATED_28_0283 =
+  'Shift Report Settlement, OP: Jasir14, Sales Receipt: 25, Total Customer: 29, Report No: 28-0283, First Login: -, Start: 20-12-28 18:42:05, End: 20-12-28 23:17:06, Category: Cimol Ayam, CIMOL AY 22.000 1 22.000, AM PORSI BESAR, CIMOL AY 11.000 1 11.000, AM PORSI KECIL, Total 2 33.000, Category: Cimol Beef, CIMOL BE 11.000 1 11.000, EF PORSI KECIL, Total 1 11.000, Category: Cimol Bojot, CIMOL BO 12.000 8 96.000, JOT PORSI BESAR, CIMOL BO 6.000 6 36.000, JOT PORSI KECIL, Total 14 132.000, Category: Cimol Mix, MIX BOJO 17.000 2 34.000, T BEEF, MIX BOJO 17.000 3 51.000, T MOZZA, MIX MOZZ 22.000 2 44.000, A AYAM, Total 7 129.000, Category: Cimol Mozza, CIMOL MO 22.000 7 154.000, ZZA PORSI BESAR, CIMOL MO 11.000 10 110.000, ZZA PORSI KECIL, Total 17 264.000, SUMMARY SALES: ITEM SALES 569.000, DISCOUNT BILL (5.000), GROSS SALES 564.000, OMSET 564.000, METHOD OF PAYMENT: CASH 137.000, QR BCA 398.000, TIKTOK GO 29.000, Total 564.000, JENIS PEMESANAN: TAKE AWAY 564.000, Total 564.000, VOID: Void Bill 0, Void Item 0, Total 0, Cash In Cash Out: Cash Out 22.000, GAS -22.000, Total Cash In Out 0, Total Omset 564.000, Total Qty Item Penjualan 41, Total Settlement Cash 115.000, Jumlah Uang 115.000, Selisih Uang 0';
+
+const parsedOnline28 = parseSalesReceiptWithRules(ONLINE_COMMA_SEPARATED_28_0283, parseReceiptFromText);
+assert.equal(parsedOnline28.parsedItemsOmset, 569000, 'Comma-separated Online OCR MUST match ITEM SALES 569.000 (Mozza NOT dropped)');
+assert.equal(parsedOnline28.totalItemSoldReceipt, 41, 'Total Qty Item Penjualan = 41');
+assert.deepEqual(parsedOnline28.detectedBreakdown.ayam, {besar: 1, kecil: 1}, 'Ayam 1B + 1K');
+assert.deepEqual(parsedOnline28.detectedBreakdown.beef, {besar: 0, kecil: 1}, 'Beef 1K');
+assert.deepEqual(parsedOnline28.detectedBreakdown.bojot, {besar: 8, kecil: 6}, 'Bojot 8B + 6K');
+assert.deepEqual(parsedOnline28.detectedBreakdown.mozza, {besar: 7, kecil: 10}, 'Mozza 7B + 10K MUST be preserved');
+assert.equal(parsedOnline28.mixSales.bojotBeef, 2, 'Mix Bojot Beef = 2');
+assert.equal(parsedOnline28.mixSales.bojotMozza, 3, 'Mix Bojot Mozza = 3');
+assert.equal(parsedOnline28.mixSales.mozzaAyam, 2, 'Mix Mozza Ayam = 2');
+assert.equal(parsedOnline28.detectedPayments.itemSalesAmount, 569000, 'ITEM SALES = 569.000');
+assert.equal(parsedOnline28.detectedPayments.tiktokGoDiscount, 5000, 'DISCOUNT BILL = 5.000');
+assert.equal(parsedOnline28.detectedPayments.totalOmset, 564000, 'OMSET = 564.000');
+assert.equal(parsedOnline28.detectedPayments.posCash, 137000, 'CASH = 137.000');
+assert.equal(parsedOnline28.detectedPayments.qrBca, 398000, 'QR BCA = 398.000');
+assert.equal(parsedOnline28.detectedPayments.tiktokGo, 29000, 'TIKTOK GO = 29.000');
+assert.equal(parsedOnline28.detectedPayments.cashOut, 22000, 'Cash Out = 22.000 (VOID must NOT swallow Cash In Cash Out)');
+assert.equal(parsedOnline28.detectedPayments.cashOutNote, 'GAS', 'Cash Out note = GAS');
+assert.equal(parsedOnline28.detectedPayments.settlementCash, 115000, 'Settlement Cash = 115.000');
+assert.equal(parsedOnline28.detectedPayments.cashValidationDiff, 0, 'Cash validation diff = 0');
+assert.equal(parsedOnline28.operatorName, 'Jasir14', 'OP = Jasir14');
+assert.equal(parsedOnline28.headerMeta.reportNo, '28-0283', 'Report No = 28-0283');
+assert.equal(parsedOnline28.headerMeta.shiftTimeRange, '18:42 - 23:17', 'Shift time range preserved');
+
+const reconOnline28 = computeSalesReconciliation(
+  parsedOnline28.detectedBreakdown,
+  parsedOnline28.kuahVariants,
+  parsedOnline28.mixSales,
+);
+assert.equal(reconOnline28.totalAllPortions, 41, 'Total all portions = 41 (selisih qty 0)');
+assert.equal(reconOnline28.totalCimolStock, 64, 'Total stok cimol = 64 (50 reg + 14 mix)');
+assert.equal(reconOnline28.internalStockDiff, 0, 'Internal stock diff = 0');
+assert.equal(reconOnline28.paperBagAuto, 41, 'Paper Bag = 41');
+assert.equal(reconOnline28.paperBowlAuto, 0, 'Paper Bowl = 0 (no Kuah/Bowl)');
+console.log('PASS Comma-separated Online OCR 28-0283 (Mozza 17/264k, Cash Out 22k GAS, 41 porsi, Rp 569k/564k, diff 0)');
+
 console.log('\nALL BASELINE & REGRESSION UNIT TESTS PASSED!');

@@ -1168,9 +1168,22 @@ export function segmentReceiptText(rawText: string): string {
   if (!rawText) return '';
 
   let s = rawText
+    .replace(/\\r\\n|\\n/g, '\n')
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
     .replace(/[ \t]+/g, ' ');
+
+  // 0. Jika output OCR Online/Apps Script berupa 1 baris panjang dipisah koma (", "),
+  // pecah menjadi baris-baris terstruktur TANPA memecah pemisah ribuan (mis. "22,000").
+  const nonEmptyLineCount = s.split('\n').filter((l) => l.trim()).length;
+  const hasReceiptMarkers =
+    /\b(?:shift\s*report|report\s*no|category\s*:|summary\s*sales|method\s*of\s*payment|item\s*sales|cash\s*in\s*cash\s*out|total\s*qty\s*item)\b/i.test(
+      s,
+    );
+  const commaSepCount = (s.match(/,\s+/g) ?? []).length;
+  if (hasReceiptMarkers && commaSepCount >= 4 && nonEmptyLineCount <= Math.max(4, Math.floor(commaSepCount / 2))) {
+    s = s.replace(/,\s+(?=[A-Za-z0-9(\[-])/g, '\n');
+  }
 
   s = normalizeOcrTextSpaces(s);
   s = s.replace(/\s*[|;]\s*/g, ' ');
@@ -1187,11 +1200,11 @@ export function segmentReceiptText(rawText: string): string {
   );
 
   // 3. Split Category: headers cleanly (forcing newline before Category: and after official category names,
-  // WITHOUT touching thousand separators like "5.000" or "12.000")
+  // WITHOUT touching thousand separators like "5.000" or slicing words like "CIMOL MOZZA" into "MOZZ\nA")
   s = s.replace(/([^\n])\s*(?=Category\s*:)/gi, '$1\n');
   s = s.replace(/^[ \t]+(?=Category\s*:)/gim, '');
   s = s.replace(
-    /(Category\s*:\s*(?:Add[\s-]*On|Bundl?ing|Jenis\s*Pemesanan|Order\s*Type|Void(?:\s*(?:Bill|Item))?|Modifier|Topp?ing|Bumbu|Level\s*Pedas|Pajak|Tax|Diskon|Discount|Frozen(?:\s+Mozz?a?(?:rel+a)?)?|Cimol\s+Kuah(?:\s+Keju)?|Cimol\s+(?:Bo\s*jot|Bo\b|Mozz?a?(?:rel+a)?|Mo\s*zza|Keju|Ay\s*am|Be\s*ef|Kuah|Mix|Frozen)|Air\s+Mineral(?:\s*600\s*ML)?|Minuman|X\s*B[o0]j[o0]\w*|L\s*M[o0]\w*|[£]?Ph[o0]l\s*Be\w*|Boj(?:[o0]t?)?|Poor|Mozz?a?(?:rel+a)?|Zarel+a|Ayam|Beef|Kuah|Mix|Lainnya|Tambahan|Snack))(?:\s*\.\s*|\s+|(?=[A-Za-z]))/gi,
+    /(Category\s*:\s*(?:Add[\s-]*On|Bundl?ing|Jenis\s*Pemesanan|Order\s*Type|Void(?:\s*(?:Bill|Item))?|Modifier|Topp?ing|Bumbu|Level\s*Pedas|Pajak|Tax|Diskon|Discount|Frozen(?:\s+Mozz?a?(?:rel+a)?)?|Cimol\s+Kuah(?:\s+Keju)?|Cimol\s+(?:Bo\s*jot|Bo\b|Mozz?a(?:rel+a)?|Mo\s*zza|Keju|Ay\s*am|Be\s*ef|Kuah|Mix|Frozen)|Air\s+Mineral(?:\s*600\s*ML)?|Minuman|X\s*B[o0]j[o0]\w*|L\s*M[o0]\w*|[£]?Ph[o0]l\s*Be\w*|Boj(?:[o0]t?)?|Poor|Mozz?a(?:rel+a)?|Zarel+a|Ayam|Beef|Kuah|Mix|Lainnya|Tambahan|Snack))\b(?:\s*[.,]?\s+)/gi,
     '$1\n',
   );
   s = s.replace(/(Category\s*:\s*[A-Za-z£][A-Za-z0-9£\s-]{1,35})\.\s+/gi, '$1\n');
@@ -1287,7 +1300,7 @@ export function segmentReceiptText(rawText: string): string {
 
   return s
     .split('\n')
-    .map((line) => line.trim().replace(/\.\s*$/, '').trim())
+    .map((line) => line.trim().replace(/[.,]\s*$/, '').trim())
     .filter(Boolean)
     .join('\n');
 }
@@ -1793,11 +1806,11 @@ function extractBlockPayments(blockText: string): DetectedPayments {
 
   const cleanedBlock = segmentReceiptText(blockText)
     .replace(
-      /(?:^|\n)\s*(?:-+\s*MODIFIER\s*-+|MODIFIER)\s*(?:\n|$)[\s\S]*?(?=(?:Category\s*:|-+\s*(?:SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT)|SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|PAYMENT\s*SUMMARY|RINGKASAN\s*PENJUALAN|METODE\s*PEMBAYARAN|Total\s*Qty\s*Item|$))/gi,
+      /(?:^|\n)\s*(?:-+\s*MODIFIER\s*-+|MODIFIER)\s*(?:\n|$)[\s\S]*?(?=(?:Category\s*:|-+\s*(?:SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT)|SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|PAYMENT\s*SUMMARY|CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT|RINGKASAN\s*PENJUALAN|METODE\s*PEMBAYARAN|TOTAL\s*OM[SZ]ET|Total\s*Qty\s*Item|$))/gi,
       '\n',
     )
     .replace(
-      /(?:^|\n)\s*(?:JENIS\s*PEMESANAN|ORDER\s+TYPE|VOID(?:\s*(?:BILL|ITEM|ORDER))?)\b[\s\S]*?(?=(?:Category\s*:|-+\s*(?:MODIFIER|SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT)|SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|PAYMENT\s*SUMMARY|RINGKASAN\s*PENJUALAN|METODE\s*PEMBAYARAN|Total\s*Qty\s*Item|$))/gi,
+      /(?:^|\n)\s*(?:JENIS\s*PEMESANAN|ORDER\s+TYPE|VOID(?:\s*(?:BILL|ITEM|ORDER))?)\b[\s\S]*?(?=(?:Category\s*:|-+\s*(?:MODIFIER|SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT)|SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|PAYMENT\s*SUMMARY|CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT|CASH\s*OUT\b|TOTAL\s*CASH\s*(?:IN|OUT)|TOTAL\s*OM[SZ]ET|(?:TOTAL\s*)?SETTLEMENT\s*CASH|JUMLAH\s*UANG|SELISIH\s*UANG|RINGKASAN\s*PENJUALAN|METODE\s*PEMBAYARAN|Total\s*Qty\s*Item|$))/gi,
       '\n',
     );
   const lines = cleanedBlock.split(/\r?\n/);
