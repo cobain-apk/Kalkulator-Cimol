@@ -1027,6 +1027,10 @@ export function mergeWrappedOcrMenuLines(text: string): string {
     .replace(/\b(cimol[ \t]+be)[ \t]*\n[ \t]*(ef[ \t]+kuah(?:\s+kej(?:u)?)?\b)/gi, 'CIMOL BEEF $2')
     .replace(/\b(cimol[ \t]+ay)[ \t]*\n[ \t]*(am[ \t]+kuah(?:\s+kej(?:u)?)?\b)/gi, 'CIMOL AYAM $2')
     .replace(/\b(por(?:si)?)[ \t]*\n[ \t]*(besar|kecil)\b/gi, 'PORSI $2')
+    .replace(/\b(double[ \t]+n)[ \t]*\n[ \t]*(geju\b)/gi, 'Double Ngeju')
+    .replace(/\b(double[ \t]+c)[ \t]*\n[ \t]*(reamy\b)/gi, 'Double Creamy')
+    .replace(/\b(ngeju[ \t]+ay)[ \t]*\n[ \t]*(am\b)/gi, 'Ngeju Ayam')
+    .replace(/\b(ngeju[ \t]+be)[ \t]*\n[ \t]*(ef\b)/gi, 'Ngeju Beef')
     .replace(
       /(^|\n)[ \t]*(ay|be|bo|mo|za)[ \t]*\n[ \t]*(am|ef|jot|zz?a|rel+a)(?=[ \t]+(?:porsi|kuah|besar|kecil|\d)|\n|$)/gi,
       '$1$2$3',
@@ -1072,6 +1076,9 @@ export function mergeWrappedOcrMenuLines(text: string): string {
     .replace(/\bcimol[ \t]+mo[ \t]+(zz?a(?:rel+a)?)\b/gi, 'CIMOL MO$1')
     .replace(/\bmix[ \t]+bojo[ \t]+t\b/gi, 'MIX BOJOT')
     .replace(/\bmix[ \t]+mozz[ \t]+a\b/gi, 'MIX MOZZA')
+    .replace(/\bdouble[ \t]+n[ \t]+geju\b/gi, 'Double Ngeju')
+    .replace(/\bdouble[ \t]+c[ \t]+reamy\b/gi, 'Double Creamy')
+    .replace(/\bngeju[ \t]+be[ \t]+ef\b/gi, 'Ngeju Beef')
     .replace(/\b(?:cimol[ \t]+)?(?:mo[ \t]+)?zarell?a[ \t]+kuah[ \t]+kej(?:u)?\b/gi, (m) =>
       /\bcimol\b/i.test(m) ? 'CIMOL MOZARELLA KUAH KEJU' : 'MOZARELLA KUAH KEJU',
     )
@@ -1309,6 +1316,15 @@ export function segmentReceiptText(rawText: string): string {
     '\n',
   );
   s = s.replace(/\b(JENIS\s+PEMESANAN|ORDER\s+TYPE|VOID\s+(?:BILL|ITEM|ORDER))\s+/gi, '$1\n');
+  // Split inline modifier Menu 1/2 sub-items (e.g. "Double Ngeju Menu 1 1 -Cimol ..." or "Menu 1: Cimol ...")
+  s = s.replace(
+    /(\bmenu\s*\d+(?:\s+\d{1,3})?)\s*(?:[:=-]\s*|\s+[-•*+]\s*|\s+(?=[-•*+]?\s*(?:cimol|kuah|mozz?a(?:rel+a)?|keju|ayam|beef|bojot)\b))(?=[-•*+]?\s*(?:cimol|kuah|mozz?a(?:rel+a)?|keju|ayam|beef|bojot)\b)/gi,
+    (_full, menuHead: string) => `${menuHead}\n-`,
+  );
+  s = s.replace(
+    /^([^\n]*\b(?:bumbu|level\s*pedas|lvl\s*pedas|topp?ing|menu\s*\d+)\b[^\n]*)$/gim,
+    (line) => line.replace(/(\d)\s+([-•*+]\s*[A-Za-z])/g, '$1\n$2').replace(/\n[-•*+]\s+/g, '\n-'),
+  );
 
   // 5. Split Summary / Payment / Cash In Out / Total Qty headers
   s = s.replace(
@@ -5740,13 +5756,33 @@ export function detectTruncatedOrMissingOcrItems(
         .split(/\s+/)
         .filter((t) => t.length > 2 && !/^(?:small|large|besar|kecil|paket)$/.test(t));
       let inMatchingMenu = false;
+      let pendingBundleLine = '';
       for (const ln of modLines) {
         const cleanLn = ln.replace(/^[-•*+|]\s*/, '').trim().toLowerCase();
         const isMenuHeader = !/^[-•*+]/.test(ln) && /\bmenu\s*\d*\b/.test(cleanLn);
         if (isMenuHeader) {
+          const headerForMatch =
+            cleanTokens.length > 0 && cleanTokens.every((t) => cleanLn.includes(t))
+              ? cleanLn
+              : pendingBundleLine && /^menu\s*\d*\b/.test(cleanLn)
+                ? `${pendingBundleLine} ${cleanLn}`
+                : cleanLn;
           inMatchingMenu =
-            cleanTokens.length > 0 && cleanTokens.every((t) => cleanLn.includes(t));
+            cleanTokens.length > 0 && cleanTokens.every((t) => headerForMatch.includes(t));
+          const inlineSubMatch = /\bmenu\s*\d*(?:\s*[:=-]|\s+\d+)?\s+([-•*+]?\s*(?:cimol|kuah|mozz?a(?:rel+a)?|beef|ayam|bojot)\b[\s\S]*)$/i.exec(
+            cleanLn,
+          );
+          if (inMatchingMenu && inlineSubMatch?.[1]) {
+            return true;
+          }
           continue;
+        }
+        if (
+          !/^[-•*+]/.test(ln) &&
+          !/\b(?:bumbu|level\s*pedas|lvl\s*pedas|topp?ing)\b/i.test(cleanLn) &&
+          /\b(?:double|doble|ngeju|bundl?ing|paket)\b/i.test(cleanLn)
+        ) {
+          pendingBundleLine = cleanLn;
         }
         if (
           inMatchingMenu &&

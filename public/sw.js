@@ -102,10 +102,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 5. Navigation requests: Network-first with offline App Shell fallback
+  // 5. Navigation requests: Network-first (bypass HTTP cache) with offline App Shell fallback
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' })
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();

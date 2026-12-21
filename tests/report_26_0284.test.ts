@@ -516,3 +516,87 @@ test('26-0284 teks 1 baris menempel tanpa newline: raw & neatSalesOcrText identi
   }
 });
 
+test('26-0284 variasi format MODIFIER dari Apps Script /exec (sebaris spasi/titik-dua, wrap Double N/geju, header terpisah, multi-foto) tetap terbaca akurat', () => {
+  const baseHeader = [
+    'CIMOL BOJOT AA ALUN ALUN BEKASI',
+    '---Shift Report Settlement---',
+    'ReportNo : 26-0284',
+    'Category:Bundling',
+    'Double Ngeju 30.000 1 30.000',
+    'Ngeju Ayam SMALL 20.000 1 20.000',
+    'Total 2 50.000',
+  ].join('\n');
+  const baseFooter = [
+    '---SUMMARY SALES---',
+    'ITEM SALES 50.000',
+    'OMSET 50.000',
+    '---METHOD OF PAYMENT---',
+    'CASH 50.000',
+    'Total Qty Item Penjualan 2',
+  ].join('\n');
+
+  const modifierVariants = [
+    [
+      '---MODIFIER---',
+      'Double Ngeju Menu 1 1 -Cimol Mozzarella PORSI Besar 1',
+      'Double Ngeju Menu 2 1 -Cimol Mozzarella PORSI KECIL 1',
+      'Ngeju Ayam SMALL Menu 1 1 -Cimol Ayam PORSI KECIL 1',
+      'Ngeju Ayam SMALL Menu 2 1 -Cimol Mozzarella PORSI KECIL 1',
+    ].join('\n'),
+    [
+      '---MODIFIER---',
+      'Double Ngeju Menu 1: Cimol Mozzarella PORSI Besar 1',
+      'Double Ngeju Menu 2: Cimol Mozzarella PORSI KECIL 1',
+      'Ngeju Ayam SMALL Menu 1: Cimol Ayam PORSI KECIL 1',
+      'Ngeju Ayam SMALL Menu 2: Cimol Mozzarella PORSI KECIL 1',
+    ].join('\n'),
+    [
+      '---MODIFIER---',
+      'Double Ngeju',
+      'Menu 1 1',
+      '-Cimol Mozzarella PORSI Besar 1',
+      'Menu 2 1',
+      '-Cimol Mozzarella PORSI KECIL 1',
+      'Ngeju Ayam SMALL',
+      'Menu 1 1',
+      '-Cimol Ayam PORSI KECIL 1',
+      'Menu 2 1',
+      '-Cimol Mozzarella PORSI KECIL 1',
+    ].join('\n'),
+    [
+      '---MODIFIER---',
+      'Double N',
+      'geju Menu 1 1',
+      '-Cimol Mozzarella PORSI Besar 1',
+      'Double N',
+      'geju Menu 2 1',
+      '-Cimol Mozzarella PORSI KECIL 1',
+      'Ngeju Ay',
+      'am SMALL Menu 1 1',
+      '-Cimol Ayam PORSI KECIL 1',
+      'Ngeju Ayam SMALL Menu 2 1',
+      '-Cimol Mozzarella PORSI KECIL 1',
+    ].join('\n'),
+  ];
+
+  for (const mod of modifierVariants) {
+    const text = neatSalesOcrText(`${baseHeader}\n${mod}\n${baseFooter}`);
+    const parsed = parseSalesReceiptWithRules(text, parseReceiptFromText);
+    assert.deepEqual(parsed.detectedBreakdown.bundlingBreakdown, {
+      mozza: {besar: 1, kecil: 2},
+      ayam: {besar: 0, kecil: 1},
+    });
+    assert.equal(calcPaperBagFromSales(parsed.detectedBreakdown, parsed.mixSales), 4);
+    const issues = detectTruncatedOrMissingOcrItems(
+      text,
+      parsed.subItems,
+      parsed.kuahVariants,
+      parsed.detectedPayments.itemSalesAmount ?? 0,
+      parsed.parsedItemsOmset,
+      parsed.totalItemSoldReceipt,
+    );
+    assert.deepEqual(issues, []);
+  }
+});
+
+

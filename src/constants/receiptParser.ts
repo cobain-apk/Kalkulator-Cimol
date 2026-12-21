@@ -1669,21 +1669,18 @@ export function extractDynamicBundlingParts(
   if (!sourceText || bundlingQty <= 0) return [];
   const effectiveSource = sliceAfterSettlementHeader(segmentReceiptText(sourceText));
   const modRx =
-    /(?:-+\s*modifier\s*-*|\bmodifier\b)([\s\S]*?)(?=(?:-+\s*(?:summary\s*sales|method\s*of\s*payment|cash\s*in\s*(?:&|\/|-|\s)*cash\s*out)|summary\s*sales|method\s*of\s*payment|payment\s*summary|$))/gi;
-  let modBody = '';
+    /(?:-+\s*modifier\s*-*|\bmodifier\b)([\s\S]*?)(?=(?:-+\s*(?:summary\s*sales|method\s*of\s*payment|cash\s*in\s*(?:&|\/|-|\s)*cash\s*out)|summary\s*sales|method\s*of\s*payment|payment\s*summary|category\s*:|$))/gi;
+  const modCandidates: string[] = [];
   let m: RegExpExecArray | null;
   while ((m = modRx.exec(effectiveSource)) !== null) {
     const candidate = m[1] || '';
     if (/\bcategory\s*:/i.test(candidate)) continue;
     if (/(?:shift\s*report|pratinjau\s*settlement)/i.test(candidate)) continue;
-    modBody = candidate;
+    if (candidate.trim()) {
+      modCandidates.push(candidate);
+    }
   }
-  if (!modBody) return [];
-
-  const rawLines = modBody
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  if (modCandidates.length === 0) return [];
 
   interface ModifierGroup {
     header: string;
@@ -1691,17 +1688,66 @@ export function extractDynamicBundlingParts(
   }
 
   const groups: ModifierGroup[] = [];
-  let currentGroup: ModifierGroup | null = null;
+  const groupIndexByKey = new Map<string, number>();
 
-  for (const rawLine of rawLines) {
-    if (isModifierGroupHeader(rawLine)) {
-      currentGroup = {
-        header: rawLine,
-        subItemLines: [],
-      };
-      groups.push(currentGroup);
-    } else if (currentGroup) {
-      currentGroup.subItemLines.push(rawLine);
+  for (const modBody of modCandidates) {
+    const rawLines = modBody
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    let currentGroup: ModifierGroup | null = null;
+    let pendingBundleHeader = '';
+
+    for (const rawLine of rawLines) {
+      if (isModifierGroupHeader(rawLine)) {
+        const hasStandaloneMenuOnly = /^\s*menu\s*\d+/i.test(rawLine.replace(/^[-•*+|]\s*/, ''));
+        const effectiveHeader =
+          hasStandaloneMenuOnly && pendingBundleHeader
+            ? `${pendingBundleHeader} ${rawLine}`
+            : rawLine;
+        const inlineRemainderMatch =
+          /\bmenu\s*\d*(?:\s*[:=-]|\s+\d+)?\s+([-•*+]?\s*(?:cimol|kuah|mozz?a(?:rel+a)?|keju|beef|ayam|bojot)\b[\s\S]*)$/i.exec(
+            rawLine,
+          );
+        const initialSubItems = inlineRemainderMatch?.[1] ? [inlineRemainderMatch[1]] : [];
+        const menuPrefixMatch = /^([\s\S]*?\bmenu\s*\d*)/i.exec(effectiveHeader);
+        const dedupKey = compactToken(menuPrefixMatch ? menuPrefixMatch[1] : effectiveHeader);
+        const existingIdx = dedupKey ? groupIndexByKey.get(dedupKey) : undefined;
+        if (existingIdx !== undefined) {
+          currentGroup = groups[existingIdx];
+          if (currentGroup.subItemLines.length === 0 && initialSubItems.length > 0) {
+            currentGroup.subItemLines.push(...initialSubItems);
+          }
+          continue;
+        }
+        currentGroup = {
+          header: effectiveHeader,
+          subItemLines: initialSubItems,
+        };
+        const newIdx = groups.length;
+        groups.push(currentGroup);
+        if (dedupKey) {
+          groupIndexByKey.set(dedupKey, newIdx);
+        }
+      } else {
+        const cleanedLine = rawLine.replace(/^[-•*+|]\s*/, '').trim();
+        if (
+          !/^[-•*+]/.test(rawLine) &&
+          !/\b(?:bumbu|level\s*pedas|lvl\s*pedas|topp?ing)\b/i.test(cleanedLine) &&
+          /\b(?:double|doble|ngeju|bundl?ing|paket)\b/i.test(cleanedLine)
+        ) {
+          pendingBundleHeader = cleanedLine;
+          currentGroup = null;
+          continue;
+        }
+        if (currentGroup) {
+          const normSub = compactToken(rawLine);
+          if (!currentGroup.subItemLines.some((existing) => compactToken(existing) === normSub)) {
+            currentGroup.subItemLines.push(rawLine);
+          }
+        }
+      }
     }
   }
 
