@@ -1,4 +1,8 @@
-import {rebuildParsedReceiptAggregates, type SanitizableParsedReceipt} from '../constants/categories';
+import {
+  mergeWrappedOcrMenuLines,
+  rebuildParsedReceiptAggregates,
+  type SanitizableParsedReceipt,
+} from '../constants/categories';
 
 export interface SalesOcrCanvasOptions {
   /** Target lebar maksimal (default 1000px; tidak pernah memperbesar gambar <= 1000px). */
@@ -715,6 +719,22 @@ export function neatSalesOcrText(rawText: string): string {
     nonEmptyLinesBefore <= Math.max(4, Math.floor(commaSepCount / 2))
   ) {
     normalized = normalized.replace(/,\s+(?=[A-Za-z0-9(\[-])/g, '\n');
+  }
+
+  const isStockOpnameDoc =
+    /\[STOCK\s*OPNAME\]/i.test(normalized) || /\bSO_ROW\s*:/i.test(normalized);
+  const isKlikitDocEarly =
+    /\b(?:z[-\s]*report|powered\s+by\s+klikit|rekap\s+(?:penjualan|item|metode\s+pembayaran|channel\s+pembayaran))\b/i.test(
+      normalized,
+    );
+  if (!isStockOpnameDoc && !isKlikitDocEarly && hasReceiptMarkers) {
+    // Pisahkan header seksi bertitik dua yang menempel satu baris (tanpa mengubah angka/nama item)
+    normalized = normalized.replace(
+      /\b(SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|JENIS\s*PEMESANAN|VOID|Cash\s*In\s*Cash\s*Out)\s*:\s+(?=\S)/gi,
+      '$1:\n',
+    );
+    // Gabungkan otomatis baris nama menu Dretail yang terpotong/wrap (mis. CIMOL AY + AM PORSI BESAR, CIMOL MO + ZZA PORSI BESAR)
+    normalized = mergeWrappedOcrMenuLines(normalized);
   }
 
   let lines = normalized.split('\n').map((line) =>
