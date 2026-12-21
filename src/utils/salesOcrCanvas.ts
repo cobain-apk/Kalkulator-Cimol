@@ -730,7 +730,7 @@ export function neatSalesOcrText(rawText: string): string {
   if (!isStockOpnameDoc && !isKlikitDocEarly && hasReceiptMarkers) {
     // Pisahkan header seksi bertitik dua yang menempel satu baris (tanpa mengubah angka/nama item)
     normalized = normalized.replace(
-      /\b(SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|JENIS\s*PEMESANAN|VOID|Cash\s*In\s*Cash\s*Out)\s*:\s+(?=\S)/gi,
+      /\b(MODIFIER|SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|JENIS\s*PEMESANAN|VOID|Cash\s*In\s*Cash\s*Out)\s*:\s+(?=\S)/gi,
       '$1:\n',
     );
     // Gabungkan otomatis baris nama menu Dretail yang terpotong/wrap (mis. CIMOL AY + AM PORSI BESAR, CIMOL MO + ZZA PORSI BESAR)
