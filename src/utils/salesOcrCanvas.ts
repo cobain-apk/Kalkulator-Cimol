@@ -1,6 +1,7 @@
 import {
   mergeWrappedOcrMenuLines,
   rebuildParsedReceiptAggregates,
+  splitGluedDretailLines,
   type SanitizableParsedReceipt,
 } from '../constants/categories';
 
@@ -683,18 +684,221 @@ export async function processSalesOcrSequentially<T>(
   }
 }
 
+export interface SalesOcrQualityReport {
+  isReadable: boolean;
+  score: number;
+  nonEmptyLines: number;
+  alnumRatio: number;
+  matchedKeywords: string[];
+  hasStructuredItemOrAmount: boolean;
+  reason: string | null;
+}
+
 /**
- * Merapikan tampilan visual teks hasil OCR penjualan (baik ONLINE maupun OFFLINE)
- * TANPA menghapus, membuang, menyaring, atau memotong baris/karakter teks bermakna apa pun.
- * Hanya menormalisasi newline, spasi berlebih, serta menggabungkan visual baris tabel
- * Klikit / Stock Opname yang terbungkus ke kolom sempit agar tetap rapi dan terbaca utuh.
+ * Membersihkan simbol sampah acak dari hasil OCR, merapikan spasi berlebih,
+ * dan menstandarkan ejaan kategori/item/metode pembayaran tanpa mengarang angka
+ * maupun nama cabang.
+ */
+export function cleanOcrNoiseAndStandardizeTerms(rawText: string): string {
+  if (!rawText) return '';
+  let text = rawText
+    .replace(/\\r\\n|\\n/g, '\n')
+    .replace(/\r\n?/g, '\n')
+    // Hapus karakter tak terlihat / kontrol non-newline
+    .replace(/[\u200B-\u200D\uFEFF\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    // Hapus simbol sampah OCR yang tidak pernah muncul di struk kasir
+    .replace(/[~`^§¤¬£¢¥¦°±µ¶¿¡]+/g, ' ')
+    // Ganti deretan pipe/underscore acak sebagai pemisah sampah dengan spasi
+    .replace(/[|_]{2,}/g, ' ')
+    .replace(/^\s*\|+\s*|\s*\|+\s*$/gm, '');
+
+  const isStockOpnameDoc = /\[STOCK\s*OPNAME\]/i.test(text) || /\bSO_ROW\s*:/i.test(text);
+  const cleanedLines: string[] = [];
+  for (const rawLine of text.split('\n')) {
+    let ln = rawLine
+      .replace(/\s*\|\s*/g, ' ')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+    if (!ln) continue;
+
+    // Buang baris murni sampah (tanpa huruf & tanpa angka, mis. "---", "***" tetap dibiarkan hanya jika pemisah seksi pendek tidak dipakai parser)
+    const hasAlnum = /[A-Za-z0-9]/.test(ln);
+    if (!hasAlnum) {
+      // Pertahankan garis pemisah seksi standar agar parser Dretail tetap mengenali batas blok
+      if (/^[-=]{3,}$/.test(ln)) {
+        cleanedLines.push(ln);
+      }
+      continue;
+    }
+
+    if (!isStockOpnameDoc) {
+      // Buang noise UI modal Pratinjau Settlement (tidak mengubah data struk)
+      if (
+        /^(?:pratinjau\s+settlement|ringkasan|x|rp\.?|konfirmasi(?:\s+settlement)?|jumlah\s+uang\s+tunai(?:\s+rp\.?)?|selisih\s+uang\s+tunai(?:\s+rp\.?)?)$/i.test(
+          ln,
+        )
+      ) {
+        continue;
+      }
+      // Standarkan ejaan typo OCR umum, angka spasi, header kategori, & metode pembayaran (tanpa mengubah nominal atau nama cabang)
+      ln = ln
+        .replace(/\bm[o0][z27]{2}a?\b/gi, 'MOZZA')
+        .replace(/\bp[o0u]r[s5][it1l\]!)j]+(?=\s|$)/gi, 'PORSI')
+        .replace(/\bke\s*c(?:[i1]l\]?|[i1]{1,2}|l)?(?=\s|$)/gi, 'KECIL')
+        .replace(/(?<![\d.,:-])(\d{1,3})\s+(000)(?!\d)/g, '$1.$2')
+        .replace(
+          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+ay[a4]m\b/gi,
+          'Category: Cimol Ayam',
+        )
+        .replace(
+          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+be[e3]f\b/gi,
+          'Category: Cimol Beef',
+        )
+        .replace(
+          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+b[o0]j[o0]t\b/gi,
+          'Category: Cimol Bojot',
+        )
+        .replace(
+          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+m[i1l]x\b/gi,
+          'Category: Cimol Mix',
+        )
+        .replace(
+          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+m[o0]z+(?:a(?:rel+a)?)?\b/gi,
+          'Category: Cimol Mozza',
+        )
+        .replace(
+          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+ku[a4]h\b/gi,
+          'Category: Cimol Kuah',
+        )
+        .replace(
+          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+fr[o0]z[e3]n\b/gi,
+          'Category: Cimol Frozen',
+        )
+        .replace(/\bcim[o0]l\s+fr[o0]z[e3]n\b/gi, 'Cimol Frozen')
+        .replace(/\bair\s+mineral(?:\s*600\s*ml)?\b/gi, 'Air Mineral 600 ML')
+        .replace(/\bpaper\s*bag\b/gi, 'Paper Bag')
+        .replace(/\bpaper\s*bowl(?:\s*\(\s*kuah\s*\))?\b/gi, 'Paper Bowl (Kuah)')
+        .replace(/\bqr\s*bca\b/gi, 'QR BCA')
+        .replace(/\btik\s*tok\s*go\b/gi, 'TIKTOK GO')
+        .replace(/\bcash\b(?=\s+\d)/gi, 'CASH');
+    }
+
+    cleanedLines.push(ln);
+  }
+
+  return cleanedLines.join('\n');
+}
+
+/**
+ * Menilai kualitas & keterbacaan hasil teks OCR penjualan sebelum diterima sebagai
+ * hasil scan valid. Dipakai terutama untuk menolak hasil Offline OCR berupa noise/sampah
+ * agar UI tidak menandai "Terdeteksi dari Struk" pada data gagal atau data sesi lama.
+ */
+export function assessSalesOcrTextQuality(rawText: string): SalesOcrQualityReport {
+  const cleaned = cleanOcrNoiseAndStandardizeTerms(rawText || '');
+  const lines = cleaned
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && /[A-Za-z0-9]/.test(l));
+
+  if (lines.length === 0) {
+    return {
+      isReadable: false,
+      score: 0,
+      nonEmptyLines: 0,
+      alnumRatio: 0,
+      matchedKeywords: [],
+      hasStructuredItemOrAmount: false,
+      reason: 'Teks hasil pemindaian kosong atau hanya berisi simbol tidak terbaca.',
+    };
+  }
+
+  const compact = cleaned.replace(/\s+/g, '');
+  const alnumCount = (compact.match(/[A-Za-z0-9]/g) ?? []).length;
+  const alnumRatio = compact.length > 0 ? alnumCount / compact.length : 0;
+
+  const keywordChecks: Array<{label: string; re: RegExp}> = [
+    {label: 'Shift Report', re: /\bshift\s*report\b/i},
+    {label: 'Report No', re: /\breport\s*no\b/i},
+    {label: 'Category', re: /\bcategory\s*:/i},
+    {label: 'ITEM SALES', re: /\bitem\s*sales\b/i},
+    {label: 'GROSS SALES', re: /\bgross\s*sales\b/i},
+    {label: 'OMSET', re: /\bomset\b/i},
+    {label: 'METHOD OF PAYMENT', re: /\bmethod\s*of\s*payment\b/i},
+    {label: 'CASH', re: /\bcash\b/i},
+    {label: 'QR BCA', re: /\bqr\s*bca\b/i},
+    {label: 'TIKTOK GO', re: /\btiktok\s*go\b/i},
+    {label: 'Total', re: /\btotal\b/i},
+    {label: 'Cimol', re: /\bcim[o0]l\b|\bmix\b/i},
+    {label: 'Z-Report', re: /\bz[-\s]*report\b|\bpowered\s+by\s+klikit\b/i},
+    {label: 'Stock Opname', re: /\[STOCK\s*OPNAME\]|\bSO_ROW\s*:/i},
+  ];
+  const matchedKeywords = keywordChecks
+    .filter((item) => item.re.test(cleaned))
+    .map((item) => item.label);
+
+  // Cek baris item/nominal yang punya struktur uang (mis. 6.000, 11.000, 22.000, Rp15.000)
+  const amountMatches =
+    cleaned.match(/\b\d{1,3}(?:[.,]\d{3})+\b|\brp\.?\s*\d[\d.,]*/gi) ?? [];
+  const hasStructuredItemOrAmount =
+    amountMatches.length >= 1 &&
+    (matchedKeywords.some((k) =>
+      ['Cimol', 'Category', 'ITEM SALES', 'OMSET', 'CASH', 'QR BCA', 'TIKTOK GO', 'Z-Report'].includes(k),
+    ) ||
+      amountMatches.length >= 3);
+
+  let score = 0;
+  if (alnumRatio >= 0.72) score += 25;
+  else if (alnumRatio >= 0.55) score += 15;
+  else if (alnumRatio >= 0.4) score += 5;
+
+  if (lines.length >= 8) score += 20;
+  else if (lines.length >= 4) score += 12;
+  else if (lines.length >= 2) score += 5;
+
+  score += Math.min(35, matchedKeywords.length * 7);
+  if (hasStructuredItemOrAmount) score += 20;
+  score = Math.min(100, score);
+
+  const isStockOpname = matchedKeywords.includes('Stock Opname');
+  const isReadable = isStockOpname
+    ? lines.length >= 2
+    : alnumRatio >= 0.42 &&
+      (score >= 38 || (matchedKeywords.length >= 2 && hasStructuredItemOrAmount)) &&
+      (hasStructuredItemOrAmount || matchedKeywords.length >= 3);
+
+  let reason: string | null = null;
+  if (!isReadable) {
+    if (lines.length <= 2) {
+      reason = 'Hasil teks terlalu sedikit (kurang dari 3 baris terbaca).';
+    } else if (alnumRatio < 0.42) {
+      reason = 'Terlalu banyak karakter acak atau noise pada hasil scan.';
+    } else if (matchedKeywords.length === 0) {
+      reason = 'Tidak ditemukan kata kunci struk (Shift Report, Category, ITEM SALES, atau OMSET).';
+    } else {
+      reason = 'Struktur item atau nominal struk belum terbaca dengan jelas.';
+    }
+  }
+
+  return {
+    isReadable,
+    score,
+    nonEmptyLines: lines.length,
+    alnumRatio: Number(alnumRatio.toFixed(2)),
+    matchedKeywords,
+    hasStructuredItemOrAmount,
+    reason,
+  };
+}
+
+/**
+ * Merapikan tampilan visual & normalisasi teks hasil OCR penjualan (ONLINE maupun OFFLINE)
+ * tanpa mengarang angka maupun nama cabang. Membersihkan simbol sampah, menggabungkan nama
+ * menu terpotong antarbaris, dan menstandarkan ejaan kategori/item/metode pembayaran.
  */
 export function neatSalesOcrText(rawText: string): string {
   if (!rawText) return '';
-  let normalized = rawText
-    .replace(/\\r\\n|\\n/g, '\n')
-    .replace(/\r\n?/g, '\n')
-    .replace(/[\u200B-\u200D\uFEFF]/g, '');
+  let normalized = cleanOcrNoiseAndStandardizeTerms(rawText);
 
   if (/\[STOCK\s*OPNAME\]/i.test(normalized) || /\bSO_ROW\s*:/i.test(normalized)) {
     normalized = normalized
@@ -728,6 +932,8 @@ export function neatSalesOcrText(rawText: string): string {
       normalized,
     );
   if (!isStockOpnameDoc && !isKlikitDocEarly && hasReceiptMarkers) {
+    // Pecah teks Dretail 1 baris yang menempel tanpa spasi/baris baru sebelum menggabung baris wrap
+    normalized = splitGluedDretailLines(normalized);
     // Pisahkan header seksi bertitik dua yang menempel satu baris (tanpa mengubah angka/nama item)
     normalized = normalized.replace(
       /\b(MODIFIER|SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|JENIS\s*PEMESANAN|VOID|Cash\s*In\s*Cash\s*Out)\s*:\s+(?=\S)/gi,

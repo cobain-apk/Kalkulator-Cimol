@@ -3406,9 +3406,17 @@ export default function App() {
                       const hasExplicitKuahOrBowlKeyword = /\b(?:kuah|ku4h|bowl)\b/i.test(
                         ocrText || '',
                       );
+                      const parsedMenuQty = ocrRecon.subItems.reduce(
+                        (sum, it) => sum + it.qty,
+                        0,
+                      );
+                      const hasBundlingSubItem = ocrRecon.subItems.some(
+                        (it) => it.category === 'bundling',
+                      );
                       const qtyMismatch =
                         ocrRecon.receiptQty !== null &&
-                        ocrRecon.receiptQty !== salesRecon.totalAllPortions;
+                        ocrRecon.receiptQty !== salesRecon.totalAllPortions &&
+                        !(hasBundlingSubItem && parsedMenuQty === ocrRecon.receiptQty);
                       const itemSalesMismatch =
                         ocrRecon.itemSalesReceipt > 0 &&
                         ((calculatedOmset > 0 && calculatedOmset !== ocrRecon.itemSalesReceipt) ||
@@ -3431,11 +3439,12 @@ export default function App() {
                           : [];
                       const actionIssues = ocrIssues.filter(
                         (x) =>
-                          (itemSalesMismatch || qtyMismatch) &&
-                          ((x.kind === 'missing_kuah' && hasExplicitKuahOrBowlKeyword) ||
-                            x.kind === 'deficit_summary' ||
-                            x.kind === 'truncated_name' ||
-                            x.kind === 'unparsed_line'),
+                          x.kind === 'missing_modifier' ||
+                          ((itemSalesMismatch || qtyMismatch) &&
+                            ((x.kind === 'missing_kuah' && hasExplicitKuahOrBowlKeyword) ||
+                              x.kind === 'deficit_summary' ||
+                              x.kind === 'truncated_name' ||
+                              x.kind === 'unparsed_line')),
                       );
                       const hasPaymentMethods =
                         paymentMetrics.netOmset > 0 &&
@@ -3459,11 +3468,18 @@ export default function App() {
                       const paymentMatch =
                         paymentTargetOmset > 0 && totalMethodPaymentSum === paymentTargetOmset;
 
+                      const hasMissingModifierNote = actionIssues.some(
+                        (x) => x.kind === 'missing_modifier',
+                      );
+                      const hasOnlyModifierNote =
+                        actionIssues.length > 0 &&
+                        actionIssues.every((x) => x.kind === 'missing_modifier');
                       const hasItemWarning =
                         salesRecon.internalStockDiff !== 0 ||
                         qtyMismatch ||
                         itemSalesMismatch ||
-                        bagManualMismatch;
+                        bagManualMismatch ||
+                        hasMissingModifierNote;
                       if (
                         salesRecon.totalAllPortions === 0 &&
                         !hasItemWarning &&
@@ -3539,7 +3555,9 @@ export default function App() {
                             {actionIssues.length > 0 && (
                               <div className="pt-1 border-t border-amber-200/80 space-y-1 font-sans">
                                 <p className="text-[11px] font-bold text-amber-950">
-                                  Daftar item terpotong / belum terbaca:
+                                  {hasOnlyModifierNote
+                                    ? 'Catatan komposisi bundling (Menu 1/2 di MODIFIER belum terbaca):'
+                                    : 'Daftar item terpotong / belum terbaca:'}
                                 </p>
                                 <ul className="space-y-1">
                                   {actionIssues.map((issue) => (
@@ -3579,11 +3597,11 @@ export default function App() {
                               ocrRecon.itemSalesReceipt > 0 &&
                               calculatedOmset === ocrRecon.itemSalesReceipt && (
                                 <p className="text-emerald-800">
-                                  Cocok dgn ITEM SALES ({formatRupiah(ocrRecon.itemSalesReceipt)})
-                                  {' • '}Bag: {salesRecon.paperBagAuto} ({salesRecon.regPortions}{' '}
-                                  reg + {salesRecon.mixPortions} mix)
+                                  Cocok dengan ITEM SALES ({formatRupiah(ocrRecon.itemSalesReceipt)})
+                                  {' • '}Paper Bag: {salesRecon.paperBagAuto} ({salesRecon.regPortions}{' '}
+                                  reguler + {salesRecon.mixPortions} mix)
                                   {salesRecon.paperBowlAuto > 0
-                                    ? ` • Bowl: ${salesRecon.paperBowlAuto}`
+                                    ? ` • Paper Bowl (Kuah): ${salesRecon.paperBowlAuto}`
                                     : ''}
                                 </p>
                               )}
@@ -3623,7 +3641,7 @@ export default function App() {
                                     .join(' + ')}{' '}
                                   = {formatRupiah(totalMethodPaymentSum)} (
                                   {paymentMatch
-                                    ? `Cocok dgn OMSET ${formatRupiah(paymentTargetOmset)}`
+                                    ? `Cocok dengan OMSET ${formatRupiah(paymentTargetOmset)}`
                                     : `OMSET ${formatRupiah(paymentTargetOmset)}`}
                                   )
                                 </span>

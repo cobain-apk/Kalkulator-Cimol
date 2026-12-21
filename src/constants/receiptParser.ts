@@ -1667,7 +1667,7 @@ export function extractDynamicBundlingParts(
   targetBundleName?: string,
 ): DynamicBundlingPart[] {
   if (!sourceText || bundlingQty <= 0) return [];
-  const effectiveSource = sliceAfterSettlementHeader(sourceText);
+  const effectiveSource = sliceAfterSettlementHeader(segmentReceiptText(sourceText));
   const modRx =
     /(?:-+\s*modifier\s*-*|\bmodifier\b)([\s\S]*?)(?=(?:-+\s*(?:summary\s*sales|method\s*of\s*payment|cash\s*in\s*(?:&|\/|-|\s)*cash\s*out)|summary\s*sales|method\s*of\s*payment|payment\s*summary|$))/gi;
   let modBody = '';
@@ -1680,7 +1680,10 @@ export function extractDynamicBundlingParts(
   }
   if (!modBody) return [];
 
-  const rawLines = modBody.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const rawLines = modBody
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
 
   interface ModifierGroup {
     header: string;

@@ -306,11 +306,24 @@ export function buildProxyFetchInit(
     try {
       const parsed = JSON.parse(init.body) as Record<string, unknown>;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        nextBody = JSON.stringify({
+        const sanitizedPayload: Record<string, unknown> = {
           ...parsed,
           endpoint: parsed.endpoint ?? relApiPath,
           route: parsed.route ?? relApiPath,
-        });
+        };
+        if (
+          typeof sanitizedPayload.imageBase64 === 'string' &&
+          /^data:application\/pdf;base64,/i.test(sanitizedPayload.imageBase64)
+        ) {
+          sanitizedPayload.imageBase64 = sanitizedPayload.imageBase64.replace(
+            /^data:application\/pdf;base64,/i,
+            '',
+          );
+          if (!sanitizedPayload.mimeType) {
+            sanitizedPayload.mimeType = 'application/pdf';
+          }
+        }
+        nextBody = JSON.stringify(sanitizedPayload);
       }
     } catch {
       // Biarkan body apa adanya jika bukan JSON string

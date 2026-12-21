@@ -326,6 +326,18 @@ test('Google Apps Script (/exec) mempertahankan URL utuh, memakai text/plain COR
   assert.equal(parsedBody.endpoint, '/api/ocr-sales');
   assert.equal(parsedBody.route, '/api/ocr-sales');
 
+  const gasPdfInit = buildProxyFetchInit(gasUrl, '/api/ocr-sales', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({imageBase64: 'data:application/pdf;base64,JVBERi0xLjU='}),
+  });
+  const parsedPdfBody = JSON.parse(String(gasPdfInit.body)) as {
+    imageBase64?: string;
+    mimeType?: string;
+  };
+  assert.equal(parsedPdfBody.imageBase64, 'JVBERi0xLjU=');
+  assert.equal(parsedPdfBody.mimeType, 'application/pdf');
+
   // Kegagalan fetch/CORS pada GAS /exec menyertakan URL lengkap + HTTP 0
   await assert.rejects(
     () =>

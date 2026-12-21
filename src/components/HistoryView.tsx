@@ -277,7 +277,7 @@ export function HistoryView({
     setImportModalOpen(false);
     setImportPasteText('');
     clearSoImagePreview();
-    showImportToast('✓ Gambar Stock Opname berhasil di-import ke Riwayat!', 4000);
+    showImportToast('✓ Gambar Stock Opname berhasil diimpor ke Riwayat!', 4000);
   };
 
   const handleConfirmImport = async () => {
@@ -703,7 +703,7 @@ export function HistoryView({
                             </span>
                           ) : metrics.qrBcaDretail > 0 ? (
                             <span className="pt-1.5 border-t border-slate-200/70 block text-[10px] font-mono-num text-emerald-700 leading-snug">
-                              ✓ Cocok dgn QR POS
+                              ✓ Cocok dengan QR POS
                             </span>
                           ) : null}
                           {rec.paymentSummary?.qrBcaDiffNote?.trim() && (
@@ -730,7 +730,7 @@ export function HistoryView({
                             </span>
                           ) : metrics.tiktokScanAmount > 0 ? (
                             <span className="pt-1.5 border-t border-slate-200/70 block text-[10px] font-mono-num text-emerald-700 leading-snug">
-                              ✓ Cocok dgn TikTok POS
+                              ✓ Cocok dengan TikTok POS
                             </span>
                           ) : null}
                           {rec.paymentSummary?.tiktokGoDiffNote?.trim() && (
@@ -757,7 +757,7 @@ export function HistoryView({
                             </span>
                           ) : metrics.posGofood > 0 ? (
                             <span className="pt-1.5 border-t border-slate-200/70 block text-[10px] font-mono-num text-emerald-700 leading-snug">
-                              ✓ Cocok dgn GoFood POS
+                              ✓ Cocok dengan GoFood POS
                             </span>
                           ) : null}
                         </div>
@@ -1081,7 +1081,7 @@ export function HistoryView({
                 <span>
                   {isPreparingSoImage
                     ? 'Menyiapkan Gambar...'
-                    : 'Import Gambar Laporan Stock Opname'}
+                    : 'Impor Gambar Laporan Stock Opname'}
                 </span>
               </button>
 

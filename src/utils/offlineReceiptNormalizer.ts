@@ -1987,7 +1987,10 @@ function tryNormalizeSharedModifierLine(rawLine: string): string | null {
   if (/^level\s*pedas$/i.test(line)) return 'Level Pedas Porsi Besar';
   if (/^(?:toping|topping)$/i.test(line)) return 'Topping Untuk Porsi Besar';
 
-  if (/\b(?:d[o0]u?ble\s*ngeju|ngeju\s*menu)\b/i.test(line)) {
+  if (
+    /\b(?:d[o0]u?ble\s*(?:ngeju|creamy)|ngeju\s*(?:ayam|beef|menu))\b/i.test(line) ||
+    (!/^[-•*+]/.test(line) && /\bmenu\s*\d+\b/i.test(line))
+  ) {
     return line
       .replace(/^[-•*+|{\[(\])"“”'~_§\s]+/, '')
       .replace(/\s+/g, ' ')

@@ -140,15 +140,15 @@ export function MiniPhotoScanPreview({
               <span>
                 {pendingCount > 0
                   ? `Scan Semua Foto (${pendingCount})`
-                  : 'Semua Foto Sudah Di-scan'}
-              </span>
-            </>
-          )}
-        </button>
-        <p className="mt-1.5 text-[11px] text-slate-500 flex items-center justify-center gap-1 text-center leading-tight">
-          <Info className="w-3 h-3 shrink-0 text-slate-400" />
-          <span>Foto/gambar harus lurus sebelum di-scan</span>
-        </p>
+                  : 'Semua Foto Sudah Dipindai'}
+                </span>
+              </>
+            )}
+          </button>
+          <p className="mt-1.5 text-[11px] text-slate-500 flex items-center justify-center gap-1 text-center leading-tight">
+            <Info className="w-3 h-3 shrink-0 text-slate-400" />
+            <span>Pastikan foto struk lurus dan terang sebelum dipindai.</span>
+          </p>
       </div>
     </div>
   );

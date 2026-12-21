@@ -1108,7 +1108,7 @@ export function normalizeOcrTextSpaces(text: string): string {
       /\bm[o0]\s*2\s*2(?:\s*a(?:\s*r\s*e\s*l+\s*a)?)?(?=$|[\s,;-])(?!\s*[.,]?\d)/gi,
       'MOZZA',
     )
-    .replace(/\bm[o0][z2]{2}a?\b/gi, 'MOZZA')
+    .replace(/\bm[o0][z27]{2}a?\b/gi, 'MOZZA')
     .replace(
       /\bm[o0]\b(?=\s+(?:p[o0]rs|[o0]rs|besar|be5ar|8esar|bes\b|kecil|kec[i1]?\b|\d{1,3}[.,]\d{3}))/gi,
       'MOZZA',
@@ -1119,8 +1119,8 @@ export function normalizeOcrTextSpaces(text: string): string {
     .replace(/\bm\s*u\s*z+(?:\s*a(?:\s*r\s*e\s*l+\s*a)?)?\b/gi, 'mozza')
     .replace(/\bke\s+ju\b/gi, 'keju')
     .replace(/\bkuah\s+kej\b/gi, 'kuah keju')
-    .replace(/\bp[o0u]r[s5][it1l\]!)]+(?=\s|$)/gi, 'PORSI')
-    .replace(/(^|\s)[o0]r[s5][it1l\]!)]+(?=\s|$)/gi, '$1PORSI')
+    .replace(/\bp[o0u]r[s5][it1l\]!)j]+(?=\s|$)/gi, 'PORSI')
+    .replace(/(^|\s)[o0]r[s5][it1l\]!)j]+(?=\s|$)/gi, '$1PORSI')
     .replace(/\b(?:bes(?:a[r]?)?|be5ar|8esar)\b/gi, 'BESAR')
     .replace(/\bbe\s+sar\b/gi, 'besar')
     .replace(/\bke\s*c(?:[i1]l\]?|[i1]{1,2}|l)?(?=\s|$)/gi, 'KECIL')
@@ -1128,6 +1128,9 @@ export function normalizeOcrTextSpaces(text: string): string {
     .replace(/\bfro\s+zen\b/gi, 'frozen')
     .replace(/\bmine\s+ral\b/gi, 'mineral')
     .replace(/\bair\s+mine\s*ral\b/gi, 'air mineral')
+    // Normalisasi angka ribuan terpisah spasi dari OCR (mis. "11 000", "55 000", "588 000")
+    .replace(/(^|\n)\s*(\d{1,3})\s+(000)(?=\s*(?:\n|$))/g, '$1$2.$3')
+    .replace(/(?<![\d.,:-])(\d{1,3})\s+(000)(?!\d)/g, '$1.$2')
     .replace(
       /(^|[\n\s|])(?:cty|catggy|cate(?:g(?:o(?:ry?)?)?)?|c?[ae]t[ae]?g[o0]r[vy]|a?teg[o0]r[vy]?|(?:eg|g)?ory)\s*[:;]/gi,
       '$1Category:',
@@ -1164,6 +1167,75 @@ export function normalizeOcrTextSpaces(text: string): string {
     .replace(/\bcash\s*1n\b/gi, 'Cash In');
 }
 
+/**
+ * Pecah teks struk Dretail yang menempel tanpa spasi/baris baru (mis. hasil copy-paste
+ * atau OCR 1 baris seperti "Category:BundlingDouble N 30.000 1 30.000gejuNgeju Ayam...").
+ * Tidak mengubah angka, harga, nama item, maupun cabang — hanya menyisipkan newline
+ * di batas seksi, header, baris menu, modifier, dan total.
+ */
+export function splitGluedDretailLines(rawText: string): string {
+  if (!rawText) return '';
+  const hasMarkers =
+    /\b(?:shift\s*report|report\s*no|category\s*:|summary\s*sales|method\s*of\s*payment|item\s*sales|modifier|total\s*qty\s*item)\b/i.test(
+      rawText,
+    );
+  if (!hasMarkers) return rawText;
+  const hasGlued =
+    /Category\s*:\s*[A-Za-z ]{2,25}(?=[A-Z])/.test(rawText) ||
+    /\d{1,3}(?:[.,]\d{3})+[A-Za-z]/.test(rawText) ||
+    /\)[A-Z]/.test(rawText) ||
+    /\d(?:Sales\s*Receipt|Total\s*Customer|Report\s*No|First\s*Login|Start\s*:|End\s*:|Category\s*:|Double\s+Ngeju|Ngeju\s+Ayam|Ngeju\s+Beef|Bumbu\b|Level\s+Pedas\b|Topp?ing\b|Total\b|QR\s*BCA|TIKTOK\s*GO|Void\b|Jumlah\s+Uang|Selisih\s+Uang|-[A-Za-z])/i.test(
+      rawText,
+    );
+  if (!hasGlued) return rawText;
+
+  return (
+    rawText
+      // Alamat "Jl." dan banner "---...---" yang menempel
+      .replace(/([A-Z]{2,})(?=Jl\.?\s)/g, '$1\n')
+      .replace(/([^\n-])(-{2,}\s*(?:Shift\s*Report\s*Settlement|MODIFIER|SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|Cash\s*In\s*Cash\s*Out|JENIS\s*PEMESANAN|VOID)\s*-{2,})/gi, '$1\n$2')
+      .replace(/(-{2,}\s*(?:Shift\s*Report\s*Settlement|MODIFIER|SUMMARY\s*SALES|METHOD\s*OF\s*PAYMENT|Cash\s*In\s*Cash\s*Out|JENIS\s*PEMESANAN|VOID)\s*-{2,})(?=[^\n-])/gi, '$1\n')
+      // Header shift & ReportNo yang menempel setelah digit
+      .replace(
+        /(\d|[^\s\n])(?=(?:Sales\s*Receipt|Total\s*Customer|Report\s*No|First\s*Login|Start\s*:|End\s*:|Category\s*:|OP\s*:))/gi,
+        (full, prev: string, offset: number, str: string) => {
+          const look = str.slice(offset + 1, offset + 20);
+          if (/^OP\s*:/i.test(look) && /[A-Za-z]$/.test(prev) && !/[-–—]$/.test(prev)) {
+            return full;
+          }
+          if (/\d/.test(prev) || /[-–—:]/.test(prev)) {
+            return `${prev}\n`;
+          }
+          if (/^Category\s*:/i.test(look)) {
+            return `${prev}\n`;
+          }
+          return full;
+        },
+      )
+      // Header Category:<Nama> yang langsung menempel ke item pertama
+      .replace(
+        /(Category\s*:\s*(?:Add[\s-]*On|Bundl?ing|Cimol\s+(?:Bojot|Mozz?a(?:rel+a)?|Ayam|Beef|Kuah(?:\s+Keju)?|Mix|Frozen)|Frozen(?:\s+Mozz?a?(?:rel+a)?)?|Air\s*Mineral(?:\s*600\s*ML)?|Minuman|Lainnya|Tambahan|Snack))(?=[A-Za-z])/gi,
+        '$1\n',
+      )
+      // Fragmen nama wrap + menu baru (mis. "30.000gejuNgeju Ayam" -> "30.000\ngeju\nNgeju Ayam")
+      .replace(/(\d{1,3}(?:[.,]\d{3})+)(?=[A-Za-z])/g, '$1\n')
+      .replace(/([a-z])(?=(?:Ngeju|Double|Cimol|CIMOL|MIX|Mix|Total|Category\s*:|ITEM\s+SALES|DISCOUNT|GROSS|OM[SZ]ET|CASH|QR\s*BCA|TIKTOK|GOFOOD|TAKE\s*AWAY|Void|Jumlah\s+Uang|Selisih\s+Uang))/g, '$1\n')
+      // Tutup kurung nominal diskon "(12.000)GROSS SALES"
+      .replace(/\)(?=[A-Za-z])/g, ')\n')
+      // Angka di akhir baris sebelum sub-item modifier "-..." atau header modifier / summary / payment / void berikutnya
+      .replace(
+        /(\d)(?=-[A-Za-z])/g,
+        '$1\n',
+      )
+      .replace(
+        /(\d)(?=(?:Bumbu\b|Double\s+(?:Ngeju|Creamy)\b|Ngeju\s+(?:Ayam|Beef)\b|Level\s+Pedas\b|Topp?ing\b|Total\b|Total\s+Omset\b|Total\s+Qty\b|Total\s+Settlement\b|Void\s+(?:Bill|Item|Order)\b|Jumlah\s+Uang\b|Selisih\s+Uang\b|ITEM\s+SALES\b|DISCOUNT\s+BILL\b|GROSS\s+SALES\b|OM[SZ]ET\b|CASH\b|QR\s*BCA\b|TIKTOK\s*GO\b|GOFOOD\b|TAKE\s*AWAY\b|CIMOL\b|MIX\b|Air\s*Mineral\b))/gi,
+        '$1\n',
+      )
+      // Perbaiki kemungkinan split di dalam "Total\n<angka>" atau "Total Settlement"
+      .replace(/\n{2,}/g, '\n')
+  );
+}
+
 export function segmentReceiptText(rawText: string): string {
   if (!rawText) return '';
 
@@ -1172,6 +1244,8 @@ export function segmentReceiptText(rawText: string): string {
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
     .replace(/[ \t]+/g, ' ');
+
+  s = splitGluedDretailLines(s);
 
   // 0. Jika output OCR Online/Apps Script berupa 1 baris panjang dipisah koma (", "),
   // pecah menjadi baris-baris terstruktur TANPA memecah pemisah ribuan (mis. "22,000").
@@ -1252,9 +1326,9 @@ export function segmentReceiptText(rawText: string): string {
     '\n',
   );
 
-  // 7. Isolate category "Total <qty> [<rupiah>]" summary lines
+  // 7. Isolate category "Total <qty> [<rupiah>]" summary lines (jangan potong angka ribuan seperti "30.000" setelah newline!)
   s = s.replace(
-    /\s*\b(Total(?:\s*[:=-])?\s+\d{1,5}(?:[ \t]*[x×])?(?:\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+)?)\b\.?\s*/gi,
+    /[ \t]*\b(Total(?:[ \t]*[:=-])?[ \t]+\d{1,5}(?![.,]\d)(?:[ \t]*[x×])?(?:[ \t]+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+)?)\b\.?[ \t]*/gi,
     '\n$1\n',
   );
 
@@ -2199,16 +2273,7 @@ export function calcPaperBagFromSales(
     return sum + Math.max(0, item?.besar ?? 0) + Math.max(0, item?.kecil ?? 0);
   }, 0);
 
-  const splitOverlap =
-    (breakdown.bundlingBreakdown?.beef?.kecil ?? 0) +
-    (breakdown.bundlingBreakdown?.ayam?.kecil ?? 0);
-  const bundlingOverlap = Math.max(
-    splitOverlap,
-    Math.max(0, Math.round(breakdown.bundlingNgejuBeef ?? 0)),
-  );
-
-  const effectiveDryBags = Math.max(0, dryPortions - bundlingOverlap);
-  return effectiveDryBags + calcMixPortions(mixSales);
+  return Math.max(0, dryPortions) + calcMixPortions(mixSales);
 }
 
 export function breakdownWithKuahToTotals(
@@ -3470,10 +3535,10 @@ function buildFallbackImpactForSubItem(item: ReceiptSubItem): string {
   }
   if (item.category === 'bundling') {
     if (/\b(?:beef|sapi)\b/i.test(item.name)) {
-      return `+${q} Beef, +${q} Mozza, +${q} Bag`;
+      return `+${q} Beef, +${q} Mozza, +${q * 2} Bag`;
     }
     if (/\b(?:ayam|chicken)\b/i.test(item.name)) {
-      return `+${q} Ayam, +${q} Mozza, +${q} Bag`;
+      return `+${q} Ayam, +${q} Mozza, +${q * 2} Bag`;
     }
     return `+${q * 2} Mozza, +${q} Bag`;
   }
@@ -3909,7 +3974,7 @@ export function sanitizeParsedReceiptResult<T extends SanitizableParsedReceipt>(
   let dedupedSubItems = parsed.subItems;
   let dedupedImpacts = parsed.itemImpacts.map((imp, idx) => {
     const sub = parsed.subItems[idx];
-    if (sub && sub.category === 'bundling') {
+    if (sub && sub.category === 'bundling' && !imp.impactsText?.trim()) {
       return {
         ...imp,
         impactsText: buildFallbackImpactForSubItem(sub),
@@ -3936,7 +4001,7 @@ export function sanitizeParsedReceiptResult<T extends SanitizableParsedReceipt>(
             lineTotal: sub.lineTotal,
             impactsText: buildFallbackImpactForSubItem(sub),
           };
-      if (sub.category === 'bundling') {
+      if (sub.category === 'bundling' && !imp.impactsText?.trim()) {
         imp = {
           ...imp,
           impactsText: buildFallbackImpactForSubItem(sub),
@@ -4327,13 +4392,21 @@ function applyExtractedDretailFixes<T extends SanitizableParsedReceipt>(
   }
 
   if (changed) {
-    nextImpacts = nextSubItems.map((sub) => ({
-      name: sub.name,
-      qty: sub.qty,
-      price: sub.price,
-      lineTotal: sub.lineTotal,
-      impactsText: buildFallbackImpactForSubItem(sub),
-    }));
+    nextImpacts = nextSubItems.map((sub) => {
+      const prev = parsed.itemImpacts.find(
+        (imp) => imp.name === sub.name && imp.qty === sub.qty && imp.impactsText?.trim(),
+      );
+      return {
+        name: sub.name,
+        qty: sub.qty,
+        price: sub.price,
+        lineTotal: sub.lineTotal,
+        impactsText:
+          sub.category === 'bundling' && prev?.impactsText
+            ? prev.impactsText
+            : buildFallbackImpactForSubItem(sub),
+      };
+    });
   }
 
   if (!changed) return parsed;
@@ -4356,7 +4429,7 @@ export function rebuildParsedReceiptAggregates<T extends SanitizableParsedReceip
   const dedupedImpacts = dedupedSubItems.map((sub, i) => {
     const existing = parsed.itemImpacts?.[i];
     if (existing && existing.name === sub.name && existing.qty === sub.qty) {
-      if (sub.category === 'bundling') {
+      if (sub.category === 'bundling' && !existing.impactsText?.trim()) {
         return {...existing, impactsText: buildFallbackImpactForSubItem(sub)};
       }
       return existing;
@@ -4478,8 +4551,11 @@ export function rebuildParsedReceiptAggregates<T extends SanitizableParsedReceip
       } else {
         const mozzaM = /\+(\d+)\s*Mozza\b/i.exec(impText);
         const mozzaUnits = mozzaM ? parseInt(mozzaM[1], 10) : qty * BESAR_WEIGHT;
-        if (bagQty > 0 && mozzaUnits === bagQty) {
-          applyBundlingPart('mozza', 'kecil', qty);
+        if (bagQty > 0 && mozzaUnits >= bagQty) {
+          const besarCount = Math.min(bagQty, mozzaUnits - bagQty);
+          const kecilCount = bagQty - besarCount;
+          applyBundlingPart('mozza', 'besar', besarCount);
+          applyBundlingPart('mozza', 'kecil', kecilCount);
         } else {
           applyBundlingPart('mozza', 'besar', qty);
         }
@@ -4669,7 +4745,8 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
     ) ||
     /^(?:jumlah\s*uang\s*tunai|selisih\s*uang\s*tunai|konfirmasi\s*settlement)\b/i.test(
       ln,
-    );
+    ) ||
+    /^(?:x|rp\.?|pratinjau\s*settlement)$/i.test(ln);
 
   const looksLikeSoldItemOrTotalLine = (ln: string) => {
     if (isCategoryTotalLine(ln)) return true;
@@ -4860,10 +4937,21 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
       }
     };
 
+    let activeModifierGroup = '';
     const pushModifier = (ln: string) => {
-      const key = ln.toLowerCase().replace(/\s+/g, ' ').trim();
-      if (!seenModifierKeys.has(key)) {
-        seenModifierKeys.add(key);
+      const cleaned = ln.trim();
+      const key = cleaned.toLowerCase().replace(/\s+/g, ' ').trim();
+      if (/\bmenu\s*\d*/i.test(cleaned) && !/^[-•*+]/.test(cleaned)) {
+        activeModifierGroup = key;
+        if (!seenModifierKeys.has(`__hdr__::${key}`)) {
+          seenModifierKeys.add(`__hdr__::${key}`);
+          modifierLines.push(ln);
+        }
+        return;
+      }
+      const scopedKey = `${activeModifierGroup}::${key}`;
+      if (!seenModifierKeys.has(scopedKey)) {
+        seenModifierKeys.add(scopedKey);
         modifierLines.push(ln);
       }
     };
@@ -4970,6 +5058,9 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
       return `${p} ${t}`.replace(/\s{2,}/g, ' ').trim();
     };
 
+    const parseTokenInt = (tok: string): number =>
+      parseInt(tok.replace(/[^\d]/g, ''), 10) || 0;
+
     const collapseVerticalDretailLines = (rawLines: string[]): string[] => {
       const out: string[] = [];
       let i = 0;
@@ -4982,6 +5073,71 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
         if (isPureDividerLine(cur)) {
           i += 1;
           continue;
+        }
+
+        // Tabel Pratinjau Settlement kolom-terpisah (column-major):
+        // N nama item -> "Total" -> N harga -> N qty -> [totalQty] -> N subtotal -> [totalAmt]
+        if (isVerticalItemNameCandidate(cur)) {
+          let nameEnd = i;
+          while (nameEnd < rawLines.length && isVerticalItemNameCandidate(rawLines[nameEnd])) {
+            nameEnd += 1;
+          }
+          const n = nameEnd - i;
+          if (n >= 1 && nameEnd < rawLines.length && isStandaloneTotalLabel(rawLines[nameEnd])) {
+            const pStart = nameEnd + 1;
+            const pricesOk =
+              pStart + n <= rawLines.length &&
+              rawLines.slice(pStart, pStart + n).every((t) => isPositiveRupiahToken(t));
+            const qStart = pStart + n;
+            const qtysOk =
+              pricesOk &&
+              qStart + n <= rawLines.length &&
+              rawLines.slice(qStart, qStart + n).every((t) => isSmallIntToken(t));
+            if (pricesOk && qtysOk) {
+              let sStart = qStart + n;
+              let totalQtyToken: string | null = null;
+              if (sStart < rawLines.length && isSmallIntToken(rawLines[sStart])) {
+                totalQtyToken = rawLines[sStart];
+                sStart += 1;
+              }
+              const subtotalsOk =
+                sStart + n <= rawLines.length &&
+                rawLines.slice(sStart, sStart + n).every((t) => isPositiveRupiahToken(t));
+              if (subtotalsOk) {
+                let endIdx = sStart + n;
+                let totalAmtToken: string | null = null;
+                if (endIdx < rawLines.length && isPositiveRupiahToken(rawLines[endIdx])) {
+                  totalAmtToken = rawLines[endIdx];
+                  endIdx += 1;
+                }
+                const names = rawLines.slice(i, i + n);
+                const prices = rawLines.slice(pStart, pStart + n);
+                const qtys = rawLines.slice(qStart, qStart + n);
+                const subtotals = rawLines.slice(sStart, sStart + n);
+                const qtySum = qtys.reduce((acc, t) => acc + parseTokenInt(t), 0);
+                const amtSum = subtotals.reduce((acc, t) => acc + parseTokenInt(t), 0);
+                const rowsConsistent = names.every((_, idx) => {
+                  const pVal = parseTokenInt(prices[idx]);
+                  const qVal = parseTokenInt(qtys[idx]);
+                  const sVal = parseTokenInt(subtotals[idx]);
+                  return qVal > 0 && pVal * qVal === sVal;
+                });
+                const totalQtyOk = totalQtyToken === null || parseTokenInt(totalQtyToken) === qtySum;
+                const totalAmtOk = totalAmtToken === null || parseTokenInt(totalAmtToken) === amtSum;
+                if (rowsConsistent && totalQtyOk && totalAmtOk) {
+                  for (let r = 0; r < n; r++) {
+                    out.push(
+                      `${cleanDretailItemName(names[r])} ${prices[r]} ${qtys[r]} ${subtotals[r]}`,
+                    );
+                  }
+                  const fmtTotalAmt = totalAmtToken ?? amtSum.toLocaleString('id-ID');
+                  out.push(`Total ${totalQtyToken ?? qtySum} ${fmtTotalAmt}`);
+                  i = endIdx;
+                  continue;
+                }
+              }
+            }
+          }
         }
 
         // Narrow-paper Dretail 2-line wrap: "<PREFIX> <PRICE> <QTY> [<LINE_TOTAL>]" followed by "<TAIL>"
@@ -5355,7 +5511,7 @@ export interface OcrIssueItem {
   id: string;
   rawName: string;
   reason: string;
-  kind: 'missing_kuah' | 'truncated_name' | 'unparsed_line' | 'deficit_summary';
+  kind: 'missing_kuah' | 'truncated_name' | 'unparsed_line' | 'deficit_summary' | 'missing_modifier';
   suggestedKuahVariant?: KuahVariantKey;
   suggestedQty?: number;
   suggestedPrice?: number;
@@ -5556,6 +5712,62 @@ export function detectTruncatedOrMissingOcrItems(
         suggestedKuahVariant: guessVariant,
         suggestedQty: missingKuahQty,
         suggestedPrice: 15000,
+      });
+    }
+  }
+
+  // Deteksi bundling yang komposisinya tidak terbaca di blok ---MODIFIER--- (tanpa Menu 1/2 valid)
+  const bundlingSubs = subItems.filter((it) => it.category === 'bundling' && it.qty > 0);
+  if (bundlingSubs.length > 0) {
+    const modMatches: string[] = [];
+    const modRx =
+      /(?:-+\s*modifier\s*-*|\bmodifier\b)([\s\S]*?)(?=(?:-+\s*(?:summary\s*sales|method\s*of\s*payment|cash\s*in\s*(?:&|\/|-|\s)*cash\s*out)|summary\s*sales|method\s*of\s*payment|payment\s*summary|category\s*:|$))/gi;
+    let modM: RegExpExecArray | null;
+    const segmentedForMod = segmentReceiptText(rawText || '');
+    while ((modM = modRx.exec(segmentedForMod)) !== null) {
+      if (modM[1]) modMatches.push(modM[1]);
+    }
+    const modBody = modMatches.join('\n');
+    const modLines = modBody
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const hasMenuCompositionForBundle = (bundleName: string): boolean => {
+      if (modLines.length === 0) return false;
+      const cleanTokens = bundleName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length > 2 && !/^(?:small|large|besar|kecil|paket)$/.test(t));
+      let inMatchingMenu = false;
+      for (const ln of modLines) {
+        const cleanLn = ln.replace(/^[-•*+|]\s*/, '').trim().toLowerCase();
+        const isMenuHeader = !/^[-•*+]/.test(ln) && /\bmenu\s*\d*\b/.test(cleanLn);
+        if (isMenuHeader) {
+          inMatchingMenu =
+            cleanTokens.length > 0 && cleanTokens.every((t) => cleanLn.includes(t));
+          continue;
+        }
+        if (
+          inMatchingMenu &&
+          /\b(?:cimol|kuah|mozz?a(?:rel+a)?|beef|ayam|bojot)\b/i.test(cleanLn)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const missingModBundles = bundlingSubs.filter((b) => !hasMenuCompositionForBundle(b.name));
+    if (missingModBundles.length > 0) {
+      const namesLabel = missingModBundles.map((b) => `${b.name} (${b.qty}x)`).join(', ');
+      pushIssue({
+        id: 'bundling-missing-modifier',
+        rawName: `Bundling terbaca di Category:Bundling (${namesLabel})`,
+        reason:
+          modLines.length === 0
+            ? 'Nama bundling sudah masuk dari Category:Bundling, namun blok MODIFIER tidak ada di foto. Cek komposisi Menu 1/2 bila perlu agar stok tetap akurat.'
+            : 'Nama bundling sudah masuk dari Category:Bundling, namun rincian Menu 1/2 di MODIFIER tidak terbaca/terpotong. Cek komposisi porsi bila perlu agar stok tetap akurat.',
+        kind: 'missing_modifier',
       });
     }
   }

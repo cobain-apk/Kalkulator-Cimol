@@ -41,6 +41,7 @@ function parseSanitizedReceipt(text: string) {
   return parseSalesReceiptWithRules(text, parseReceiptFromText);
 }
 import {
+  assessSalesOcrTextQuality,
   extractOfflinePdfTextFromDataUrl,
   guardSuspiciousSalesNumbers,
   isPdfInput,
@@ -51,6 +52,7 @@ import {
   processSalesOcrSequentially,
   rotateSalesOcrImage90,
 } from '../utils/salesOcrCanvas';
+import {runHighResOfflineReceiptOcr} from '../utils/offlineReceiptOcr';
 import {resetPhotoScanItemsForModeSwitch} from '../ocr/ocrContract';
 import {routeOcr} from '../ocr/ocrRouter';
 import type {HybridOcrSource} from '../ocr/ocrContract';
@@ -197,6 +199,7 @@ export function SalesPhotoOcrPanel({
   const [showStripPreview, setShowStripPreview] = useState(false);
   const [isItemImpactsOpen, setIsItemImpactsOpen] = useState(false);
   const [lastOcrSource, setLastOcrSource] = useState<'online' | 'offline' | null>(null);
+  const [lastScanFailed, setLastScanFailed] = useState(false);
   const [lastSyncedText, setLastSyncedText] = useState<string>(ocrText);
   const [isPreparingFiles, setIsPreparingFiles] = useState(false);
   const [isScanningOcr, setIsScanningOcr] = useState(false);
@@ -257,6 +260,7 @@ export function SalesPhotoOcrPanel({
   const isScanningRef = useRef<boolean>(false);
   const activeOfflineWorkerPromiseRef = useRef<Promise<unknown> | null>(null);
   const activeScanItemIdsRef = useRef<Set<string>>(new Set());
+  const originalFilesRef = useRef<Map<string, File>>(new Map());
   const photosRef = useRef<PhotoScanItem[]>(photos);
   photosRef.current = photos;
   const onSyncRef = useRef(onSyncParsedReceipt);
@@ -411,7 +415,7 @@ export function SalesPhotoOcrPanel({
     // tampilkan peringatan jelas tanpa mengarang angka atau menimpa state Hitung Cimol yang sudah ada.
     if (!syncSuccess && !allowResetOnEmpty) {
       setNoItemsWarning(rawText.trim().length > 0);
-      setLastSyncedText(rawText);
+      setLastScanFailed(rawText.trim().length > 0);
       return {foundItemsCount: 0, hasPayments: false, syncSuccess: false};
     }
 
@@ -423,7 +427,7 @@ export function SalesPhotoOcrPanel({
         : `✓ Stock Opname (${parsed.soData.matchedItemsCount} barang) diterapkan ke Stock Lama, Penjualan & Stock Tersedia (Estimasi Kasar).`
       : null;
 
-    setSyncedHeaderMeta(rawText.trim() ? parsed.headerMeta : null);
+    setSyncedHeaderMeta(rawText.trim() && syncSuccess ? parsed.headerMeta : null);
     setSyncedImpacts(finalImpacts);
     setSyncedSubItemsQty(finalQtySum);
     setSyncedReceiptTotal(finalReceiptTotal);
@@ -437,6 +441,9 @@ export function SalesPhotoOcrPanel({
     setLastSyncedText(rawText);
     setIsItemImpactsOpen(false);
     setNoItemsWarning(false);
+    if (syncSuccess || allowResetOnEmpty) {
+      setLastScanFailed(false);
+    }
 
     onSyncRef.current({
       subItems: finalSubItems,
@@ -669,7 +676,12 @@ export function SalesPhotoOcrPanel({
         const isPdf = Boolean(
           item.isPdf || isPdfInput(item.dataUrl, item.mimeType, item.fileName),
         );
-        let ocrRes: {rawText: string; engine: 'online' | 'offline'};
+        let ocrRes: {
+          rawText: string;
+          engine: 'online' | 'offline';
+          detectedStripCount?: number;
+          stripPreviews?: string[];
+        };
 
         if (isPdf) {
           if (!useOfflineEngine) {
@@ -705,7 +717,7 @@ export function SalesPhotoOcrPanel({
           const file = prepared.file;
           if (!file || file.size === 0) {
             throw new Error(
-              'File foto hasil redraw kosong. Silakan foto ulang bagian struk.',
+              'Hasil pemrosesan foto kosong. Silakan foto ulang bagian struk.',
             );
           }
 
@@ -725,25 +737,54 @@ export function SalesPhotoOcrPanel({
               ocrRes = await runWithTimeout(
                 routeOcr(file, 'online'),
                 OCR_PHOTO_TIMEOUT_MS,
-                'Proses baca Online terlalu lambat (melebihi 65 detik).',
+                'Proses baca online terlalu lambat (melebihi 65 detik).',
               );
             } catch (onlineErr) {
               throw new Error(formatOnlineFailureMessage(onlineErr));
             }
           } else {
-            ocrRes = await runGuardedOfflineOcr(file, OCR_PHOTO_TIMEOUT_MS);
+            // Prioritaskan file resolusi asli (sebelum di-resize ke 1000px) agar 3 lembar struk tetap tajam
+            const highResFile = originalFilesRef.current.get(item.id) ?? file;
+            try {
+              ocrRes = await runWithTimeout(
+                runHighResOfflineReceiptOcr(highResFile),
+                OCR_PHOTO_TIMEOUT_MS,
+                'Waktu pemindaian offline habis (melebihi 65 detik).',
+              );
+            } catch {
+              ocrRes = await runGuardedOfflineOcr(file, OCR_PHOTO_TIMEOUT_MS);
+            }
           }
         }
 
-        // Baik OCR ONLINE maupun OFFLINE penjualan: pertahankan 100% seluruh hasil bacaan teks
-        // tanpa menghapus/memotong baris apa pun; hanya rapikan spasi/baris visual.
+        // Bersihkan simbol sampah/noise, gabungkan nama menu terpotong, dan standarkan ejaan kategori/item
         const finalRawText = neatSalesOcrText(ocrRes.rawText);
 
         if (!finalRawText || !finalRawText.trim()) {
           throw new Error(
             !useOfflineEngine
               ? 'Teks struk tidak terbaca oleh mode Online. Tekan "Ulangi" atau foto ulang bagian struk dengan pencahayaan lebih jelas.'
-              : 'Teks struk tidak terbaca oleh mode Offline. Tekan "Ulangi" atau foto ulang bagian struk agar lebih jelas.',
+              : 'Scan offline gagal — teks struk tidak terbaca. Data sebelumnya dipertahankan. Foto ulang lebih lurus & terang, atau tekan Reset.',
+          );
+        }
+
+        // Validasi kualitas & keterbacaan hasil scan agar noise/sampah tidak menimpa data valid
+        // dan tidak memunculkan badge "Terdeteksi dari Struk" pada data gagal.
+        const quality = assessSalesOcrTextQuality(finalRawText);
+        if (!quality.isReadable) {
+          const hasPrevValid = Boolean(
+            syncedHeaderMeta || syncedImpacts.length > 0 || syncedDetectedPayments,
+          );
+          const reasonDetail =
+            quality.reason || 'Hasil teks terlalu sedikit atau tidak memuat struktur struk.';
+          throw new Error(
+            ocrRes.engine === 'offline'
+              ? `Scan offline gagal — ${reasonDetail}${
+                  hasPrevValid ? ' Data sebelumnya dipertahankan.' : ''
+                } Foto ulang lebih lurus & terang, atau tekan Reset.`
+              : `Hasil baca online belum valid — ${reasonDetail}${
+                  hasPrevValid ? ' Data sebelumnya dipertahankan.' : ''
+                } Tekan "Ulangi" atau foto ulang struk.`,
           );
         }
 
@@ -753,6 +794,8 @@ export function SalesPhotoOcrPanel({
 
         const doneEntry = {
           source: ocrRes.engine,
+          detectedStripCount: ocrRes.detectedStripCount,
+          stripPreviews: ocrRes.stripPreviews,
           result: {
             rawText: finalRawText,
             receiptDate: null,
@@ -771,6 +814,8 @@ export function SalesPhotoOcrPanel({
                   status: 'done' as const,
                   batchId: undefined,
                   ocrSource: doneEntry.source,
+                  detectedStripCount: doneEntry.detectedStripCount,
+                  stripPreviews: doneEntry.stripPreviews,
                   result: doneEntry.result,
                   error: undefined,
                 }
@@ -889,6 +934,9 @@ export function SalesPhotoOcrPanel({
 
       if (errorMap.size > 0) {
         setErrorMsg(Array.from(errorMap.values())[0]);
+        if (completedMap.size === 0) {
+          setLastScanFailed(true);
+        }
       }
 
       if (completedMap.size > 0) {
@@ -904,18 +952,30 @@ export function SalesPhotoOcrPanel({
             0,
           );
           const stripLabel = usedOffline && totalStrips > 1 ? ` · ${totalStrips} potongan` : '';
-          const {syncSuccess} = syncReceiptText(combinedText);
-          if (errorMap.size === 0 && !stillAnalyzing && syncSuccess) {
+          const {foundItemsCount, syncSuccess} = syncReceiptText(combinedText);
+          const parsedCheck = parseSanitizedReceipt(combinedText);
+          const hasReliableOmset =
+            (parsedCheck.detectedPayments.totalOmset ?? 0) > 0 ||
+            (parsedCheck.detectedPayments.itemSalesAmount ?? 0) > 0 ||
+            (parsedCheck.detectedPayments.printedGrossSales ?? 0) > 0 ||
+            parsedCheck.parsedItemsOmset > 0;
+          const isPartialOfflineFailure =
+            usedOffline && foundItemsCount === 0 && !hasReliableOmset;
+          if (errorMap.size === 0 && !stillAnalyzing && syncSuccess && !isPartialOfflineFailure) {
+            setLastScanFailed(false);
             showSyncToast(
               targetItems.length > 1
-                ? `✓ ${targetItems.length} foto selesai dibaca (${usedOffline ? 'Offline OCR' : 'AI Online'}${stripLabel}) & disinkronkan`
-                : `✓ Foto selesai dibaca (${usedOffline ? 'Offline OCR' : 'AI Online'}${stripLabel}) & disinkronkan`,
+                ? `✓ ${targetItems.length} foto selesai dipindai (${usedOffline ? 'OCR Offline' : 'AI Online'}${stripLabel}) & disinkronkan`
+                : `✓ Foto selesai dipindai (${usedOffline ? 'OCR Offline' : 'AI Online'}${stripLabel}) & disinkronkan`,
             );
           } else {
             setSyncToast(null);
-            if (!syncSuccess && errorMap.size === 0 && !stillAnalyzing) {
+            if ((!syncSuccess || isPartialOfflineFailure) && errorMap.size === 0 && !stillAnalyzing) {
+              setLastScanFailed(true);
               setErrorMsg(
-                'Teks terbaca tidak memuat item penjualan atau angka pembayaran yang valid. Data sebelumnya tetap dipertahankan.',
+                usedOffline
+                  ? 'Scan offline belum lengkap — foto 3 lembar redup/miring membuat teks angka kurang jelas bagi Tesseract lokal (0 item & omset belum terbaca). Gunakan mode AI Online untuk foto ini, atau foto 1 lembar per jepretan dalam kondisi lurus & terang.'
+                  : 'Teks terbaca tidak memuat item penjualan atau angka pembayaran yang valid. Data sebelumnya dipertahankan.',
               );
             }
           }
@@ -995,6 +1055,7 @@ export function SalesPhotoOcrPanel({
         dataUrl: string;
         mimeType: string;
         isPdf: boolean;
+        originalFile?: File;
       }> = [];
       await processSalesOcrSequentially(supportedFiles, async (file) => {
         if (isPdfFile(file) || isPdfInput(file)) {
@@ -1024,7 +1085,7 @@ export function SalesPhotoOcrPanel({
           `Waktu menyiapkan foto "${file.name || 'Struk'}" habis. Coba pilih foto yang lebih ringan.`,
         );
         if (!prepared.dataUrl || !prepared.blob || prepared.blob.size === 0) {
-          throw new Error(`Hasil redraw foto "${file.name || 'Struk'}" tidak valid.`);
+          throw new Error(`Hasil pemrosesan foto "${file.name || 'Struk'}" tidak valid.`);
         }
         preparedList.push({
           label: file.name || 'Foto Struk',
@@ -1035,18 +1096,25 @@ export function SalesPhotoOcrPanel({
           dataUrl: prepared.dataUrl,
           mimeType: prepared.mimeType,
           isPdf: false,
+          originalFile: file,
         });
       });
       if (!isMountedRef.current) return;
-      const newItems: PhotoScanItem[] = preparedList.map((entry, idx) => ({
-        id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
-        label: entry.label,
-        fileName: entry.fileName,
-        dataUrl: entry.dataUrl,
-        mimeType: entry.mimeType,
-        isPdf: entry.isPdf,
-        status: 'ready',
-      }));
+      const newItems: PhotoScanItem[] = preparedList.map((entry, idx) => {
+        const id = `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`;
+        if (entry.originalFile) {
+          originalFilesRef.current.set(id, entry.originalFile);
+        }
+        return {
+          id,
+          label: entry.label,
+          fileName: entry.fileName,
+          dataUrl: entry.dataUrl,
+          mimeType: entry.mimeType,
+          isPdf: entry.isPdf,
+          status: 'ready',
+        };
+      });
       const nextPhotos = [...photosRef.current, ...newItems];
       photosRef.current = nextPhotos;
       setPhotos(nextPhotos);
@@ -1066,6 +1134,7 @@ export function SalesPhotoOcrPanel({
 
   const handleRemovePhoto = (photoId: string) => {
     if (isBusy || isPreparingRef.current || isScanningRef.current) return;
+    originalFilesRef.current.delete(photoId);
     const removed = photosRef.current.find((p) => p.id === photoId);
     const filtered = photosRef.current.filter((item) => item.id !== photoId);
 
@@ -1119,6 +1188,7 @@ export function SalesPhotoOcrPanel({
         'Waktu memutar foto habis. Coba ulangi lagi.',
       );
       if (!isMountedRef.current) return;
+      originalFilesRef.current.delete(photoId);
       const nextPhotos = photosRef.current.map((item) =>
         item.id === photoId
           ? {
@@ -1177,6 +1247,7 @@ export function SalesPhotoOcrPanel({
     setErrorMsg(null);
     setSyncToast(null);
     setNoItemsWarning(false);
+    setLastScanFailed(false);
     setSyncGuardWarnings([]);
     setLastOcrSource(null);
     setShowStripPreview(false);
@@ -1186,6 +1257,7 @@ export function SalesPhotoOcrPanel({
       syncToastTimerRef.current = null;
     }
     photosRef.current = [];
+    originalFilesRef.current.clear();
     setPhotos([]);
     onOcrTextChange('');
     syncReceiptText('', {allowResetOnEmpty: true});
@@ -1279,18 +1351,27 @@ export function SalesPhotoOcrPanel({
     qtyDiff,
   ]);
 
+  const hasValidSyncedReceipt = Boolean(
+    syncedImpacts.length > 0 ||
+      (syncedReceiptTotal !== null && syncedReceiptTotal > 0) ||
+      (syncedDetectedPayments && hasAnyDetectedPayment(syncedDetectedPayments)),
+  );
+  const isShowingRetainedData = Boolean(lastScanFailed && hasValidSyncedReceipt);
   const hasScannedReceipt = Boolean(
-    ocrText.trim() ||
-      photos.some((p) => p.status === 'done' && Boolean(p.result?.rawText?.trim())),
+    hasValidSyncedReceipt ||
+      (!lastScanFailed &&
+        ocrText.trim() &&
+        assessSalesOcrTextQuality(ocrText).isReadable),
   );
 
   const activeHeaderMeta = useMemo(() => {
     if (!hasScannedReceipt) return null;
+    if (isShowingRetainedData) return syncedHeaderMeta;
     if (ocrText.trim()) {
       return !isDirty && syncedHeaderMeta ? syncedHeaderMeta : parseSanitizedReceipt(ocrText).headerMeta;
     }
     return syncedHeaderMeta;
-  }, [hasScannedReceipt, ocrText, isDirty, syncedHeaderMeta]);
+  }, [hasScannedReceipt, isShowingRetainedData, ocrText, isDirty, syncedHeaderMeta]);
 
   const receiptOutletLabel = hasScannedReceipt
     ? activeHeaderMeta?.fullOutletName?.trim() || ''
@@ -1541,14 +1622,14 @@ export function SalesPhotoOcrPanel({
                     ? `Ulangi Scan Foto (${errorCount})`
                     : pendingCount > 0
                       ? `Scan Semua Foto (${pendingCount})`
-                      : 'Semua Foto Sudah Di-scan'}
+                      : 'Semua Foto Sudah Dipindai'}
                 </span>
               </>
             )}
           </button>
           <p className="mt-1.5 text-[11px] text-slate-500 flex items-center justify-center gap-1 text-center leading-tight">
             <Info className="w-3 h-3 shrink-0 text-slate-400" />
-            <span>Foto/gambar harus lurus sebelum di-scan</span>
+            <span>Pastikan foto struk lurus dan terang sebelum dipindai.</span>
           </p>
         </div>
       )}
@@ -1567,8 +1648,23 @@ export function SalesPhotoOcrPanel({
                 'Sebagian foto gagal dibaca. Tekan "Ulangi" atau foto ulang bagian struk agar lebih jelas.'}
             </span>
           </div>
-          {ocrMode === 'online' && photos.some((p) => !isPhotoScannedValid(p)) && (
-            <div className="flex flex-wrap items-center gap-2 pl-6">
+          <div className="flex flex-wrap items-center gap-2 pl-6">
+            {photos.some((p) => !isPhotoScannedValid(p)) && (
+              <button
+                type="button"
+                onClick={() =>
+                  void runOcrBatch(
+                    photosRef.current.filter((p) => !isPhotoScannedValid(p)),
+                    ocrMode === 'offline' ? {forceLocalOnce: true} : undefined,
+                  )
+                }
+                className="h-7 px-2.5 rounded-lg bg-white hover:bg-red-100 border border-red-300 text-[11px] font-semibold text-red-900 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-red-700" />
+                <span>Scan Ulang</span>
+              </button>
+            )}
+            {ocrMode === 'online' && photos.some((p) => !isPhotoScannedValid(p)) && (
               <button
                 type="button"
                 onClick={() =>
@@ -1582,11 +1678,18 @@ export function SalesPhotoOcrPanel({
                 <ScanLine className="w-3.5 h-3.5 text-amber-700" />
                 <span>Coba OCR Lokal (Tesseract)</span>
               </button>
-              <span className="text-[11px] text-red-700/80">
-                Opsional: baca manual di perangkat tanpa pindah mode otomatis.
-              </span>
-            </div>
-          )}
+            )}
+            {(photos.length > 0 || ocrText.trim()) && (
+              <button
+                type="button"
+                onClick={handleClearPhotos}
+                className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-slate-500" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1662,16 +1765,19 @@ export function SalesPhotoOcrPanel({
                 <span className={displayOutletLabel ? 'font-bold text-slate-900' : 'text-slate-400 italic'}>
                   {displayOutletLabel || 'Outlet belum diisi'}
                 </span>
-                {outletSourceKind === 'receipt' && (
+                {isShowingRetainedData ? (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold whitespace-nowrap">
+                    Data Sesi Sebelumnya
+                  </span>
+                ) : outletSourceKind === 'receipt' && hasValidSyncedReceipt ? (
                   <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-semibold whitespace-nowrap">
                     Terdeteksi dari Struk
                   </span>
-                )}
-                {outletSourceKind === 'manual' && (
+                ) : outletSourceKind === 'manual' ? (
                   <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold whitespace-nowrap">
-                    Outlet Tersimpan
+                    Outlet Tersimpan (Manual)
                   </span>
-                )}
+                ) : null}
               </div>
             </div>
             {displayShiftDateTime && (
@@ -1863,7 +1969,7 @@ export function SalesPhotoOcrPanel({
             className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2"
           >
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>Tidak ada item menu yang terbaca, cek teks struk di atas</span>
+            <span>Tidak ada item menu yang terbaca. Periksa teks struk di atas atau tekan Reset.</span>
           </div>
         )}
 
@@ -2059,7 +2165,7 @@ export function SalesPhotoOcrPanel({
                           Cek Pembayaran: {paymentParts.join(' + ')} ={' '}
                           {formatRupiah(totalPaymentMethods)}
                           {isPaymentMatch === true
-                            ? ` (Cocok dgn OMSET ${formatRupiah(targetOmset)})`
+                            ? ` (Cocok dengan OMSET ${formatRupiah(targetOmset)})`
                             : ''}
                           {isPaymentMatch === false
                             ? ` (vs OMSET ${formatRupiah(targetOmset)})`
@@ -2091,11 +2197,13 @@ export function SalesPhotoOcrPanel({
 
             {ocrIssues.length > 0 &&
               ((hasReceiptTotal && qtyDiff !== 0) ||
-                (syncedItemSalesReceipt > 0 && effectiveItemsOmset !== syncedItemSalesReceipt)) &&
+                (syncedItemSalesReceipt > 0 && effectiveItemsOmset !== syncedItemSalesReceipt) ||
+                ocrIssues.some((i) => i.kind === 'missing_modifier')) &&
               (() => {
                 const hasExplicitKuahOrBowlKeyword = /\b(?:kuah|ku4h|bowl)\b/i.test(
                   ocrText || '',
                 );
+                const onlyModifierMissing = ocrIssues.every((i) => i.kind === 'missing_modifier');
                 return (
                   <div
                     role="alert"
@@ -2103,7 +2211,11 @@ export function SalesPhotoOcrPanel({
                   >
                     <p className="font-bold text-amber-950 flex items-center gap-1.5">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                      <span>Item terpotong / belum terbaca terdeteksi:</span>
+                      <span>
+                        {onlyModifierMissing
+                          ? 'Catatan komposisi bundling (nama item sudah terbaca di Category:Bundling):'
+                          : 'Item terpotong atau belum terbaca terdeteksi ([CEK STRUK]):'}
+                      </span>
                     </p>
                     <ul className="space-y-1 text-amber-900">
                       {ocrIssues.map((issue) => (
