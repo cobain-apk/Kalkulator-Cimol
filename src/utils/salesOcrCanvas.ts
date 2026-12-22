@@ -4,15 +4,31 @@ import {
   splitGluedDretailLines,
   type SanitizableParsedReceipt,
 } from '../constants/categories';
+import type {OcrBlurCheckSummary} from '../types/cimol';
+
+export interface NormalizedCropRect {
+  /** Posisi kiri relatif [0..1] */
+  x: number;
+  /** Posisi atas relatif [0..1] */
+  y: number;
+  /** Lebar relatif [0..1] */
+  width: number;
+  /** Tinggi relatif [0..1] */
+  height: number;
+}
 
 export interface SalesOcrCanvasOptions {
   /** Target lebar maksimal (default 1000px; tidak pernah memperbesar gambar <= 1000px). */
   maxWidth?: number;
   /** Batas tinggi maksimal untuk keamanan RAM HP berspesifikasi rendah (default 2200px). */
   maxHeight?: number;
+  /** Batas sisi terpanjang maksimal agar teks tetap tajam namun ukuran upload tetap ringan (default 1440px). */
+  maxLongEdge?: number;
   /** Batas luas piksel kanvas maksimal (default 2.000.000 px). */
   maxPixels?: number;
-  /** Kualitas JPEG ekspor ringan (default 0.85). */
+  /** Target batas ukuran file JPEG hasil kompresi dalam byte (mis. 320.000 byte). */
+  maxBytes?: number;
+  /** Kualitas JPEG ekspor ringan (default 0.84). */
   quality?: number;
   /** Penguatan kontras tipis (default 1.18, rentang aman 1.15–1.25). */
   contrast?: number;
@@ -22,6 +38,8 @@ export interface SalesOcrCanvasOptions {
   smoothingQuality?: ImageSmoothingQuality;
   /** Rotasi searah jarum jam (0, 90, 180, 270). */
   rotationDeg?: 0 | 90 | 180 | 270;
+  /** Area potongan relatif [0..1] sebelum resize ke kanvas tujuan. */
+  cropRect?: NormalizedCropRect;
   /** Nama file opsional untuk hasil File. */
   fileName?: string;
   /** MIME type petunjuk bila sumber berupa data URL / Blob tanpa ekstensi. */
@@ -43,33 +61,244 @@ export interface SalesOcrPreparedResult {
   isPdf: boolean;
   preprocessed: boolean;
   fallbackUsed: boolean;
+  blurAssessment?: OcrBlurCheckSummary;
 }
 
 export const SALES_OCR_MAX_WIDTH = 1000;
 export const SALES_OCR_MAX_HEIGHT = 2200;
+export const SALES_OCR_MAX_LONG_EDGE = 1440;
 export const SALES_OCR_MAX_PIXELS = 2_000_000;
-export const SALES_OCR_JPEG_QUALITY = 0.85;
+export const SALES_OCR_UPLOAD_MAX_BYTES = 320_000;
+export const SALES_OCR_MULTI_UPLOAD_MAX_BYTES = 210_000;
+export const SALES_OCR_COMPACT_UPLOAD_MAX_BYTES = 145_000;
+export const SALES_OCR_JPEG_QUALITY = 0.84;
 export const SALES_OCR_CONTRAST = 1.18;
 export const SALES_OCR_BRIGHTNESS = 1.02;
 
 const MAX_PREPARED_URL_CACHE = 48;
 const preparedBlobSet = new WeakSet<Blob>();
+const preparedBlurByBlob = new WeakMap<Blob, OcrBlurCheckSummary>();
 const preparedDataUrlCache: string[] = [];
 const preparedDataUrlSet = new Set<string>();
+const preparedBlurByUrl = new Map<string, OcrBlurCheckSummary>();
 
-function rememberPreparedOutput(blob: Blob, file: File, dataUrl: string): void {
+function rememberPreparedOutput(
+  blob: Blob,
+  file: File,
+  dataUrl: string,
+  blurAssessment?: OcrBlurCheckSummary,
+): void {
   preparedBlobSet.add(blob);
   preparedBlobSet.add(file);
+  if (blurAssessment) {
+    preparedBlurByBlob.set(blob, blurAssessment);
+    preparedBlurByBlob.set(file, blurAssessment);
+  }
   if (dataUrl && !preparedDataUrlSet.has(dataUrl)) {
     preparedDataUrlSet.add(dataUrl);
+    if (blurAssessment) {
+      preparedBlurByUrl.set(dataUrl, blurAssessment);
+    }
     preparedDataUrlCache.push(dataUrl);
     while (preparedDataUrlCache.length > MAX_PREPARED_URL_CACHE) {
       const oldest = preparedDataUrlCache.shift();
       if (oldest) {
         preparedDataUrlSet.delete(oldest);
+        preparedBlurByUrl.delete(oldest);
       }
     }
+  } else if (dataUrl && blurAssessment) {
+    preparedBlurByUrl.set(dataUrl, blurAssessment);
   }
+}
+
+export function getCachedSalesOcrBlurAssessment(
+  source: File | Blob | string,
+): OcrBlurCheckSummary | undefined {
+  if (typeof source === 'string') {
+    return preparedBlurByUrl.get(source);
+  }
+  return preparedBlurByBlob.get(source);
+}
+
+/**
+ * Mengukur ketajaman tepi (Laplacian + gradient energi), kontras (p95-p5), dan kecukupan resolusi
+ * langsung dari buffer RGBA kanvas sebelum upload OCR. Pure function — aman dijalankan di browser maupun test Node/Bun.
+ */
+export function analyzeCanvasSharpnessMetrics(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  originalWidth = width,
+  originalHeight = height,
+): OcrBlurCheckSummary {
+  const safeW = Math.max(1, Math.round(width));
+  const safeH = Math.max(1, Math.round(height));
+  const safeOrigW = Math.max(1, Math.round(originalWidth || safeW));
+  const safeOrigH = Math.max(1, Math.round(originalHeight || safeH));
+  const isLowResolution = safeOrigW < 400 || safeOrigH < 400;
+
+  if (safeW < 6 || safeH < 6 || rgba.length < safeW * safeH * 4) {
+    const warnings = ['Dimensi foto terlalu kecil untuk dianalisis ketajamannya.'];
+    return {
+      isBlurry: true,
+      isLowResolution: true,
+      isLowContrast: true,
+      sharpnessScore: 0,
+      laplacianVariance: 0,
+      contrastSpread: 0,
+      width: safeW,
+      height: safeH,
+      originalWidth: safeOrigW,
+      originalHeight: safeOrigH,
+      warnings,
+      summary: warnings[0],
+    };
+  }
+
+  const lumAt = (x: number, y: number): number => {
+    const idx = (y * safeW + x) * 4;
+    return 0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2];
+  };
+
+  const padX = safeW >= 40 ? Math.floor(safeW * 0.05) : 1;
+  const padY = safeH >= 40 ? Math.floor(safeH * 0.05) : 1;
+  const xStart = Math.max(1, padX);
+  const xEnd = Math.min(safeW - 2, safeW - 1 - padX);
+  const yStart = Math.max(1, padY);
+  const yEnd = Math.min(safeH - 2, safeH - 1 - padY);
+
+  const spanW = Math.max(1, xEnd - xStart + 1);
+  const spanH = Math.max(1, yEnd - yStart + 1);
+  const approxTargetSamples = 32_000;
+  const step = Math.max(
+    1,
+    Math.floor(Math.sqrt((spanW * spanH) / approxTargetSamples)),
+  );
+
+  const hist = new Uint32Array(256);
+  const lapSamples: number[] = [];
+  const gradSamples: number[] = [];
+  let lapSum = 0;
+  let lapSqSum = 0;
+  let totalSamples = 0;
+
+  for (let y = yStart; y <= yEnd; y += step) {
+    for (let x = xStart; x <= xEnd; x += step) {
+      const c = lumAt(x, y);
+      hist[Math.max(0, Math.min(255, Math.round(c)))] += 1;
+
+      const left = lumAt(x - 1, y);
+      const right = lumAt(x + 1, y);
+      const top = lumAt(x, y - 1);
+      const bottom = lumAt(x, y + 1);
+
+      const lap = Math.abs(4 * c - left - right - top - bottom);
+      const grad = Math.max(Math.abs(right - left), Math.abs(bottom - top));
+
+      lapSamples.push(lap);
+      gradSamples.push(grad);
+      lapSum += lap;
+      lapSqSum += lap * lap;
+      totalSamples += 1;
+    }
+  }
+
+  if (totalSamples === 0) {
+    const warnings = ['Sampel piksel kanvas kosong.'];
+    return {
+      isBlurry: true,
+      isLowResolution,
+      isLowContrast: true,
+      sharpnessScore: 0,
+      laplacianVariance: 0,
+      contrastSpread: 0,
+      width: safeW,
+      height: safeH,
+      originalWidth: safeOrigW,
+      originalHeight: safeOrigH,
+      warnings,
+      summary: warnings[0],
+    };
+  }
+
+  const meanLap = lapSum / totalSamples;
+  const laplacianVariance = Math.max(0, lapSqSum / totalSamples - meanLap * meanLap);
+
+  // Hitung persentil kontras p5..p95
+  const p5Rank = Math.floor(totalSamples * 0.05);
+  const p95Rank = Math.floor(totalSamples * 0.95);
+  let cumulative = 0;
+  let p5 = 0;
+  let p95 = 255;
+  let foundP5 = false;
+  for (let v = 0; v < 256; v++) {
+    cumulative += hist[v];
+    if (!foundP5 && cumulative >= p5Rank) {
+      p5 = v;
+      foundP5 = true;
+    }
+    if (cumulative >= p95Rank) {
+      p95 = v;
+      break;
+    }
+  }
+  const contrastSpread = Math.max(0, p95 - p5);
+
+  // Fokus pada 5% tepi terkuat (stroke teks struk) agar area kertas putih kosong tidak mengecilkan skor
+  lapSamples.sort((a, b) => b - a);
+  gradSamples.sort((a, b) => b - a);
+  const topCount = Math.min(totalSamples, Math.max(12, Math.ceil(totalSamples * 0.05)));
+  let topLapSum = 0;
+  let topGradSum = 0;
+  for (let i = 0; i < topCount; i++) {
+    topLapSum += lapSamples[i];
+    topGradSum += gradSamples[i];
+  }
+  const top5MeanLap = topLapSum / topCount;
+  const top5MeanGrad = topGradSum / topCount;
+
+  const sharpnessScore = Math.round(
+    Math.max(
+      0,
+      Math.min(100, (top5MeanLap / 150) * 65 + (top5MeanGrad / 110) * 35),
+    ),
+  );
+
+  const isLowContrast = contrastSpread < 26;
+  const isBlurry =
+    sharpnessScore < 36 || (top5MeanLap < 48 && top5MeanGrad < 38) || isLowContrast;
+
+  const warnings: string[] = [];
+  if (isLowResolution) {
+    warnings.push(
+      `Resolusi foto kecil (${safeOrigW}×${safeOrigH}px). Sebaiknya foto lebih dekat agar angka kecil terbaca jelas.`,
+    );
+  }
+  if (isLowContrast) {
+    warnings.push(
+      'Kontras foto terlalu rendah atau terlalu silau/gelap — tulisan struk berisiko sulit terbaca.',
+    );
+  } else if (isBlurry) {
+    warnings.push(
+      `Foto terdeteksi agak blur / kurang fokus (ketajaman ${sharpnessScore}/100). Sebaiknya foto ulang lebih stabil sebelum upload.`,
+    );
+  }
+
+  return {
+    isBlurry,
+    isLowResolution,
+    isLowContrast,
+    sharpnessScore,
+    laplacianVariance: Math.round(laplacianVariance * 100) / 100,
+    contrastSpread,
+    width: safeW,
+    height: safeH,
+    originalWidth: safeOrigW,
+    originalHeight: safeOrigH,
+    warnings,
+    summary: warnings.length > 0 ? warnings[0] : null,
+  };
 }
 
 export function isSalesOcrAlreadyPrepared(source: File | Blob | string): boolean {
@@ -203,9 +432,34 @@ export function blobToFileSafe(
 }
 
 /**
- * Menghitung dimensi kanvas ringan:
- * - Lebar maksimal 1000px (jika lebar asli <= 1000px, pertahankan lebar asli tanpa memperbesar paksa).
- * - Selalu menjaga rasio aspek agar gambar tidak gepeng, dan membatasi tinggi/luas piksel agar aman di HP RAM kecil.
+ * Menormalkan area crop relatif [0..1] agar tetap valid (minimal 8% lebar & tinggi)
+ * dan tidak pernah keluar dari batas gambar.
+ */
+export function normalizeCropRect(rect: NormalizedCropRect): NormalizedCropRect {
+  const rawX = Number.isFinite(rect.x) ? rect.x : 0;
+  const rawY = Number.isFinite(rect.y) ? rect.y : 0;
+  const rawW = Number.isFinite(rect.width) ? rect.width : 1;
+  const rawH = Number.isFinite(rect.height) ? rect.height : 1;
+
+  const minSpan = 0.08;
+  const x = Math.max(0, Math.min(1 - minSpan, rawX));
+  const y = Math.max(0, Math.min(1 - minSpan, rawY));
+  const width = Math.max(minSpan, Math.min(1 - x, rawW));
+  const height = Math.max(minSpan, Math.min(1 - y, rawH));
+
+  return {
+    x: Math.round(x * 10000) / 10000,
+    y: Math.round(y * 10000) / 10000,
+    width: Math.round(width * 10000) / 10000,
+    height: Math.round(height * 10000) / 10000,
+  };
+}
+
+/**
+ * Menghitung dimensi kanvas ringan yang tetap tajam untuk OCR:
+ * - Lebar maksimal <= maxWidth (default 1000px; tidak pernah memperbesar gambar).
+ * - Batas sisi terpanjang (maxLongEdge, opsional mis. 1440px) agar tinggi/lebar tidak terlalu besar di jaringan seluler.
+ * - Selalu menjaga rasio aspek & membatasi luas piksel agar aman di HP RAM kecil.
  */
 export function computeSalesOcrCanvasDimensions(
   srcWidth: number,
@@ -213,6 +467,7 @@ export function computeSalesOcrCanvasDimensions(
   maxWidth = SALES_OCR_MAX_WIDTH,
   maxHeight = SALES_OCR_MAX_HEIGHT,
   maxPixels = SALES_OCR_MAX_PIXELS,
+  maxLongEdge?: number,
 ): {width: number; height: number} {
   const safeW = Math.max(1, Math.round(srcWidth));
   const safeH = Math.max(1, Math.round(srcHeight));
@@ -222,6 +477,16 @@ export function computeSalesOcrCanvasDimensions(
 
   let width = safeW;
   let height = safeH;
+
+  if (typeof maxLongEdge === 'number' && Number.isFinite(maxLongEdge) && maxLongEdge > 0) {
+    const cappedLongEdge = Math.max(240, Math.round(maxLongEdge));
+    const currentLongEdge = Math.max(width, height);
+    if (currentLongEdge > cappedLongEdge) {
+      const edgeScale = cappedLongEdge / currentLongEdge;
+      width = Math.max(1, Math.round(width * edgeScale));
+      height = Math.max(1, Math.round(height * edgeScale));
+    }
+  }
 
   if (width > cappedMaxW) {
     const scale = cappedMaxW / width;
@@ -468,11 +733,103 @@ async function resolveFallbackResult(
   };
 }
 
+async function exportCanvasWithinByteBudget(
+  canvas: HTMLCanvasElement,
+  initialQuality: number,
+  maxBytes?: number,
+): Promise<{
+  blob: Blob;
+  dataUrl: string;
+  width: number;
+  height: number;
+}> {
+  const encodeOnce = async (
+    targetCanvas: HTMLCanvasElement,
+    q: number,
+  ): Promise<{blob: Blob; dataUrl: string}> => {
+    const clampedQ = Math.min(0.95, Math.max(0.58, q));
+    let blob = await canvasToJpegBlob(targetCanvas, clampedQ);
+    let dataUrl = '';
+    if (blob && blob.size > 0) {
+      dataUrl = await blobToDataUrlSafe(blob);
+    } else {
+      dataUrl = targetCanvas.toDataURL('image/jpeg', clampedQ);
+      if (!dataUrl || !dataUrl.startsWith('data:image/') || dataUrl === 'data:,') {
+        throw new Error('Hasil ekspor kanvas kosong.');
+      }
+      blob = dataUrlToBlobSafe(dataUrl, 'image/jpeg');
+    }
+    if (!blob || blob.size === 0 || !dataUrl.startsWith('data:image/')) {
+      throw new Error('Blob hasil pra-proses kanvas kosong.');
+    }
+    return {blob, dataUrl};
+  };
+
+  let best = await encodeOnce(canvas, initialQuality);
+  let outW = canvas.width;
+  let outH = canvas.height;
+
+  if (!maxBytes || best.blob.size <= maxBytes) {
+    return {...best, width: outW, height: outH};
+  }
+
+  // Turunkan kualitas JPEG bertahap tetap menjaga ketajaman stroke huruf termal (>= 0.62)
+  const qualitySteps = [0.76, 0.70, 0.64].filter((q) => q < initialQuality - 0.02);
+  for (const q of qualitySteps) {
+    const attempt = await encodeOnce(canvas, q);
+    if (attempt.blob.size < best.blob.size) {
+      best = attempt;
+    }
+    if (best.blob.size <= maxBytes) {
+      return {...best, width: outW, height: outH};
+    }
+  }
+
+  // Bila masih di atas batas seluler, perkecil kanvas 1 langkah (tetap >= 720px sisi panjang)
+  const curLongEdge = Math.max(canvas.width, canvas.height);
+  if (typeof document !== 'undefined' && curLongEdge > 720) {
+    const targetLongEdge = Math.max(720, Math.round(curLongEdge * 0.8));
+    const scale = targetLongEdge / curLongEdge;
+    const scaledW = Math.max(1, Math.round(canvas.width * scale));
+    const scaledH = Math.max(1, Math.round(canvas.height * scale));
+    const downCanvas = document.createElement('canvas');
+    let downCtx: CanvasRenderingContext2D | null = null;
+    try {
+      downCanvas.width = scaledW;
+      downCanvas.height = scaledH;
+      downCtx = downCanvas.getContext('2d');
+      if (downCtx) {
+        downCtx.imageSmoothingEnabled = true;
+        downCtx.imageSmoothingQuality = 'high';
+        downCtx.fillStyle = '#FFFFFF';
+        downCtx.fillRect(0, 0, scaledW, scaledH);
+        downCtx.drawImage(canvas, 0, 0, scaledW, scaledH);
+
+        for (const q of [0.74, 0.66]) {
+          const attempt = await encodeOnce(downCanvas, q);
+          if (attempt.blob.size < best.blob.size) {
+            best = attempt;
+            outW = scaledW;
+            outH = scaledH;
+          }
+          if (best.blob.size <= maxBytes) {
+            break;
+          }
+        }
+      }
+    } finally {
+      releaseCanvasMemory(downCanvas, downCtx);
+    }
+  }
+
+  return {...best, width: outW, height: outH};
+}
+
 /**
  * Utilitas pra-proses gambar ringan berbasis HTML5 <canvas> untuk seluruh alur OCR:
- * - Lebar target maksimal 1000px (jika <= 1000px, pertahankan ukuran asli; jaga rasio aspek & batas RAM).
- * - Penyesuaian halus berwarna penuh (smoothing medium, contrast ~1.18, brightness ~1.02) tanpa merusak angka tipis atau silau.
- * - Ekspor JPEG ringan (~0.85), dijalankan hanya sekali per file/proses, dan membersihkan URL/bitmap/kanvas segera.
+ * - Batas sisi terpanjang maksimal 1440px & lebar <= 1000px agar teks struk tetap tajam namun ringan di jaringan seluler.
+ * - Kompresi adaptif menjaga target ukuran byte upload (default <= 320 KB) tanpa mengaburkan angka kecil.
+ * - Penyesuaian halus berwarna penuh (smoothing medium, contrast ~1.18, brightness ~1.02).
  * - Melewati PDF dengan aman tanpa error dan memiliki cadangan darurat ke file asli bila canvas gagal.
  */
 export async function prepareSalesOcrImage(
@@ -482,12 +839,15 @@ export async function prepareSalesOcrImage(
   const {
     maxWidth = SALES_OCR_MAX_WIDTH,
     maxHeight = SALES_OCR_MAX_HEIGHT,
+    maxLongEdge = SALES_OCR_MAX_LONG_EDGE,
     maxPixels = SALES_OCR_MAX_PIXELS,
+    maxBytes = SALES_OCR_UPLOAD_MAX_BYTES,
     quality = SALES_OCR_JPEG_QUALITY,
     contrast = SALES_OCR_CONTRAST,
     brightness = SALES_OCR_BRIGHTNESS,
     smoothingQuality = 'medium',
     rotationDeg = 0,
+    cropRect,
     fileName,
     mimeType,
     force = false,
@@ -501,15 +861,19 @@ export async function prepareSalesOcrImage(
   const incomingName =
     fileName || (typeof source !== 'string' && 'name' in source ? source.name : 'receipt.jpg');
 
-  // Hindari eksekusi canvas berulang pada file/dataUrl yang sudah diproses sekali
-  if (!force && rotationDeg === 0 && isSalesOcrAlreadyPrepared(source)) {
+  // Hindari eksekusi canvas berulang pada file/dataUrl yang sudah diproses sekali (kecuali crop/rotate/force)
+  if (!force && rotationDeg === 0 && !cropRect && isSalesOcrAlreadyPrepared(source)) {
+    const cachedBlur = getCachedSalesOcrBlurAssessment(source);
     const passthrough = await resolveFallbackResult(source, false, incomingName, mimeType, false);
-    rememberPreparedOutput(passthrough.blob, passthrough.file, passthrough.dataUrl);
-    return {
-      ...passthrough,
-      preprocessed: true,
-      fallbackUsed: false,
-    };
+    if (!maxBytes || passthrough.estimatedBytes <= maxBytes) {
+      rememberPreparedOutput(passthrough.blob, passthrough.file, passthrough.dataUrl, cachedBlur);
+      return {
+        ...passthrough,
+        preprocessed: true,
+        fallbackUsed: false,
+        blurAssessment: cachedBlur,
+      };
+    }
   }
 
   let cleanup: (() => void) | null = null;
@@ -528,13 +892,26 @@ export async function prepareSalesOcrImage(
       throw new Error(`Dimensi gambar tidak valid (${origW}x${origH}).`);
     }
 
+    let sx = 0;
+    let sy = 0;
+    let sw = origW;
+    let sh = origH;
+    if (cropRect) {
+      const safeRect = normalizeCropRect(cropRect);
+      sx = Math.max(0, Math.min(origW - 2, Math.round(safeRect.x * origW)));
+      sy = Math.max(0, Math.min(origH - 2, Math.round(safeRect.y * origH)));
+      sw = Math.max(2, Math.min(origW - sx, Math.round(safeRect.width * origW)));
+      sh = Math.max(2, Math.min(origH - sy, Math.round(safeRect.height * origH)));
+    }
+
     const isQuarterTurn = rotationDeg === 90 || rotationDeg === 270;
     const {width: drawW, height: drawH} = computeSalesOcrCanvasDimensions(
-      origW,
-      origH,
+      sw,
+      sh,
       maxWidth,
       maxHeight,
       maxPixels,
+      maxLongEdge,
     );
     const outW = isQuarterTurn ? drawH : drawW;
     const outH = isQuarterTurn ? drawW : drawH;
@@ -575,7 +952,7 @@ export async function prepareSalesOcrImage(
       ctx.translate(0, outH);
       ctx.rotate(-Math.PI / 2);
     }
-    ctx.drawImage(loaded.drawable, 0, 0, drawW, drawH);
+    ctx.drawImage(loaded.drawable, sx, sy, sw, sh, 0, 0, drawW, drawH);
     ctx.restore();
     if (supportsCssFilter) {
       ctx.filter = 'none';
@@ -583,40 +960,41 @@ export async function prepareSalesOcrImage(
       applyLightLutFallback(ctx, outW, outH, safeContrast, safeBrightness);
     }
 
-    const safeQuality = Math.min(0.95, Math.max(0.65, quality));
-    let outBlob = await canvasToJpegBlob(canvas, safeQuality);
-    let outDataUrl = '';
-
-    if (outBlob && outBlob.size > 0) {
-      outDataUrl = await blobToDataUrlSafe(outBlob);
-    } else {
-      outDataUrl = canvas.toDataURL('image/jpeg', safeQuality);
-      if (!outDataUrl || !outDataUrl.startsWith('data:image/') || outDataUrl === 'data:,') {
-        throw new Error('Hasil ekspor kanvas kosong.');
-      }
-      outBlob = dataUrlToBlobSafe(outDataUrl, 'image/jpeg');
+    let blurAssessment: OcrBlurCheckSummary | undefined;
+    try {
+      const sampled = ctx.getImageData(0, 0, outW, outH);
+      blurAssessment = analyzeCanvasSharpnessMetrics(
+        sampled.data,
+        outW,
+        outH,
+        sw,
+        sh,
+      );
+    } catch {
+      blurAssessment = undefined;
     }
 
-    if (!outBlob || outBlob.size === 0 || !outDataUrl.startsWith('data:image/')) {
-      throw new Error('Blob hasil pra-proses kanvas kosong.');
-    }
+    const exported = await exportCanvasWithinByteBudget(canvas, quality, maxBytes);
+    const outBlob = exported.blob;
+    const outDataUrl = exported.dataUrl;
 
     const outFile = blobToFileSafe(outBlob, incomingName, 'image/jpeg');
-    rememberPreparedOutput(outBlob, outFile, outDataUrl);
+    rememberPreparedOutput(outBlob, outFile, outDataUrl, blurAssessment);
 
     return {
       file: outFile,
       blob: outBlob,
       dataUrl: outDataUrl,
       mimeType: 'image/jpeg',
-      width: outW,
-      height: outH,
-      originalWidth: origW,
-      originalHeight: origH,
+      width: exported.width,
+      height: exported.height,
+      originalWidth: sw,
+      originalHeight: sh,
       estimatedBytes: outBlob.size || estimateSalesOcrDataUrlBytes(outDataUrl),
       isPdf: false,
       preprocessed: true,
       fallbackUsed: false,
+      blurAssessment,
     };
   } catch (err) {
     console.warn('Pra-proses kanvas OCR gagal, memakai file asli sebagai cadangan:', err);
@@ -630,6 +1008,86 @@ export async function prepareSalesOcrImage(
       cleanup = null;
     }
   }
+}
+
+/**
+ * Memastikan foto siap dikirim ke endpoint OCR online dengan batas sisi tajam
+ * dan batas byte upload yang ringan untuk jaringan seluler.
+ */
+export async function compressSalesOcrImageForUpload(
+  source: string | File | Blob,
+  options: {
+    maxLongEdge?: number;
+    maxBytes?: number;
+    quality?: number;
+    fileName?: string;
+    mimeType?: string;
+  } = {},
+): Promise<SalesOcrPreparedResult> {
+  const maxLongEdge = options.maxLongEdge ?? SALES_OCR_MAX_LONG_EDGE;
+  const maxBytes = options.maxBytes ?? SALES_OCR_UPLOAD_MAX_BYTES;
+  const quality = options.quality ?? 0.80;
+
+  if (
+    typeof source === 'string' &&
+    isSalesOcrAlreadyPrepared(source) &&
+    estimateSalesOcrDataUrlBytes(source) <= maxBytes &&
+    maxLongEdge >= SALES_OCR_MAX_LONG_EDGE
+  ) {
+    const cachedBlur = getCachedSalesOcrBlurAssessment(source);
+    const passthrough = await resolveFallbackResult(
+      source,
+      false,
+      options.fileName || 'receipt.jpg',
+      options.mimeType || 'image/jpeg',
+      false,
+    );
+    return {
+      ...passthrough,
+      preprocessed: true,
+      fallbackUsed: false,
+      blurAssessment: cachedBlur,
+    };
+  }
+
+  return prepareSalesOcrImage(source, {
+    maxLongEdge,
+    maxBytes,
+    quality,
+    contrast: 1.0,
+    brightness: 1.0,
+    smoothingQuality: 'high',
+    fileName: options.fileName,
+    mimeType: options.mimeType,
+    force: true,
+  });
+}
+
+/**
+ * Memotong area tertentu dari foto struk pada kanvas sebelum di-scan ulang,
+ * menjaga ketajaman maksimal hingga batas sisi aman & menghitung ulang pre-check ketajaman.
+ */
+export async function cropSalesOcrImage(
+  source: string | File | Blob,
+  cropRect: NormalizedCropRect,
+  options: {
+    fileName?: string;
+    maxLongEdge?: number;
+    maxBytes?: number;
+  } = {},
+): Promise<SalesOcrPreparedResult> {
+  const normalizedRect = normalizeCropRect(cropRect);
+  return prepareSalesOcrImage(source, {
+    cropRect: normalizedRect,
+    maxLongEdge: options.maxLongEdge ?? SALES_OCR_MAX_LONG_EDGE,
+    maxBytes: options.maxBytes ?? SALES_OCR_UPLOAD_MAX_BYTES,
+    quality: SALES_OCR_JPEG_QUALITY,
+    contrast: 1.08,
+    brightness: 1.01,
+    smoothingQuality: 'high',
+    fileName: options.fileName || 'receipt-crop.jpg',
+    force: true,
+  });
 }
 
 /**

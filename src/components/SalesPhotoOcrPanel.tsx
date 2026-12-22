@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Crop,
   Eye,
   FileText,
   ImagePlus,
@@ -38,19 +39,32 @@ import {
 } from '../utils/receiptParser';
 
 function parseSanitizedReceipt(text: string) {
-  return parseSalesReceiptWithRules(text, parseReceiptFromText);
+  const cleanedForParse = text
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*BLUR_WARNING\s*:/i.test(line))
+    .join('\n');
+  return parseSalesReceiptWithRules(cleanedForParse, parseReceiptFromText);
 }
 import {
+  SALES_OCR_COMPACT_UPLOAD_MAX_BYTES,
+  SALES_OCR_MAX_LONG_EDGE,
+  SALES_OCR_MULTI_UPLOAD_MAX_BYTES,
+  SALES_OCR_UPLOAD_MAX_BYTES,
   assessSalesOcrTextQuality,
+  compressSalesOcrImageForUpload,
+  cropSalesOcrImage,
+  estimateSalesOcrDataUrlBytes,
   extractOfflinePdfTextFromDataUrl,
   guardSuspiciousSalesNumbers,
   isPdfInput,
   isSalesOcrAlreadyPrepared,
   neatSalesOcrText,
+  normalizeCropRect,
   normalizeSalesOcrFileName,
   prepareSalesOcrImage,
   processSalesOcrSequentially,
   rotateSalesOcrImage90,
+  type NormalizedCropRect,
 } from '../utils/salesOcrCanvas';
 import {runHighResOfflineReceiptOcr} from '../utils/offlineReceiptOcr';
 import {resetPhotoScanItemsForModeSwitch} from '../ocr/ocrContract';
@@ -58,18 +72,23 @@ import {routeOcr} from '../ocr/ocrRouter';
 import type {HybridOcrSource} from '../ocr/ocrContract';
 import {getApiKeysPayload} from '../utils/apiKeys';
 import {
-  executeProxyFetch,
+  executeProxyFetchWithTimeout,
+  extractOcrDiagnosticMarkersFromText,
   extractTextFromGeminiProxyResponse,
   formatOcrServerError,
   getMissingGeminiProxyErrorMessage,
+  isCloudEndpointUnavailableError,
   isOnlineGeminiEndpointAvailable,
   resolveApiUrl,
+  type GeminiProxyParsedResponse,
 } from '../utils/apiConfig';
 import type {
   DetectedPayments,
   KuahVariantKey,
   KuahVariantsCount,
   MixSalesCount,
+  OcrBlurCheckSummary,
+  OcrProxyDiagnostics,
   OcrResult,
   ParsedItemImpact,
   ParsedStockOpnameData,
@@ -132,7 +151,19 @@ function isPdfFile(file: File): boolean {
 }
 
 const OCR_PHOTO_TIMEOUT_MS = 65_000;
+const ONLINE_PER_ATTEMPT_TIMEOUT_MS = 28_000;
+const ONLINE_COMPACT_ATTEMPT_TIMEOUT_MS = 24_000;
 const FILE_PREP_TIMEOUT_MS = 35_000;
+
+class OnlineOcrAttemptError extends Error {
+  diagnostics: OcrProxyDiagnostics;
+
+  constructor(message: string, diagnostics: OcrProxyDiagnostics) {
+    super(message);
+    this.name = 'OnlineOcrAttemptError';
+    this.diagnostics = diagnostics;
+  }
+}
 
 function runWithTimeout<T>(
   promise: Promise<T>,
@@ -172,6 +203,119 @@ function readPdfAsDataUrl(file: File): Promise<string> {
   });
 }
 
+function buildOcrProxyDiagnostics(
+  parsed: GeminiProxyParsedResponse,
+  httpStatus: number,
+  rawText: string,
+  serverErrorMsg?: string,
+  extra?: Partial<OcrProxyDiagnostics>,
+): OcrProxyDiagnostics {
+  const textMarkers = extractOcrDiagnosticMarkersFromText(rawText);
+  const blurWarnings = Array.from(
+    new Set([...(parsed.blurWarnings ?? []), ...textMarkers.blurWarnings]),
+  );
+  const reviewItems = Array.from(
+    new Set([...(parsed.reviewItems ?? []), ...textMarkers.reviewItems]),
+  );
+  const finishReason = parsed.finishReason?.trim() || undefined;
+  const isTruncated = Boolean(
+    parsed.truncated === true ||
+      (finishReason && /^(?:MAX_TOKENS|LENGTH|RECITATION)$/i.test(finishReason)),
+  );
+  const effectiveStatus =
+    typeof parsed.status === 'number' && parsed.status >= 400
+      ? parsed.status
+      : httpStatus;
+  const isFailedStatus = effectiveStatus >= 400 || parsed.ok === false;
+  const isDraft = Boolean(isFailedStatus || isTruncated);
+  const needsReview = Boolean(
+    parsed.needsReview ||
+      isDraft ||
+      blurWarnings.length > 0 ||
+      reviewItems.length > 0,
+  );
+
+  let draftReason: string | undefined;
+  if (isTruncated && isFailedStatus) {
+    draftReason = `Status ${effectiveStatus} & pembacaan terpotong (${finishReason || 'truncated'}).`;
+  } else if (isTruncated) {
+    draftReason = `Pembacaan AI terpotong (${finishReason || 'truncated: true'}) — disimpan sebagai Draft agar rekap lama tidak tertimpa.`;
+  } else if (effectiveStatus === 422) {
+    draftReason =
+      serverErrorMsg ||
+      parsed.error ||
+      'Server mengembalikan status 422 (hasil OCR perlu dicek ulang) — disimpan sebagai Draft.';
+  } else if (isFailedStatus) {
+    draftReason =
+      serverErrorMsg ||
+      parsed.error ||
+      `Status HTTP ${effectiveStatus} — disimpan sebagai Draft.`;
+  }
+
+  return {
+    ok: !isFailedStatus,
+    httpStatus: effectiveStatus,
+    model: parsed.model ?? extra?.model,
+    finishReason,
+    truncated: isTruncated,
+    needsReview,
+    blurWarnings,
+    reviewItems,
+    attempts: parsed.attempts ?? extra?.attempts,
+    isDraft,
+    draftReason,
+    failedAttemptSummary: extra?.failedAttemptSummary,
+    lastAttemptDurationMs: extra?.lastAttemptDurationMs,
+    payloadKb: extra?.payloadKb,
+  };
+}
+
+function formatAttemptsSummary(
+  attempts?: Array<Record<string, unknown> | string> | number,
+): string | null {
+  if (typeof attempts === 'number' && Number.isFinite(attempts)) {
+    return `${attempts} percobaan`;
+  }
+  if (!Array.isArray(attempts) || attempts.length === 0) return null;
+  const labels = attempts
+    .map((entry) => {
+      if (typeof entry === 'string') return entry;
+      if (entry && typeof entry === 'object') {
+        const m = typeof entry.model === 'string' ? entry.model : '';
+        const lbl = typeof entry.label === 'string' ? entry.label : '';
+        const st =
+          typeof entry.status === 'number' || typeof entry.status === 'string'
+            ? String(entry.status)
+            : '';
+        const dur =
+          typeof entry.durationMs === 'number' && entry.durationMs > 0
+            ? `${(entry.durationMs / 1000).toFixed(1)} dtk`
+            : '';
+        const kb =
+          typeof entry.payloadKb === 'number' && entry.payloadKb > 0
+            ? `${entry.payloadKb} KB`
+            : '';
+        const metaParts = [st ? `HTTP ${st}` : '', dur, kb].filter(Boolean);
+        const prefix = lbl && m ? `[${lbl}] ${m}` : m || lbl;
+        if (prefix && metaParts.length > 0) return `${prefix} (${metaParts.join(', ')})`;
+        if (prefix) return prefix;
+        if (metaParts.length > 0) return metaParts.join(', ');
+      }
+      return '';
+    })
+    .filter(Boolean);
+  return labels.length > 0
+    ? `${attempts.length} percobaan: ${labels.join(' → ')}`
+    : `${attempts.length} percobaan`;
+}
+
+interface DraftOcrScanState {
+  rawText: string;
+  reason: string;
+  diagnostics: OcrProxyDiagnostics;
+  sourceLabel: string;
+}
+
 export function SalesPhotoOcrPanel({
   ocrText,
   onOcrTextChange,
@@ -203,6 +347,21 @@ export function SalesPhotoOcrPanel({
   const [lastSyncedText, setLastSyncedText] = useState<string>(ocrText);
   const [isPreparingFiles, setIsPreparingFiles] = useState(false);
   const [isScanningOcr, setIsScanningOcr] = useState(false);
+  const [scanningAttemptLabel, setScanningAttemptLabel] = useState<string | null>(null);
+  const [draftScan, setDraftScan] = useState<DraftOcrScanState | null>(null);
+  const [isDraftTextOpen, setIsDraftTextOpen] = useState(false);
+  const [lastScanDiagnostics, setLastScanDiagnostics] = useState<OcrProxyDiagnostics | null>(null);
+  const [failedDiagnostics, setFailedDiagnostics] = useState<OcrProxyDiagnostics | null>(null);
+  const [cropModalPhotoId, setCropModalPhotoId] = useState<string | null>(null);
+  const [cropRect, setCropRect] = useState<NormalizedCropRect>({
+    x: 0.04,
+    y: 0.04,
+    width: 0.92,
+    height: 0.92,
+  });
+  const [isApplyingCrop, setIsApplyingCrop] = useState(false);
+  const cropPreviewContainerRef = useRef<HTMLDivElement | null>(null);
+  const cropDragStartRef = useRef<{startX: number; startY: number} | null>(null);
 
   // Lazy mount-only parse cache shared across all initial state hooks (1 parse instead of 7)
   let mountParsedCache: ReturnType<typeof parseSanitizedReceipt> | null | undefined;
@@ -296,6 +455,8 @@ export function SalesPhotoOcrPanel({
       setShowStripPreview(false);
       setSyncToast(null);
       setErrorMsg(null);
+      setLastScanDiagnostics(null);
+      setFailedDiagnostics(null);
     }
   }, [ocrText, photos.length]);
 
@@ -307,6 +468,10 @@ export function SalesPhotoOcrPanel({
     setErrorMsg(null);
     setLastOcrSource(null);
     setShowStripPreview(false);
+    setDraftScan(null);
+    setLastScanDiagnostics(null);
+    setFailedDiagnostics(null);
+    setScanningAttemptLabel(null);
     setPhotos((prev) => {
       const next = resetPhotoScanItemsForModeSwitch(prev);
       photosRef.current = next;
@@ -514,34 +679,181 @@ export function SalesPhotoOcrPanel({
     );
   };
 
-  const runPdfOcrOnline = async (
-    pdfDataUrl: string,
-    timeoutMs: number,
-  ): Promise<{rawText: string; engine: 'online' | 'offline'}> => {
+  const executeSalesOcrOnlineRequest = async (
+    sourceEntries: Array<{dataUrl: string; mimeType: string; fileName?: string}>,
+    perAttemptTimeoutMs = ONLINE_PER_ATTEMPT_TIMEOUT_MS,
+    isPdfRequest = false,
+  ): Promise<{
+    rawText: string;
+    engine: 'online';
+    diagnostics: OcrProxyDiagnostics;
+  }> => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      throw new Error('Koneksi internet diperlukan untuk OCR online (baca PDF Z-Report).');
+      throw new Error(
+        isPdfRequest
+          ? 'Koneksi internet diperlukan untuk OCR online (baca PDF Z-Report).'
+          : 'Koneksi internet diperlukan untuk OCR online. Hubungkan internet lalu tekan "Ulangi", atau klik tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.',
+      );
     }
     if (!isOnlineGeminiEndpointAvailable()) {
       throw new Error(getMissingGeminiProxyErrorMessage());
     }
-    const requestPromise = (async () => {
-      const targetUrl = resolveApiUrl('/api/ocr-sales');
-      let response: Response;
-      try {
-        response = await executeProxyFetch(targetUrl, '/api/ocr-sales', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            imageBase64: pdfDataUrl,
-            mimeType: 'application/pdf',
-            apiKeys: getApiKeysPayload(),
-          }),
+    if (sourceEntries.length === 0) {
+      throw new Error('Data gambar/PDF untuk OCR kosong.');
+    }
+
+    const targetUrl = resolveApiUrl('/api/ocr-sales');
+    const clientAttempts: Array<Record<string, unknown>> = [];
+
+    const buildCompactEntries = async (
+      srcEntries: Array<{dataUrl: string; mimeType: string; fileName?: string}>,
+      maxLongEdge: number,
+      maxBytesPerImage: number,
+    ): Promise<{
+      compressed: Array<{dataUrl: string; mimeType: string; fileName?: string}>;
+      totalKb: number;
+    }> => {
+      if (isPdfRequest) {
+        const pdfBytes = srcEntries.reduce(
+          (sum, e) => sum + estimateSalesOcrDataUrlBytes(e.dataUrl),
+          0,
+        );
+        return {
+          compressed: srcEntries,
+          totalKb: Math.max(1, Math.round(pdfBytes / 1024)),
+        };
+      }
+      const compressed: Array<{dataUrl: string; mimeType: string; fileName?: string}> = [];
+      let totalBytes = 0;
+      for (const entry of srcEntries) {
+        const packed = await compressSalesOcrImageForUpload(entry.dataUrl, {
+          maxLongEdge,
+          maxBytes: maxBytesPerImage,
+          fileName: entry.fileName || 'receipt.jpg',
+          mimeType: entry.mimeType || 'image/jpeg',
         });
-      } catch (fetchErr) {
-        throw new Error(
-          formatOcrServerError(fetchErr, 'Gagal menghubungi server OCR PDF.', targetUrl),
+        totalBytes += packed.estimatedBytes || estimateSalesOcrDataUrlBytes(packed.dataUrl);
+        compressed.push({
+          dataUrl: packed.dataUrl,
+          mimeType: packed.mimeType || 'image/jpeg',
+          fileName: entry.fileName,
+        });
+      }
+      return {
+        compressed,
+        totalKb: Math.max(1, Math.round(totalBytes / 1024)),
+      };
+    };
+
+    const runSingleOnlineAttempt = async (
+      attemptNumber: number,
+      attemptLabel: string,
+      entries: Array<{dataUrl: string; mimeType: string; fileName?: string}>,
+      payloadKb: number,
+      attemptTimeoutMs: number,
+    ): Promise<
+      | {
+          kind: 'success';
+          rawText: string;
+          diagnostics: OcrProxyDiagnostics;
+        }
+      | {
+          kind: 'draft';
+          rawText: string;
+          diagnostics: OcrProxyDiagnostics;
+        }
+      | {
+          kind: 'error';
+          retryable: boolean;
+          message: string;
+          diagnostics: OcrProxyDiagnostics;
+        }
+    > => {
+      const attemptStart = Date.now();
+      const timeoutSecs = Math.max(1, Math.round(attemptTimeoutMs / 1000));
+      if (isMountedRef.current) {
+        setScanningAttemptLabel(
+          `Percobaan ${attemptNumber} (${attemptLabel} · ${payloadKb} KB · maks ${timeoutSecs} dtk)...`,
         );
       }
+
+      const payloadBody =
+        entries.length > 1
+          ? {
+              endpoint: '/api/ocr-sales',
+              images: entries.map((e) => ({
+                imageBase64: e.dataUrl,
+                mimeType: e.mimeType || 'image/jpeg',
+              })),
+              mimeType: entries[0].mimeType || 'image/jpeg',
+              apiKeys: getApiKeysPayload(),
+            }
+          : {
+              endpoint: '/api/ocr-sales',
+              imageBase64: entries[0].dataUrl,
+              mimeType:
+                entries[0].mimeType ||
+                (isPdfRequest ? 'application/pdf' : 'image/jpeg'),
+              apiKeys: getApiKeysPayload(),
+            };
+
+      let response: Response;
+      try {
+        response = await executeProxyFetchWithTimeout(
+          targetUrl,
+          '/api/ocr-sales',
+          {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payloadBody),
+          },
+          attemptTimeoutMs,
+        );
+      } catch (fetchErr) {
+        const durationMs = Date.now() - attemptStart;
+        const rawErrMsg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+        const isTimeout = /HTTP\s*408|timeout|habis|abort|terlalu lambat/i.test(rawErrMsg);
+        const statusCode = isTimeout ? 408 : 0;
+        const attemptEntry = {
+          attempt: attemptNumber,
+          label: attemptLabel,
+          model: 'Code.gs (auto-fallback)',
+          status: statusCode,
+          durationMs,
+          payloadKb,
+          error: isTimeout ? `Timeout > ${timeoutSecs} dtk` : rawErrMsg.slice(0, 120),
+        };
+        clientAttempts.push(attemptEntry);
+
+        const formattedErr = formatOcrServerError(
+          fetchErr,
+          isPdfRequest
+            ? 'Gagal menghubungi server OCR PDF.'
+            : 'Gagal menghubungi server OCR Online.',
+          targetUrl,
+        );
+        const retryable =
+          !isPdfRequest &&
+          attemptNumber === 1 &&
+          (isTimeout || isCloudEndpointUnavailableError(fetchErr));
+
+        return {
+          kind: 'error',
+          retryable,
+          message: formattedErr,
+          diagnostics: {
+            ok: false,
+            httpStatus: statusCode,
+            model: 'Code.gs (auto-fallback)',
+            attempts: [...clientAttempts],
+            lastAttemptDurationMs: durationMs,
+            payloadKb,
+            failedAttemptSummary: formatAttemptsSummary(clientAttempts) ?? undefined,
+          },
+        };
+      }
+
+      const durationMs = Date.now() - attemptStart;
       const responseText = await response.text().catch(() => '');
       let jsonPayload: unknown = null;
       if (responseText) {
@@ -551,53 +863,172 @@ export function SalesPhotoOcrPanel({
           jsonPayload = null;
         }
       }
+
       const parsed = extractTextFromGeminiProxyResponse(jsonPayload ?? responseText);
+      const rawText = (parsed.rawText ?? '').trim();
+      const rawSnippet = responseText
+        ? responseText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)
+        : '';
+      const errObj = jsonPayload as Record<string, unknown> | null;
+      const serverError =
+        parsed.error ||
+        (typeof errObj?.error === 'string' && errObj.error.trim()) ||
+        (typeof errObj?.message === 'string' && errObj.message.trim()) ||
+        rawSnippet ||
+        `HTTP Error ${response.status}`;
+
+      const serverAttemptList =
+        Array.isArray(parsed.attempts) && parsed.attempts.length > 0
+          ? parsed.attempts
+          : undefined;
+      const fallbackAttemptEntry = {
+        attempt: attemptNumber,
+        label: attemptLabel,
+        model: parsed.model || 'Code.gs (auto-fallback)',
+        status:
+          typeof parsed.status === 'number' && parsed.status >= 400
+            ? parsed.status
+            : response.status,
+        durationMs,
+        payloadKb,
+      };
+      clientAttempts.push(fallbackAttemptEntry);
+      const combinedAttempts = serverAttemptList ?? [...clientAttempts];
+
+      const diagnostics = buildOcrProxyDiagnostics(
+        parsed,
+        response.status,
+        rawText,
+        !response.ok || parsed.ok === false ? String(serverError) : undefined,
+        {
+          model: parsed.model || 'Code.gs (auto-fallback)',
+          attempts: combinedAttempts,
+          lastAttemptDurationMs: durationMs,
+          payloadKb,
+          failedAttemptSummary: formatAttemptsSummary(combinedAttempts) ?? undefined,
+        },
+      );
+
+      // Bila status gagal 422 atau truncated: pertahankan sebagai Draft dengan diagnostik lengkap
+      const isSoftDraftCase =
+        diagnostics.isDraft &&
+        (diagnostics.httpStatus === 422 ||
+          diagnostics.truncated === true ||
+          Boolean(rawText) ||
+          (diagnostics.blurWarnings?.length ?? 0) > 0 ||
+          (diagnostics.reviewItems?.length ?? 0) > 0);
+
+      if (isSoftDraftCase) {
+        return {
+          kind: 'draft',
+          rawText,
+          diagnostics,
+        };
+      }
+
       if (!response.ok || parsed.ok === false) {
-        const rawSnippet = responseText
-          ? responseText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)
-          : '';
-        const errObj = jsonPayload as Record<string, unknown> | null;
-        const serverError =
-          parsed.error ||
-          (typeof errObj?.error === 'string' && errObj.error.trim()) ||
-          (typeof errObj?.message === 'string' && errObj.message.trim()) ||
-          rawSnippet ||
-          response.status ||
-          `HTTP Error ${response.status}`;
-        throw new Error(
-          formatOcrServerError(
+        const effStatus = diagnostics.httpStatus ?? response.status;
+        const retryable =
+          !isPdfRequest &&
+          attemptNumber === 1 &&
+          [408, 429, 500, 502, 503, 504].includes(effStatus);
+        return {
+          kind: 'error',
+          retryable,
+          message: formatOcrServerError(
             serverError,
-            `HTTP Error ${response.status} saat membaca PDF di server.`,
+            isPdfRequest
+              ? `HTTP Error ${response.status} saat membaca PDF di server.`
+              : `HTTP Error ${response.status} saat membaca foto di server.`,
             targetUrl,
           ),
-        );
+          diagnostics,
+        };
       }
-      const rawText = (parsed.rawText ?? '').trim();
+
       if (!rawText) {
         const modelLabel = parsed.model ? ` (Model: ${parsed.model})` : '';
-        throw new Error(
-          formatOcrServerError(
-            `Hasil pembacaan PDF kosong dari server proxy Gemini${modelLabel} [HTTP ${response.status}].`,
-            'Hasil pembacaan PDF kosong dari server.',
+        return {
+          kind: 'error',
+          retryable: !isPdfRequest && attemptNumber === 1,
+          message: formatOcrServerError(
+            `Hasil pembacaan ${isPdfRequest ? 'PDF' : 'foto'} kosong dari server proxy Gemini${modelLabel} [HTTP ${response.status}].`,
+            `Hasil pembacaan ${isPdfRequest ? 'PDF' : 'foto'} kosong dari server.`,
             targetUrl,
           ),
-        );
+          diagnostics,
+        };
       }
-      return {rawText, engine: 'online' as const};
-    })();
 
-    return runWithTimeout(
-      requestPromise,
-      timeoutMs,
-      'Waktu baca PDF habis (melebihi 65 detik). Coba tekan "Ulangi".',
+      return {
+        kind: 'success',
+        rawText,
+        diagnostics,
+      };
+    };
+
+    const primaryMaxBytes =
+      sourceEntries.length > 1 ? SALES_OCR_MULTI_UPLOAD_MAX_BYTES : SALES_OCR_UPLOAD_MAX_BYTES;
+    const primaryMaxEdge = sourceEntries.length > 1 ? 1280 : SALES_OCR_MAX_LONG_EDGE;
+    const pack1 = await buildCompactEntries(sourceEntries, primaryMaxEdge, primaryMaxBytes);
+
+    const attempt1 = await runSingleOnlineAttempt(
+      1,
+      'Standar',
+      pack1.compressed,
+      pack1.totalKb,
+      perAttemptTimeoutMs,
     );
+    if (attempt1.kind === 'success' || attempt1.kind === 'draft') {
+      return {
+        rawText: attempt1.rawText,
+        engine: 'online',
+        diagnostics: attempt1.diagnostics,
+      };
+    }
+
+    if (attempt1.retryable) {
+      const compactBytes =
+        sourceEntries.length > 1 ? 120_000 : SALES_OCR_COMPACT_UPLOAD_MAX_BYTES;
+      const pack2 = await buildCompactEntries(sourceEntries, 1080, compactBytes);
+      const attempt2 = await runSingleOnlineAttempt(
+        2,
+        'Ringkas',
+        pack2.compressed,
+        pack2.totalKb,
+        ONLINE_COMPACT_ATTEMPT_TIMEOUT_MS,
+      );
+      if (attempt2.kind === 'success' || attempt2.kind === 'draft') {
+        return {
+          rawText: attempt2.rawText,
+          engine: 'online',
+          diagnostics: attempt2.diagnostics,
+        };
+      }
+      throw new OnlineOcrAttemptError(attempt2.message, attempt2.diagnostics);
+    }
+
+    throw new OnlineOcrAttemptError(attempt1.message, attempt1.diagnostics);
   };
+
+  const runPdfOcrOnline = async (
+    pdfDataUrl: string,
+    timeoutMs: number,
+  ): Promise<{
+    rawText: string;
+    engine: 'online' | 'offline';
+    diagnostics?: OcrProxyDiagnostics;
+  }> => executeSalesOcrOnlineRequest(
+    [{dataUrl: pdfDataUrl, mimeType: 'application/pdf'}],
+    Math.min(timeoutMs, ONLINE_PER_ATTEMPT_TIMEOUT_MS),
+    true,
+  );
 
   /**
    * Memproses setiap foto terpilih sesuai mode aktif:
-   * - Mode Online: wajib lewat jalur Online (tidak diam-diam pindah ke Offline); bila gagal/lambat, tampilkan status jelas agar pengguna bisa coba ulang atau foto ulang bagian struk.
+   * - Mode Online: mengirim images[] (multi-foto) atau imageBase64 (tunggal) + endpoint + mimeType + apiKeys sesuai kontrak Code.gs.
+   *   Jika status gagal/422 atau truncated: tampilkan warning Draft dan JANGAN menimpa header/rekap lama.
    * - Mode Offline: Tesseract offline langsung tanpa antrean ganda.
-   * - Hasil teks langsung diisikan dan disinkronkan segera setelah tiap foto selesai.
    */
   const runOcrBatch = async (
     rawTargetItems: PhotoScanItem[],
@@ -635,10 +1066,22 @@ export function SalesPhotoOcrPanel({
       activeScanItemIdsRef.current.add(id);
     }
     setErrorMsg(null);
+    setDraftScan(null);
+    setFailedDiagnostics(null);
+    setScanningAttemptLabel(
+      useOfflineEngine ? 'Memindai OCR lokal...' : 'Menyiapkan kompresi & kirim foto...',
+    );
 
     const analyzingPhotos = photosRef.current.map((item) =>
       targetIds.has(item.id)
-        ? {...item, status: 'analyzing' as const, result: undefined, error: undefined}
+        ? {
+            ...item,
+            status: 'analyzing' as const,
+            result: undefined,
+            error: undefined,
+            isDraft: false,
+            draftRawText: undefined,
+          }
         : item,
     );
     photosRef.current = analyzingPhotos;
@@ -647,13 +1090,21 @@ export function SalesPhotoOcrPanel({
     const completedMap = new Map<
       string,
       {
-        result: OcrResult;
+        result?: OcrResult;
+        batchId?: string;
         source: 'online' | 'offline';
         detectedStripCount?: number;
         stripPreviews?: string[];
+        proxyDiagnostics?: OcrProxyDiagnostics;
+        blurCheck?: OcrBlurCheckSummary;
       }
     >();
     const errorMap = new Map<string, string>();
+    const failedDiagMap = new Map<string, OcrProxyDiagnostics>();
+    const draftItemMap = new Map<
+      string,
+      {rawText: string; reason: string; diagnostics: OcrProxyDiagnostics}
+    >();
 
     const formatOnlineFailureMessage = (err: unknown): string => {
       const targetUrl = resolveApiUrl('/api/ocr-sales');
@@ -662,16 +1113,202 @@ export function SalesPhotoOcrPanel({
         'Gagal membaca foto lewat jalur Online.',
         targetUrl,
       );
-      if (/(?:ulangi|foto ulang|tetap aman|coba ocr lokal)/i.test(formatted)) {
+      if (/(?:ulangi|foto ulang|tetap aman|coba ocr lokal|potong)/i.test(formatted)) {
         return formatted;
       }
-      return `${formatted} Tekan "Ulangi" atau gunakan tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
+      return `${formatted} Tekan "Scan Ulang", "Potong Bagian Struk", atau "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
+    };
+
+    const handleOnlineResponseForItems = (
+      groupItems: PhotoScanItem[],
+      ocrRes: {
+        rawText: string;
+        engine: 'online' | 'offline';
+        detectedStripCount?: number;
+        stripPreviews?: string[];
+        diagnostics?: OcrProxyDiagnostics;
+      },
+      blurByItemId: Map<string, OcrBlurCheckSummary | undefined>,
+    ) => {
+      const cleanedRaw = ocrRes.rawText ? neatSalesOcrText(ocrRes.rawText) : '';
+      const diag = ocrRes.diagnostics;
+
+      // Guard: Status gagal / 422 / truncated -> masuk Draft, JANGAN timpa header/rekap lama
+      if (diag?.isDraft) {
+        const draftReason =
+          diag.draftReason ||
+          'Hasil scan belum lengkap (status gagal/422 atau terpotong) — disimpan sebagai Draft.';
+        setDraftScan({
+          rawText: cleanedRaw,
+          reason: draftReason,
+          diagnostics: diag,
+          sourceLabel:
+            groupItems.length > 1
+              ? `${groupItems.length} Foto (Multi-foto)`
+              : groupItems[0]?.fileName || groupItems[0]?.label || 'Foto Struk',
+        });
+        setLastScanFailed(true);
+        for (const it of groupItems) {
+          draftItemMap.set(it.id, {rawText: cleanedRaw, reason: draftReason, diagnostics: diag});
+          errorMap.set(it.id, draftReason);
+        }
+        const applyDraft = (list: PhotoScanItem[]) =>
+          list.map((p) =>
+            groupItems.some((g) => g.id === p.id)
+              ? {
+                  ...p,
+                  status: 'error' as const,
+                  isDraft: true,
+                  draftRawText: cleanedRaw,
+                  proxyDiagnostics: diag,
+                  blurCheck: blurByItemId.get(p.id) ?? p.blurCheck,
+                  error: draftReason,
+                }
+              : p,
+          );
+        const stepPhotos = applyDraft(photosRef.current);
+        photosRef.current = stepPhotos;
+        setPhotos(applyDraft);
+        return;
+      }
+
+      if (!cleanedRaw || !cleanedRaw.trim()) {
+        throw new Error(
+          !useOfflineEngine
+            ? 'Teks struk tidak terbaca oleh mode Online. Tekan "Ulangi" atau foto ulang bagian struk dengan pencahayaan lebih jelas.'
+            : 'Scan offline gagal — teks struk tidak terbaca. Data sebelumnya dipertahankan. Foto ulang lebih lurus & terang, atau tekan Reset.',
+        );
+      }
+
+      // Validasi kualitas & keterbacaan hasil scan agar noise/sampah tidak menimpa data valid
+      const quality = assessSalesOcrTextQuality(cleanedRaw);
+      if (!quality.isReadable) {
+        const hasPrevValid = Boolean(
+          syncedHeaderMeta || syncedImpacts.length > 0 || syncedDetectedPayments,
+        );
+        const reasonDetail =
+          quality.reason || 'Hasil teks terlalu sedikit atau tidak memuat struktur struk.';
+        if (ocrRes.engine === 'online' && diag) {
+          const draftReason = `Hasil baca online belum lengkap — ${reasonDetail}${
+            hasPrevValid ? ' Data sebelumnya dipertahankan.' : ''
+          }`;
+          setDraftScan({
+            rawText: cleanedRaw,
+            reason: draftReason,
+            diagnostics: {...diag, isDraft: true, draftReason},
+            sourceLabel:
+              groupItems.length > 1
+                ? `${groupItems.length} Foto (Multi-foto)`
+                : groupItems[0]?.fileName || groupItems[0]?.label || 'Foto Struk',
+          });
+          setLastScanFailed(true);
+          for (const it of groupItems) {
+            draftItemMap.set(it.id, {
+              rawText: cleanedRaw,
+              reason: draftReason,
+              diagnostics: {...diag, isDraft: true, draftReason},
+            });
+            errorMap.set(it.id, draftReason);
+          }
+          const applyDraft = (list: PhotoScanItem[]) =>
+            list.map((p) =>
+              groupItems.some((g) => g.id === p.id)
+                ? {
+                    ...p,
+                    status: 'error' as const,
+                    isDraft: true,
+                    draftRawText: cleanedRaw,
+                    proxyDiagnostics: {...diag, isDraft: true, draftReason},
+                    blurCheck: blurByItemId.get(p.id) ?? p.blurCheck,
+                    error: draftReason,
+                  }
+                : p,
+            );
+          const stepPhotos = applyDraft(photosRef.current);
+          photosRef.current = stepPhotos;
+          setPhotos(applyDraft);
+          return;
+        }
+        throw new Error(
+          ocrRes.engine === 'offline'
+            ? `Scan offline gagal — ${reasonDetail}${
+                hasPrevValid ? ' Data sebelumnya dipertahankan.' : ''
+              } Foto ulang lebih lurus & terang, atau tekan Reset.`
+            : `Hasil baca online belum valid — ${reasonDetail}${
+                hasPrevValid ? ' Data sebelumnya dipertahankan.' : ''
+              } Tekan "Ulangi" atau foto ulang struk.`,
+        );
+      }
+
+      if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) {
+        return;
+      }
+
+      const sharedBatchId =
+        groupItems.length > 1 ? `batch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` : undefined;
+      const primaryId = groupItems[0]?.id;
+
+      for (const it of groupItems) {
+        const isPrimary = it.id === primaryId;
+        completedMap.set(it.id, {
+          source: ocrRes.engine,
+          batchId: sharedBatchId,
+          detectedStripCount: ocrRes.detectedStripCount,
+          stripPreviews: ocrRes.stripPreviews,
+          proxyDiagnostics: diag,
+          blurCheck: blurByItemId.get(it.id),
+          result: isPrimary
+            ? {
+                rawText: cleanedRaw,
+                receiptDate: null,
+                detectedBreakdown: {...EMPTY_SALES_BREAKDOWN},
+                detected: {...EMPTY_STOCK},
+                notes: '',
+                proxyDiagnostics: diag,
+              }
+            : undefined,
+        });
+      }
+
+      const applyDone = (list: PhotoScanItem[]) =>
+        list.map((p) => {
+          const entry = completedMap.get(p.id);
+          if (!entry) return p;
+          return {
+            ...p,
+            status: 'done' as const,
+            batchId: entry.batchId,
+            ocrSource: entry.source,
+            detectedStripCount: entry.detectedStripCount,
+            stripPreviews: entry.stripPreviews,
+            proxyDiagnostics: entry.proxyDiagnostics,
+            blurCheck: entry.blurCheck ?? p.blurCheck,
+            isDraft: false,
+            draftRawText: undefined,
+            result: entry.result,
+            error: undefined,
+          };
+        });
+      const stepPhotos = applyDone(photosRef.current);
+      photosRef.current = stepPhotos;
+      setPhotos(applyDone);
+      setLastOcrSource(ocrRes.engine);
+      if (diag) {
+        setLastScanDiagnostics(diag);
+      }
+
+      const stepCombinedText = buildCombinedOcrText(stepPhotos);
+      if (stepCombinedText) {
+        onOcrTextChange(stepCombinedText);
+        syncReceiptText(stepCombinedText);
+      }
     };
 
     const processSingleItem = async (item: PhotoScanItem) => {
       if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) {
         return;
       }
+      const blurMap = new Map<string, OcrBlurCheckSummary | undefined>();
       try {
         const isPdf = Boolean(
           item.isPdf || isPdfInput(item.dataUrl, item.mimeType, item.fileName),
@@ -681,15 +1318,11 @@ export function SalesPhotoOcrPanel({
           engine: 'online' | 'offline';
           detectedStripCount?: number;
           stripPreviews?: string[];
+          diagnostics?: OcrProxyDiagnostics;
         };
 
         if (isPdf) {
           if (!useOfflineEngine) {
-            if (typeof navigator !== 'undefined' && !navigator.onLine) {
-              throw new Error(
-                'Koneksi internet diperlukan untuk OCR PDF online. Hubungkan internet lalu tekan "Ulangi", atau klik tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.',
-              );
-            }
             ocrRes = await runPdfOcrOnline(item.dataUrl, OCR_PHOTO_TIMEOUT_MS);
           } else {
             const pdfText = await runWithTimeout(
@@ -707,13 +1340,12 @@ export function SalesPhotoOcrPanel({
               'Data foto tidak ditemukan. Hapus foto ini lalu pilih ulang dari kamera/galeri.',
             );
           }
-          // Jalur wajib tunggal: pastikan foto melewati pra-proses kanvas ringan
-          // (jika sudah diproses di handleFiles/rotate, pakai cache tanpa menggambar ulang).
           const prepared = await prepareSalesOcrImage(ocrDataUrl, {
             fileName: item.fileName || 'receipt.jpg',
             mimeType: ocrMime,
             force: !isSalesOcrAlreadyPrepared(ocrDataUrl),
           });
+          blurMap.set(item.id, prepared.blurAssessment ?? item.blurCheck);
           const file = prepared.file;
           if (!file || file.size === 0) {
             throw new Error(
@@ -721,29 +1353,24 @@ export function SalesPhotoOcrPanel({
             );
           }
 
-          const isBrowserOnline =
-            typeof navigator === 'undefined' || navigator.onLine;
-
           if (!useOfflineEngine) {
-            if (!isBrowserOnline) {
-              throw new Error(
-                'Koneksi internet diperlukan untuk OCR online. Hubungkan internet lalu tekan "Ulangi", atau klik tombol "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.',
-              );
-            }
-            if (!isOnlineGeminiEndpointAvailable()) {
-              throw new Error(getMissingGeminiProxyErrorMessage());
-            }
             try {
-              ocrRes = await runWithTimeout(
-                routeOcr(file, 'online'),
-                OCR_PHOTO_TIMEOUT_MS,
-                'Proses baca online terlalu lambat (melebihi 65 detik).',
+              ocrRes = await executeSalesOcrOnlineRequest(
+                [{dataUrl: prepared.dataUrl, mimeType: prepared.mimeType, fileName: item.fileName}],
+                ONLINE_PER_ATTEMPT_TIMEOUT_MS,
+                false,
               );
             } catch (onlineErr) {
+              if (onlineErr instanceof OnlineOcrAttemptError) {
+                failedDiagMap.set(item.id, onlineErr.diagnostics);
+                throw new OnlineOcrAttemptError(
+                  formatOnlineFailureMessage(onlineErr),
+                  onlineErr.diagnostics,
+                );
+              }
               throw new Error(formatOnlineFailureMessage(onlineErr));
             }
           } else {
-            // Prioritaskan file resolusi asli (sebelum di-resize ke 1000px) agar 3 lembar struk tetap tajam
             const highResFile = originalFilesRef.current.get(item.id) ?? file;
             try {
               ocrRes = await runWithTimeout(
@@ -757,81 +1384,7 @@ export function SalesPhotoOcrPanel({
           }
         }
 
-        // Bersihkan simbol sampah/noise, gabungkan nama menu terpotong, dan standarkan ejaan kategori/item
-        const finalRawText = neatSalesOcrText(ocrRes.rawText);
-
-        if (!finalRawText || !finalRawText.trim()) {
-          throw new Error(
-            !useOfflineEngine
-              ? 'Teks struk tidak terbaca oleh mode Online. Tekan "Ulangi" atau foto ulang bagian struk dengan pencahayaan lebih jelas.'
-              : 'Scan offline gagal — teks struk tidak terbaca. Data sebelumnya dipertahankan. Foto ulang lebih lurus & terang, atau tekan Reset.',
-          );
-        }
-
-        // Validasi kualitas & keterbacaan hasil scan agar noise/sampah tidak menimpa data valid
-        // dan tidak memunculkan badge "Terdeteksi dari Struk" pada data gagal.
-        const quality = assessSalesOcrTextQuality(finalRawText);
-        if (!quality.isReadable) {
-          const hasPrevValid = Boolean(
-            syncedHeaderMeta || syncedImpacts.length > 0 || syncedDetectedPayments,
-          );
-          const reasonDetail =
-            quality.reason || 'Hasil teks terlalu sedikit atau tidak memuat struktur struk.';
-          throw new Error(
-            ocrRes.engine === 'offline'
-              ? `Scan offline gagal — ${reasonDetail}${
-                  hasPrevValid ? ' Data sebelumnya dipertahankan.' : ''
-                } Foto ulang lebih lurus & terang, atau tekan Reset.`
-              : `Hasil baca online belum valid — ${reasonDetail}${
-                  hasPrevValid ? ' Data sebelumnya dipertahankan.' : ''
-                } Tekan "Ulangi" atau foto ulang struk.`,
-          );
-        }
-
-        if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) {
-          return;
-        }
-
-        const doneEntry = {
-          source: ocrRes.engine,
-          detectedStripCount: ocrRes.detectedStripCount,
-          stripPreviews: ocrRes.stripPreviews,
-          result: {
-            rawText: finalRawText,
-            receiptDate: null,
-            detectedBreakdown: {...EMPTY_SALES_BREAKDOWN},
-            detected: {...EMPTY_STOCK},
-            notes: '',
-          },
-        };
-        completedMap.set(item.id, doneEntry);
-
-        const applyDone = (list: PhotoScanItem[]) =>
-          list.map((p) =>
-            p.id === item.id
-              ? {
-                  ...p,
-                  status: 'done' as const,
-                  batchId: undefined,
-                  ocrSource: doneEntry.source,
-                  detectedStripCount: doneEntry.detectedStripCount,
-                  stripPreviews: doneEntry.stripPreviews,
-                  result: doneEntry.result,
-                  error: undefined,
-                }
-              : p,
-          );
-        const stepPhotos = applyDone(photosRef.current);
-        photosRef.current = stepPhotos;
-        setPhotos(applyDone);
-        setLastOcrSource(doneEntry.source);
-
-        // Segera sinkronkan hasil teks begitu 1 foto selesai (accordion teks tetap tertutup/collapsed)
-        const stepCombinedText = buildCombinedOcrText(stepPhotos);
-        if (stepCombinedText) {
-          onOcrTextChange(stepCombinedText);
-          syncReceiptText(stepCombinedText);
-        }
+        handleOnlineResponseForItems([item], ocrRes, blurMap);
       } catch (err) {
         if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) {
           return;
@@ -841,8 +1394,15 @@ export function SalesPhotoOcrPanel({
             ? err.message
             : typeof err === 'string' && err.trim()
               ? err.trim()
-              : 'Gagal membaca foto. Coba tekan "Ulangi".';
+              : 'Gagal membaca foto. Coba tekan "Scan Ulang".';
         errorMap.set(item.id, msg);
+        const failDiag =
+          err instanceof OnlineOcrAttemptError
+            ? err.diagnostics
+            : failedDiagMap.get(item.id);
+        if (failDiag) {
+          failedDiagMap.set(item.id, failDiag);
+        }
 
         const applyError = (list: PhotoScanItem[]) =>
           list.map((p) =>
@@ -850,6 +1410,99 @@ export function SalesPhotoOcrPanel({
               ? {
                   ...p,
                   status: 'error' as const,
+                  blurCheck: blurMap.get(p.id) ?? p.blurCheck,
+                  proxyDiagnostics: failDiag ?? p.proxyDiagnostics,
+                  error: msg,
+                }
+              : p,
+          );
+        const stepPhotos = applyError(photosRef.current);
+        photosRef.current = stepPhotos;
+        setPhotos(applyError);
+      }
+    };
+
+    const processMultiPhotoOnlineGroup = async (groupItems: PhotoScanItem[]) => {
+      if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) {
+        return;
+      }
+      const blurMap = new Map<string, OcrBlurCheckSummary | undefined>();
+      try {
+        const preparedEntries: Array<{dataUrl: string; mimeType: string; fileName?: string}> = [];
+        for (const item of groupItems) {
+          const ocrDataUrl = item.dataUrl;
+          const ocrMime = item.mimeType || 'image/jpeg';
+          if (!ocrDataUrl) {
+            throw new Error(
+              `Data foto "${item.fileName || item.label}" tidak ditemukan. Hapus foto ini lalu pilih ulang.`,
+            );
+          }
+          const prepared = await prepareSalesOcrImage(ocrDataUrl, {
+            fileName: item.fileName || 'receipt.jpg',
+            mimeType: ocrMime,
+            maxLongEdge: 1280,
+            maxBytes: SALES_OCR_MULTI_UPLOAD_MAX_BYTES,
+            force: !isSalesOcrAlreadyPrepared(ocrDataUrl),
+          });
+          blurMap.set(item.id, prepared.blurAssessment ?? item.blurCheck);
+          preparedEntries.push({
+            dataUrl: prepared.dataUrl,
+            mimeType: prepared.mimeType,
+            fileName: item.fileName,
+          });
+        }
+
+        let ocrRes: {
+          rawText: string;
+          engine: 'online';
+          diagnostics: OcrProxyDiagnostics;
+        };
+        try {
+          ocrRes = await executeSalesOcrOnlineRequest(
+            preparedEntries,
+            ONLINE_PER_ATTEMPT_TIMEOUT_MS,
+            false,
+          );
+        } catch (onlineErr) {
+          if (onlineErr instanceof OnlineOcrAttemptError) {
+            for (const item of groupItems) {
+              failedDiagMap.set(item.id, onlineErr.diagnostics);
+            }
+            throw new OnlineOcrAttemptError(
+              formatOnlineFailureMessage(onlineErr),
+              onlineErr.diagnostics,
+            );
+          }
+          throw new Error(formatOnlineFailureMessage(onlineErr));
+        }
+
+        handleOnlineResponseForItems(groupItems, ocrRes, blurMap);
+      } catch (err) {
+        if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) {
+          return;
+        }
+        const msg =
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : typeof err === 'string' && err.trim()
+              ? err.trim()
+              : 'Gagal membaca multi-foto. Coba tekan "Scan Ulang".';
+        const failDiag =
+          err instanceof OnlineOcrAttemptError ? err.diagnostics : undefined;
+        for (const item of groupItems) {
+          errorMap.set(item.id, msg);
+          if (failDiag) {
+            failedDiagMap.set(item.id, failDiag);
+          }
+        }
+        const applyError = (list: PhotoScanItem[]) =>
+          list.map((p) =>
+            groupItems.some((g) => g.id === p.id)
+              ? {
+                  ...p,
+                  status: 'error' as const,
+                  blurCheck: blurMap.get(p.id) ?? p.blurCheck,
+                  proxyDiagnostics: failDiag ?? p.proxyDiagnostics,
                   error: msg,
                 }
               : p,
@@ -861,34 +1514,32 @@ export function SalesPhotoOcrPanel({
     };
 
     try {
-      const canRunParallelOnline =
-        !useOfflineEngine &&
-        (typeof navigator === 'undefined' || navigator.onLine) &&
-        targetItems.length > 1;
-      const concurrency = canRunParallelOnline ? Math.min(2, targetItems.length) : 1;
+      const pdfTargetItems = targetItems.filter((it) =>
+        Boolean(it.isPdf || isPdfInput(it.dataUrl, it.mimeType, it.fileName)),
+      );
+      const imageTargetItems = targetItems.filter(
+        (it) => !Boolean(it.isPdf || isPdfInput(it.dataUrl, it.mimeType, it.fileName)),
+      );
 
-      if (concurrency <= 1) {
+      if (!useOfflineEngine && imageTargetItems.length > 1) {
+        // Kirim foto multi-lembar sekaligus dalam payload images[] sesuai kontrak Code.gs
+        const MAX_IMAGES_PER_BATCH = 4;
+        for (let i = 0; i < imageTargetItems.length; i += MAX_IMAGES_PER_BATCH) {
+          if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) return;
+          const chunk = imageTargetItems.slice(i, i + MAX_IMAGES_PER_BATCH);
+          await processMultiPhotoOnlineGroup(chunk);
+        }
+        for (const pdfItem of pdfTargetItems) {
+          if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) return;
+          await processSingleItem(pdfItem);
+        }
+      } else {
         for (const item of targetItems) {
           if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) {
             return;
           }
           await processSingleItem(item);
         }
-      } else {
-        let cursor = 0;
-        const workers = Array.from({length: concurrency}, async () => {
-          while (cursor < targetItems.length) {
-            if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) {
-              return;
-            }
-            const nextIndex = cursor++;
-            const item = targetItems[nextIndex];
-            if (item) {
-              await processSingleItem(item);
-            }
-          }
-        });
-        await Promise.all(workers);
       }
 
       if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) {
@@ -901,12 +1552,27 @@ export function SalesPhotoOcrPanel({
           return {
             ...item,
             status: 'done' as const,
-            batchId: undefined,
+            batchId: doneEntry.batchId,
             ocrSource: doneEntry.source,
             detectedStripCount: doneEntry.detectedStripCount,
             stripPreviews: doneEntry.stripPreviews,
+            proxyDiagnostics: doneEntry.proxyDiagnostics,
+            blurCheck: doneEntry.blurCheck ?? item.blurCheck,
+            isDraft: false,
+            draftRawText: undefined,
             result: doneEntry.result,
             error: undefined,
+          };
+        }
+        const draftEntry = draftItemMap.get(item.id);
+        if (draftEntry) {
+          return {
+            ...item,
+            status: 'error' as const,
+            isDraft: true,
+            draftRawText: draftEntry.rawText,
+            proxyDiagnostics: draftEntry.diagnostics,
+            error: draftEntry.reason,
           };
         }
         const errMsg = errorMap.get(item.id);
@@ -914,6 +1580,7 @@ export function SalesPhotoOcrPanel({
           return {
             ...item,
             status: 'error' as const,
+            proxyDiagnostics: failedDiagMap.get(item.id) ?? item.proxyDiagnostics,
             error: errMsg,
           };
         }
@@ -934,13 +1601,19 @@ export function SalesPhotoOcrPanel({
 
       if (errorMap.size > 0) {
         setErrorMsg(Array.from(errorMap.values())[0]);
+        const firstFailDiag = Array.from(failedDiagMap.values())[0] ?? null;
+        if (firstFailDiag) {
+          setFailedDiagnostics(firstFailDiag);
+        }
         if (completedMap.size === 0) {
           setLastScanFailed(true);
         }
+      } else {
+        setFailedDiagnostics(null);
       }
 
       if (completedMap.size > 0) {
-        // Gabungkan teks seluruh foto lalu kirim ke pintu tunggal syncReceiptText(combinedText)
+        // Gabungkan teks seluruh foto sukses lalu kirim ke pintu tunggal syncReceiptText(combinedText)
         setIsOcrTextOpen(false);
         const combinedText = buildCombinedOcrText(updatedPhotos);
         if (combinedText) {
@@ -986,7 +1659,7 @@ export function SalesPhotoOcrPanel({
         const msg =
           unexpectedErr instanceof Error && unexpectedErr.message.trim()
             ? unexpectedErr.message
-            : 'Gagal memproses hasil baca foto. Coba tekan "Ulangi".';
+            : 'Gagal memproses hasil baca foto. Coba tekan "Scan Ulang".';
         setErrorMsg(msg);
       }
     } finally {
@@ -996,6 +1669,7 @@ export function SalesPhotoOcrPanel({
       isScanningRef.current = false;
       if (isMountedRef.current) {
         setIsScanningOcr(false);
+        setScanningAttemptLabel(null);
         const hasStuckAnalyzing = photosRef.current.some(
           (p) => targetIds.has(p.id) && p.status === 'analyzing',
         );
@@ -1056,6 +1730,7 @@ export function SalesPhotoOcrPanel({
         mimeType: string;
         isPdf: boolean;
         originalFile?: File;
+        blurCheck?: OcrBlurCheckSummary;
       }> = [];
       await processSalesOcrSequentially(supportedFiles, async (file) => {
         if (isPdfFile(file) || isPdfInput(file)) {
@@ -1097,6 +1772,7 @@ export function SalesPhotoOcrPanel({
           mimeType: prepared.mimeType,
           isPdf: false,
           originalFile: file,
+          blurCheck: prepared.blurAssessment,
         });
       });
       if (!isMountedRef.current) return;
@@ -1112,6 +1788,7 @@ export function SalesPhotoOcrPanel({
           dataUrl: entry.dataUrl,
           mimeType: entry.mimeType,
           isPdf: entry.isPdf,
+          blurCheck: entry.blurCheck,
           status: 'ready',
         };
       });
@@ -1196,9 +1873,13 @@ export function SalesPhotoOcrPanel({
               fileName: rotated.file.name,
               dataUrl: rotated.dataUrl,
               mimeType: rotated.mimeType,
+              blurCheck: rotated.blurAssessment,
               status: 'ready' as const,
               detectedStripCount: undefined,
               stripPreviews: undefined,
+              isDraft: false,
+              draftRawText: undefined,
+              proxyDiagnostics: undefined,
               result: undefined,
               error: undefined,
             }
@@ -1216,6 +1897,89 @@ export function SalesPhotoOcrPanel({
       isPreparingRef.current = false;
       if (isMountedRef.current) {
         setIsPreparingFiles(false);
+      }
+    }
+  };
+
+  const openQuickCropModal = (photoId?: string) => {
+    if (isBusy || isPreparingRef.current || isScanningRef.current) return;
+    const target =
+      (photoId ? photosRef.current.find((p) => p.id === photoId) : undefined) ??
+      photosRef.current.find(
+        (p) =>
+          !p.isPdf &&
+          p.mimeType !== 'application/pdf' &&
+          (p.status === 'error' || !isPhotoScannedValid(p)),
+      ) ??
+      photosRef.current.find((p) => !p.isPdf && p.mimeType !== 'application/pdf');
+    if (!target) return;
+    setCropRect({x: 0.03, y: 0.03, width: 0.94, height: 0.94});
+    setCropModalPhotoId(target.id);
+  };
+
+  const applyQuickCrop = async (scanAfterCrop: boolean) => {
+    if (!cropModalPhotoId || isApplyingCrop) return;
+    const target = photosRef.current.find((p) => p.id === cropModalPhotoId);
+    if (!target || target.isPdf || target.mimeType === 'application/pdf') {
+      setCropModalPhotoId(null);
+      return;
+    }
+
+    setIsApplyingCrop(true);
+    setErrorMsg(null);
+    setNoItemsWarning(false);
+
+    try {
+      const safeRect = normalizeCropRect(cropRect);
+      const cropped = await runWithTimeout(
+        cropSalesOcrImage(target.dataUrl, safeRect, {
+          fileName: target.fileName || 'receipt-crop.jpg',
+          maxLongEdge: SALES_OCR_MAX_LONG_EDGE,
+          maxBytes: SALES_OCR_UPLOAD_MAX_BYTES,
+        }),
+        FILE_PREP_TIMEOUT_MS,
+        'Waktu memotong gambar habis. Coba ulangi lagi.',
+      );
+      if (!isMountedRef.current) return;
+
+      originalFilesRef.current.set(target.id, cropped.file);
+      const updatedItem: PhotoScanItem = {
+        ...target,
+        fileName: cropped.file.name,
+        dataUrl: cropped.dataUrl,
+        mimeType: cropped.mimeType,
+        blurCheck: cropped.blurAssessment,
+        status: 'ready',
+        detectedStripCount: undefined,
+        stripPreviews: undefined,
+        isDraft: false,
+        draftRawText: undefined,
+        proxyDiagnostics: undefined,
+        result: undefined,
+        error: undefined,
+      };
+      const nextPhotos = photosRef.current.map((p) =>
+        p.id === target.id ? updatedItem : p,
+      );
+      photosRef.current = nextPhotos;
+      setPhotos(nextPhotos);
+      setDraftScan(null);
+      setFailedDiagnostics(null);
+      setCropModalPhotoId(null);
+
+      if (scanAfterCrop) {
+        void runOcrBatch(
+          [updatedItem],
+          ocrMode === 'offline' ? {forceLocalOnce: true} : undefined,
+        );
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : 'Gagal memotong foto struk.');
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsApplyingCrop(false);
       }
     }
   };
@@ -1252,6 +2016,12 @@ export function SalesPhotoOcrPanel({
     setLastOcrSource(null);
     setShowStripPreview(false);
     setSyncedHeaderMeta(null);
+    setDraftScan(null);
+    setIsDraftTextOpen(false);
+    setLastScanDiagnostics(null);
+    setFailedDiagnostics(null);
+    setScanningAttemptLabel(null);
+    setCropModalPhotoId(null);
     if (syncToastTimerRef.current) {
       clearTimeout(syncToastTimerRef.current);
       syncToastTimerRef.current = null;
@@ -1538,16 +2308,28 @@ export function SalesPhotoOcrPanel({
                     />
                   )}
                   {!isPdf && (
-                    <button
-                      type="button"
-                      onClick={() => void handleRotatePhoto(photo.id)}
-                      disabled={isBusy}
-                      title={`Putar Foto ${index + 1} 90°`}
-                      aria-label={`Putar Foto ${index + 1} 90°`}
-                      className="absolute top-1 left-1 w-6 h-6 rounded-md bg-slate-900/75 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer disabled:opacity-50"
-                    >
-                      <RotateCw className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="absolute top-1 left-1 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleRotatePhoto(photo.id)}
+                        disabled={isBusy}
+                        title={`Putar Foto ${index + 1} 90°`}
+                        aria-label={`Putar Foto ${index + 1} 90°`}
+                        className="w-6 h-6 rounded-md bg-slate-900/75 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openQuickCropModal(photo.id)}
+                        disabled={isBusy}
+                        title={`Potong Foto ${index + 1}`}
+                        aria-label={`Potong Foto ${index + 1}`}
+                        className="w-6 h-6 rounded-md bg-slate-900/75 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer disabled:opacity-50"
+                      >
+                        <Crop className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   )}
                   <button
                     type="button"
@@ -1569,7 +2351,23 @@ export function SalesPhotoOcrPanel({
                     {isPdf ? `PDF ${index + 1}` : `Foto ${index + 1}`}
                   </span>
                   {photo.status === 'ready' && (
-                    <span className="text-amber-700 font-semibold">Siap Scan</span>
+                    <span
+                      className={`font-semibold ${
+                        !isPdf &&
+                        photo.blurCheck &&
+                        (photo.blurCheck.isBlurry ||
+                          photo.blurCheck.isLowResolution ||
+                          photo.blurCheck.isLowContrast)
+                          ? 'px-1 py-0.5 rounded bg-amber-100 text-amber-900'
+                          : 'text-amber-700'
+                      }`}
+                    >
+                      {!isPdf && photo.blurCheck?.isBlurry
+                        ? `Blur (${photo.blurCheck.sharpnessScore})`
+                        : !isPdf && photo.blurCheck?.isLowResolution
+                          ? 'Resolusi Kecil'
+                          : 'Siap Scan'}
+                    </span>
                   )}
                   {photo.status === 'analyzing' && <span className="text-slate-500">Membaca...</span>}
                   {photo.status === 'done' && (
@@ -1590,7 +2388,7 @@ export function SalesPhotoOcrPanel({
                       onClick={() => void runOcrBatch([photo])}
                       className="text-red-700 font-bold underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      Gagal · Ulangi
+                      {photo.isDraft ? 'Draft · Ulangi' : 'Gagal · Ulangi'}
                     </button>
                   )}
                 </div>
@@ -1599,6 +2397,50 @@ export function SalesPhotoOcrPanel({
           })}
         </div>
       )}
+
+      {/* Pre-check ketajaman/blur kanvas sebelum upload OCR */}
+      {(() => {
+        const blurryPhotos = photos
+          .map((p, idx) => ({photo: p, idx: idx + 1}))
+          .filter(
+            ({photo}) =>
+              !photo.isPdf &&
+              photo.status !== 'done' &&
+              photo.blurCheck &&
+              (photo.blurCheck.isBlurry ||
+                photo.blurCheck.isLowResolution ||
+                photo.blurCheck.isLowContrast),
+          );
+        if (blurryPhotos.length === 0) return null;
+        return (
+          <div
+            role="status"
+            aria-live="polite"
+            className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-1 leading-snug"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />
+              <div className="flex-1 space-y-0.5">
+                <p className="font-bold">
+                  Pre-check Ketajaman Foto ({blurryPhotos.length} foto perlu diperhatikan):
+                </p>
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-900">
+                  {blurryPhotos.map(({photo, idx}) => (
+                    <li key={photo.id}>
+                      <strong>Foto {idx}</strong>:{' '}
+                      {photo.blurCheck?.summary ||
+                        `Ketajaman rendah (${photo.blurCheck?.sharpnessScore ?? 0}/100).`}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-[10.5px] text-amber-800">
+                  Disarankan foto ulang lebih stabil, lurus, dan terang sebelum upload OCR agar item &amp; modifier bundling terbaca akurat.
+                </p>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Scan Semua Foto button + alignment reminder text */}
       {photos.length > 0 && (
@@ -1609,23 +2451,25 @@ export function SalesPhotoOcrPanel({
             disabled={isBusy || (pendingCount === 0 && errorCount === 0)}
             className="w-full py-2.5 px-4 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors whitespace-nowrap"
           >
-            {isBusy ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                <span>Membaca foto...</span>
-              </>
-            ) : (
-              <>
-                <ScanLine className="w-4 h-4 shrink-0" />
-                <span>
-                  {errorCount > 0 && pendingCount === errorCount
-                    ? `Ulangi Scan Foto (${errorCount})`
-                    : pendingCount > 0
-                      ? `Scan Semua Foto (${pendingCount})`
-                      : 'Semua Foto Sudah Dipindai'}
-                </span>
-              </>
-            )}
+              {isBusy ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span className="truncate">
+                    {scanningAttemptLabel || 'Membaca foto...'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <ScanLine className="w-4 h-4 shrink-0" />
+                  <span>
+                    {errorCount > 0 && pendingCount === errorCount
+                      ? `Ulangi Scan Foto (${errorCount})`
+                      : pendingCount > 0
+                        ? `Scan Semua Foto (${pendingCount})`
+                        : 'Semua Foto Sudah Dipindai'}
+                  </span>
+                </>
+              )}
           </button>
           <p className="mt-1.5 text-[11px] text-slate-500 flex items-center justify-center gap-1 text-center leading-tight">
             <Info className="w-3 h-3 shrink-0 text-slate-400" />
@@ -1634,19 +2478,88 @@ export function SalesPhotoOcrPanel({
         </div>
       )}
 
-      {/* Error / Status Alert tepat di area foto + tombol manual terpisah untuk OCR lokal */}
-      {(errorMsg || errorCount > 0) && !isBusy && (
+      {/* Warning Draft khusus untuk status gagal/422 atau truncated (tidak menimpa header/rekap lama) */}
+      {draftScan && !isBusy && (
         <div
           role="alert"
-          className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 space-y-2 text-xs leading-snug"
+          className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 space-y-2 text-xs leading-snug"
         >
           <div className="flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-600" />
-            <span className="flex-1 break-words">
-              {errorMsg ||
-                photos.find((p) => p.status === 'error')?.error ||
-                'Sebagian foto gagal dibaca. Tekan "Ulangi" atau foto ulang bagian struk agar lebih jelas.'}
-            </span>
+            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />
+            <div className="flex-1 space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-bold uppercase tracking-wide">
+                  Draft · Tidak Disinkronkan
+                </span>
+                {draftScan.diagnostics.httpStatus && (
+                  <span className="px-1.5 py-0.5 rounded bg-white border border-amber-300 text-[10px] font-mono-num font-semibold">
+                    HTTP {draftScan.diagnostics.httpStatus}
+                  </span>
+                )}
+                {draftScan.diagnostics.truncated && (
+                  <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-900 text-[10px] font-semibold">
+                    Terpotong ({draftScan.diagnostics.finishReason || 'truncated'})
+                  </span>
+                )}
+                {draftScan.diagnostics.model && (
+                  <span className="text-[10.5px] font-mono-num text-amber-900">
+                    Model: {draftScan.diagnostics.model}
+                  </span>
+                )}
+              </div>
+              <p className="font-semibold text-amber-950 break-words">
+                {draftScan.reason}
+              </p>
+              <p className="text-[11px] text-amber-900">
+                Header struk dan rekap penjualan sebelumnya tetap dipertahankan agar data tidak tertimpa oleh hasil Draft.
+              </p>
+              {formatAttemptsSummary(draftScan.diagnostics.attempts) && (
+                <p className="text-[10.5px] font-mono-num text-amber-800">
+                  Riwayat model: {formatAttemptsSummary(draftScan.diagnostics.attempts)}
+                </p>
+              )}
+              {(draftScan.diagnostics.blurWarnings?.length ?? 0) > 0 && (
+                <div className="pt-1">
+                  <p className="font-bold text-[11px] text-amber-950">Peringatan Blur Server:</p>
+                  <ul className="list-disc pl-4 text-[11px] space-y-0.5">
+                    {draftScan.diagnostics.blurWarnings!.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {(draftScan.diagnostics.reviewItems?.length ?? 0) > 0 && (
+                <div className="pt-1">
+                  <p className="font-bold text-[11px] text-amber-950">Item Perlu Dicek ([CEK STRUK]):</p>
+                  <ul className="list-disc pl-4 text-[11px] font-mono-num space-y-0.5">
+                    {draftScan.diagnostics.reviewItems!.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {draftScan.rawText && (
+                <div className="pt-1 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsDraftTextOpen((prev) => !prev)}
+                    className="text-[11px] font-semibold text-amber-900 underline cursor-pointer"
+                  >
+                    {isDraftTextOpen
+                      ? 'Sembunyikan Teks Draft'
+                      : `Lihat Teks Draft (${draftScan.rawText.split('\n').length} baris)`}
+                  </button>
+                  {isDraftTextOpen && (
+                    <textarea
+                      readOnly
+                      rows={4}
+                      value={draftScan.rawText}
+                      className="w-full rounded-lg border border-amber-300 bg-white p-2 text-[11px] font-mono-num text-slate-800"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 pl-6">
             {photos.some((p) => !isPhotoScannedValid(p)) && (
@@ -1658,10 +2571,20 @@ export function SalesPhotoOcrPanel({
                     ocrMode === 'offline' ? {forceLocalOnce: true} : undefined,
                   )
                 }
-                className="h-7 px-2.5 rounded-lg bg-white hover:bg-red-100 border border-red-300 text-[11px] font-semibold text-red-900 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <RefreshCw className="w-3.5 h-3.5 text-red-700" />
+                <RefreshCw className="w-3.5 h-3.5 text-amber-700" />
                 <span>Scan Ulang</span>
+              </button>
+            )}
+            {photos.some((p) => !p.isPdf && p.mimeType !== 'application/pdf' && !isPhotoScannedValid(p)) && (
+              <button
+                type="button"
+                onClick={() => openQuickCropModal()}
+                className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Crop className="w-3.5 h-3.5 text-amber-700" />
+                <span>Potong Bagian Struk</span>
               </button>
             )}
             {ocrMode === 'online' && photos.some((p) => !isPhotoScannedValid(p)) && (
@@ -1673,25 +2596,142 @@ export function SalesPhotoOcrPanel({
                     {forceLocalOnce: true},
                   )
                 }
-                className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-900 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <ScanLine className="w-3.5 h-3.5 text-amber-700" />
                 <span>Coba OCR Lokal (Tesseract)</span>
               </button>
             )}
-            {(photos.length > 0 || ocrText.trim()) && (
+            {draftScan.rawText && (
               <button
                 type="button"
-                onClick={handleClearPhotos}
-                className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                onClick={() => {
+                  const nextText = draftScan.rawText;
+                  onOcrTextChange(nextText);
+                  setIsOcrTextOpen(false);
+                  setDraftScan(null);
+                  syncReceiptText(nextText);
+                  showSyncToast('✓ Teks Draft diterapkan secara manual');
+                }}
+                className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <Trash2 className="w-3.5 h-3.5 text-slate-500" />
-                <span>Reset</span>
+                <Check className="w-3.5 h-3.5 text-amber-700" />
+                <span>Terapkan Draft Manual</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setDraftScan(null)}
+              className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <X className="w-3.5 h-3.5 text-slate-500" />
+              <span>Tutup Draft</span>
+            </button>
           </div>
         </div>
       )}
+
+      {/* Error / Status Alert tepat di area foto + info model/attempt gagal + tombol potong cepat & OCR lokal */}
+      {(errorMsg || errorCount > 0) && !isBusy && !draftScan && (() => {
+        const activeFailDiag =
+          failedDiagnostics ??
+          photos.find((p) => p.status === 'error' && p.proxyDiagnostics)?.proxyDiagnostics ??
+          null;
+        const attemptSummary =
+          activeFailDiag?.failedAttemptSummary ||
+          formatAttemptsSummary(activeFailDiag?.attempts);
+        return (
+          <div
+            role="alert"
+            className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 space-y-2 text-xs leading-snug"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-600" />
+              <div className="flex-1 min-w-0 space-y-1">
+                <p className="break-words font-medium">
+                  {errorMsg ||
+                    photos.find((p) => p.status === 'error')?.error ||
+                    'Sebagian foto gagal dibaca. Potong bagian struk atau tekan "Scan Ulang".'}
+                </p>
+                {activeFailDiag && (
+                  <div className="rounded-lg bg-white/80 border border-red-200/80 px-2 py-1 text-[10.5px] font-mono-num text-red-900 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      {activeFailDiag.model && (
+                        <span>
+                          <strong>Model terakhir:</strong> {activeFailDiag.model}
+                        </span>
+                      )}
+                      {typeof activeFailDiag.httpStatus === 'number' && (
+                        <span>· HTTP {activeFailDiag.httpStatus}</span>
+                      )}
+                      {typeof activeFailDiag.payloadKb === 'number' && (
+                        <span>· {activeFailDiag.payloadKb} KB</span>
+                      )}
+                    </div>
+                    {attemptSummary && (
+                      <p className="text-[10px] text-red-800 break-words">
+                        Attempt gagal: {attemptSummary}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pl-6">
+              {photos.some((p) => !p.isPdf && p.mimeType !== 'application/pdf' && !isPhotoScannedValid(p)) && (
+                <button
+                  type="button"
+                  onClick={() => openQuickCropModal()}
+                  className="h-7 px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Crop className="w-3.5 h-3.5" />
+                  <span>Potong Bagian Struk &amp; Scan Ulang</span>
+                </button>
+              )}
+              {photos.some((p) => !isPhotoScannedValid(p)) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void runOcrBatch(
+                      photosRef.current.filter((p) => !isPhotoScannedValid(p)),
+                      ocrMode === 'offline' ? {forceLocalOnce: true} : undefined,
+                    )
+                  }
+                  className="h-7 px-2.5 rounded-lg bg-white hover:bg-red-100 border border-red-300 text-[11px] font-semibold text-red-900 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-red-700" />
+                  <span>Scan Ulang</span>
+                </button>
+              )}
+              {ocrMode === 'online' && photos.some((p) => !isPhotoScannedValid(p)) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void runOcrBatch(
+                      photosRef.current.filter((p) => !isPhotoScannedValid(p)),
+                      {forceLocalOnce: true},
+                    )
+                  }
+                  className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-900 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <ScanLine className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Coba OCR Lokal (Tesseract)</span>
+                </button>
+              )}
+              {(photos.length > 0 || ocrText.trim()) && (
+                <button
+                  type="button"
+                  onClick={handleClearPhotos}
+                  className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Preview Potongan Kertas Struk (jika mode offline mendeteksi potongan kertas) */}
       {(() => {
@@ -1941,6 +2981,50 @@ export function SalesPhotoOcrPanel({
             </ul>
           </div>
         )}
+
+        {/* Diagnostik server Code.gs (needsReview, blurWarnings, reviewItems, model, finishReason, attempts) saat hasil sukses namun perlu dicek */}
+        {lastScanDiagnostics &&
+          !lastScanDiagnostics.isDraft &&
+          (lastScanDiagnostics.needsReview ||
+            (lastScanDiagnostics.blurWarnings?.length ?? 0) > 0 ||
+            (lastScanDiagnostics.reviewItems?.length ?? 0) > 0) &&
+          !isBusy && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-1"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 font-bold">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>Catatan Kualitas OCR (Perlu Cek Ringkas):</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono-num text-amber-800">
+                  {lastScanDiagnostics.model && <span>{lastScanDiagnostics.model}</span>}
+                  {lastScanDiagnostics.finishReason && (
+                    <span>· {lastScanDiagnostics.finishReason}</span>
+                  )}
+                  {formatAttemptsSummary(lastScanDiagnostics.attempts) && (
+                    <span>· {formatAttemptsSummary(lastScanDiagnostics.attempts)}</span>
+                  )}
+                </div>
+              </div>
+              {(lastScanDiagnostics.blurWarnings?.length ?? 0) > 0 && (
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-900">
+                  {lastScanDiagnostics.blurWarnings!.map((w, idx) => (
+                    <li key={`bw-${idx}`}>{w}</li>
+                  ))}
+                </ul>
+              )}
+              {(lastScanDiagnostics.reviewItems?.length ?? 0) > 0 && (
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px] font-mono-num text-amber-900">
+                  {lastScanDiagnostics.reviewItems!.map((item, idx) => (
+                    <li key={`ri-${idx}`}>{item}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
         {/* Guard warning when suspicious OCR numbers were held from calculations without altering raw text */}
         {syncGuardWarnings.length > 0 && !isBusy && (
@@ -2260,6 +3344,287 @@ export function SalesPhotoOcrPanel({
           </div>
         )}
       </div>
+
+      {/* Modal Cepat Potong Bagian Struk sebelum Scan Ulang */}
+      {cropModalPhotoId && (() => {
+        const cropPhoto = photos.find((p) => p.id === cropModalPhotoId);
+        if (!cropPhoto || cropPhoto.isPdf || cropPhoto.mimeType === 'application/pdf') {
+          return null;
+        }
+        const safeRect = normalizeCropRect(cropRect);
+        const topPct = Math.round(safeRect.y * 100);
+        const bottomPct = Math.round((safeRect.y + safeRect.height) * 100);
+        const leftPct = Math.round(safeRect.x * 100);
+        const rightPct = Math.round((safeRect.x + safeRect.width) * 100);
+
+        const updateEdge = (edge: 'top' | 'bottom' | 'left' | 'right', valPct: number) => {
+          const v = Math.max(0, Math.min(100, valPct)) / 100;
+          setCropRect((prev) => {
+            const cur = normalizeCropRect(prev);
+            const curBottom = cur.y + cur.height;
+            const curRight = cur.x + cur.width;
+            if (edge === 'top') {
+              const nextY = Math.min(curBottom - 0.1, v);
+              return normalizeCropRect({
+                ...cur,
+                y: nextY,
+                height: curBottom - nextY,
+              });
+            }
+            if (edge === 'bottom') {
+              const nextBottom = Math.max(cur.y + 0.1, v);
+              return normalizeCropRect({
+                ...cur,
+                height: nextBottom - cur.y,
+              });
+            }
+            if (edge === 'left') {
+              const nextX = Math.min(curRight - 0.1, v);
+              return normalizeCropRect({
+                ...cur,
+                x: nextX,
+                width: curRight - nextX,
+              });
+            }
+            const nextRight = Math.max(cur.x + 0.1, v);
+            return normalizeCropRect({
+              ...cur,
+              width: nextRight - cur.x,
+            });
+          });
+        };
+
+        const handleCropPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+          const box = cropPreviewContainerRef.current?.getBoundingClientRect();
+          if (!box || box.width <= 0 || box.height <= 0) return;
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          const relX = Math.max(0, Math.min(1, (e.clientX - box.left) / box.width));
+          const relY = Math.max(0, Math.min(1, (e.clientY - box.top) / box.height));
+          cropDragStartRef.current = {startX: relX, startY: relY};
+        };
+
+        const handleCropPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+          const drag = cropDragStartRef.current;
+          const box = cropPreviewContainerRef.current?.getBoundingClientRect();
+          if (!drag || !box || box.width <= 0 || box.height <= 0) return;
+          const curX = Math.max(0, Math.min(1, (e.clientX - box.left) / box.width));
+          const curY = Math.max(0, Math.min(1, (e.clientY - box.top) / box.height));
+          const x = Math.min(drag.startX, curX);
+          const y = Math.min(drag.startY, curY);
+          const width = Math.abs(curX - drag.startX);
+          const height = Math.abs(curY - drag.startY);
+          if (width >= 0.06 && height >= 0.06) {
+            setCropRect(normalizeCropRect({x, y, width, height}));
+          }
+        };
+
+        const handleCropPointerUp = () => {
+          cropDragStartRef.current = null;
+        };
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Potong Bagian Struk"
+            className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-3"
+          >
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md max-h-[92vh] overflow-y-auto p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Crop className="w-4 h-4 text-red-600 shrink-0" />
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Potong Bagian Struk
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCropModalPhotoId(null)}
+                  disabled={isApplyingCrop}
+                  aria-label="Tutup editor potong foto"
+                  className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-[11px] text-slate-600 leading-snug">
+                Seret kotak pada foto atau pilih cepat bagian struk yang gagal/terpotong agar ukuran upload lebih ringan &amp; cepat terbaca.
+              </p>
+
+              {/* Preset cepat */}
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  {label: 'Penuh', rect: {x: 0, y: 0, width: 1, height: 1}},
+                  {label: '1/2 Atas', rect: {x: 0.02, y: 0, width: 0.96, height: 0.54}},
+                  {label: 'Tengah', rect: {x: 0.02, y: 0.22, width: 0.96, height: 0.56}},
+                  {label: '1/2 Bawah', rect: {x: 0.02, y: 0.46, width: 0.96, height: 0.54}},
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setCropRect(normalizeCropRect(preset.rect))}
+                    className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-red-50 hover:text-red-700 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Area preview interaktif */}
+              <div className="flex justify-center bg-slate-900 rounded-xl p-2 overflow-hidden">
+                <div
+                  ref={cropPreviewContainerRef}
+                  onPointerDown={handleCropPointerDown}
+                  onPointerMove={handleCropPointerMove}
+                  onPointerUp={handleCropPointerUp}
+                  onPointerCancel={handleCropPointerUp}
+                  className="relative inline-block select-none touch-none cursor-crosshair"
+                >
+                  <img
+                    src={cropPhoto.dataUrl}
+                    alt="Preview potong struk"
+                    draggable={false}
+                    className="max-h-[42vh] w-auto block pointer-events-none"
+                  />
+                  {/* Overlay area di luar crop */}
+                  <div
+                    className="absolute inset-x-0 top-0 bg-slate-950/60 pointer-events-none"
+                    style={{height: `${topPct}%`}}
+                  />
+                  <div
+                    className="absolute inset-x-0 bottom-0 bg-slate-950/60 pointer-events-none"
+                    style={{top: `${bottomPct}%`}}
+                  />
+                  <div
+                    className="absolute left-0 bg-slate-950/60 pointer-events-none"
+                    style={{
+                      top: `${topPct}%`,
+                      bottom: `${100 - bottomPct}%`,
+                      width: `${leftPct}%`,
+                    }}
+                  />
+                  <div
+                    className="absolute right-0 bg-slate-950/60 pointer-events-none"
+                    style={{
+                      top: `${topPct}%`,
+                      bottom: `${100 - bottomPct}%`,
+                      left: `${rightPct}%`,
+                    }}
+                  />
+                  {/* Bingkai area aktif */}
+                  <div
+                    className="absolute border-2 border-red-400 shadow-sm pointer-events-none"
+                    style={{
+                      left: `${leftPct}%`,
+                      top: `${topPct}%`,
+                      width: `${Math.max(4, rightPct - leftPct)}%`,
+                      height: `${Math.max(4, bottomPct - topPct)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* Penggeser batas halus untuk layar HP */}
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-slate-700">
+                <label className="space-y-0.5">
+                  <span className="flex justify-between font-medium">
+                    <span>Batas Atas</span>
+                    <span className="font-mono-num">{topPct}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={85}
+                    value={topPct}
+                    onChange={(e) => updateEdge('top', Number(e.target.value))}
+                    className="w-full accent-red-600"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="flex justify-between font-medium">
+                    <span>Batas Bawah</span>
+                    <span className="font-mono-num">{bottomPct}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={15}
+                    max={100}
+                    value={bottomPct}
+                    onChange={(e) => updateEdge('bottom', Number(e.target.value))}
+                    className="w-full accent-red-600"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="flex justify-between font-medium">
+                    <span>Batas Kiri</span>
+                    <span className="font-mono-num">{leftPct}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={85}
+                    value={leftPct}
+                    onChange={(e) => updateEdge('left', Number(e.target.value))}
+                    className="w-full accent-red-600"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="flex justify-between font-medium">
+                    <span>Batas Kanan</span>
+                    <span className="font-mono-num">{rightPct}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={15}
+                    max={100}
+                    value={rightPct}
+                    onChange={(e) => updateEdge('right', Number(e.target.value))}
+                    className="w-full accent-red-600"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCropModalPhotoId(null)}
+                  disabled={isApplyingCrop}
+                  className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void applyQuickCrop(false)}
+                  disabled={isApplyingCrop}
+                  className="h-9 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer disabled:opacity-50"
+                >
+                  Simpan Saja
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void applyQuickCrop(true)}
+                  disabled={isApplyingCrop}
+                  className="h-9 px-3.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isApplyingCrop ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Memotong...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Crop className="w-3.5 h-3.5" />
+                      <span>Potong &amp; Scan Ulang</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -182,3 +182,100 @@ test('offlineReceiptOcr: pisahkan 3 lembar struk di atas meja merah gelap & dete
   assert.equal(findStripSkewAngle(s1.w, s1.h, s1.bin, 8, 1), 0);
 });
 
+test('Pre-check ketajaman kanvas membedakan struk tajam, foto blur, kontras rendah, dan resolusi kecil', async () => {
+  const {analyzeCanvasSharpnessMetrics} = await import('../src/utils/salesOcrCanvas');
+
+  const w = 480;
+  const h = 480;
+  const sharpRgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      const isTextStroke =
+        y >= 60 &&
+        y <= 420 &&
+        y % 18 >= 0 &&
+        y % 18 <= 3 &&
+        x >= 60 &&
+        x <= 400 &&
+        x % 10 >= 0 &&
+        x % 10 <= 3;
+      const val = isTextStroke ? 22 : 242;
+      sharpRgba[idx] = val;
+      sharpRgba[idx + 1] = val;
+      sharpRgba[idx + 2] = val;
+      sharpRgba[idx + 3] = 255;
+    }
+  }
+
+  const sharpReport = analyzeCanvasSharpnessMetrics(sharpRgba, w, h, 960, 1280);
+  assert.equal(sharpReport.isBlurry, false);
+  assert.equal(sharpReport.isLowResolution, false);
+  assert.equal(sharpReport.isLowContrast, false);
+  assert.ok(sharpReport.sharpnessScore >= 50);
+  assert.equal(sharpReport.warnings.length, 0);
+
+  // Simulasikan foto buram dengan box blur radius 5 pada buffer tajam
+  const blurredRgba = new Uint8ClampedArray(w * h * 4);
+  const radius = 5;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      let count = 0;
+      for (let dy = -radius; dy <= radius; dy++) {
+        const ny = Math.max(0, Math.min(h - 1, y + dy));
+        for (let dx = -radius; dx <= radius; dx++) {
+          const nx = Math.max(0, Math.min(w - 1, x + dx));
+          sum += sharpRgba[(ny * w + nx) * 4];
+          count += 1;
+        }
+      }
+      const avg = Math.round(sum / count);
+      const idx = (y * w + x) * 4;
+      blurredRgba[idx] = avg;
+      blurredRgba[idx + 1] = avg;
+      blurredRgba[idx + 2] = avg;
+      blurredRgba[idx + 3] = 255;
+    }
+  }
+
+  const blurReport = analyzeCanvasSharpnessMetrics(blurredRgba, w, h, 960, 1280);
+  assert.equal(blurReport.isBlurry, true);
+  assert.ok(blurReport.sharpnessScore < sharpReport.sharpnessScore);
+  assert.ok(blurReport.warnings.length > 0);
+
+  // Simulasikan foto beresolusi kecil (< 400px) & kontras sangat rendah
+  const lowContrastRgba = new Uint8ClampedArray(240 * 240 * 4);
+  lowContrastRgba.fill(210);
+  const lowReport = analyzeCanvasSharpnessMetrics(lowContrastRgba, 240, 240, 240, 240);
+  assert.equal(lowReport.isLowResolution, true);
+  assert.equal(lowReport.isLowContrast, true);
+  assert.equal(lowReport.isBlurry, true);
+  assert.ok(lowReport.warnings.length >= 2);
+});
+
+test('Kompresi kanvas & utilitas crop: batasi sisi panjang tetap tajam tanpa upscale dan clamp area crop aman', async () => {
+  const {
+    computeSalesOcrCanvasDimensions,
+    normalizeCropRect,
+    SALES_OCR_MAX_LONG_EDGE,
+  } = await import('../src/utils/salesOcrCanvas');
+
+  const tall = computeSalesOcrCanvasDimensions(1200, 3600, 1000, 2200, 2_000_000, SALES_OCR_MAX_LONG_EDGE);
+  assert.ok(Math.max(tall.width, tall.height) <= SALES_OCR_MAX_LONG_EDGE);
+  assert.equal(tall.height, SALES_OCR_MAX_LONG_EDGE);
+  assert.equal(tall.width, 480);
+
+  const small = computeSalesOcrCanvasDimensions(640, 960, 1000, 2200, 2_000_000, SALES_OCR_MAX_LONG_EDGE);
+  assert.equal(small.width, 640);
+  assert.equal(small.height, 960);
+
+  const clampedTiny = normalizeCropRect({x: 0.98, y: -0.2, width: 0.01, height: 1.5});
+  assert.ok(clampedTiny.x <= 0.92);
+  assert.equal(clampedTiny.y, 0);
+  assert.ok(clampedTiny.width >= 0.08);
+  assert.ok(clampedTiny.x + clampedTiny.width <= 1);
+  assert.ok(clampedTiny.y + clampedTiny.height <= 1);
+});
+
+

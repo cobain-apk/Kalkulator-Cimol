@@ -224,6 +224,38 @@ export interface ParsedStockOpnameData {
   estimatedRoughOmset: number;
 }
 
+export interface OcrBlurCheckSummary {
+  isBlurry: boolean;
+  isLowResolution: boolean;
+  isLowContrast: boolean;
+  sharpnessScore: number;
+  laplacianVariance: number;
+  contrastSpread: number;
+  width: number;
+  height: number;
+  originalWidth: number;
+  originalHeight: number;
+  warnings: string[];
+  summary: string | null;
+}
+
+export interface OcrProxyDiagnostics {
+  ok: boolean;
+  httpStatus?: number;
+  model?: string;
+  finishReason?: string;
+  truncated?: boolean;
+  needsReview?: boolean;
+  blurWarnings?: string[];
+  reviewItems?: string[];
+  attempts?: Array<Record<string, unknown> | string> | number;
+  isDraft?: boolean;
+  draftReason?: string;
+  failedAttemptSummary?: string;
+  lastAttemptDurationMs?: number;
+  payloadKb?: number;
+}
+
 export interface OcrResult {
   rawText: string;
   subItems?: ReceiptSubItem[];
@@ -237,6 +269,7 @@ export interface OcrResult {
   soData?: ParsedStockOpnameData;
   soVsReceiptDiffs?: string[];
   notes: string;
+  proxyDiagnostics?: OcrProxyDiagnostics;
 }
 
 export interface PhotoScanItem {
@@ -251,6 +284,10 @@ export interface PhotoScanItem {
   ocrSource?: 'online' | 'offline';
   detectedStripCount?: number;
   stripPreviews?: string[];
+  blurCheck?: OcrBlurCheckSummary;
+  proxyDiagnostics?: OcrProxyDiagnostics;
+  draftRawText?: string;
+  isDraft?: boolean;
   result?: OcrResult;
   error?: string;
 }

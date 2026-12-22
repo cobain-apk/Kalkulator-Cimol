@@ -79,6 +79,7 @@ import {
   isOnlineGeminiEndpointAvailable,
   resolveApiUrl,
 } from './utils/apiConfig';
+import {getApiKeysPayload} from './utils/apiKeys';
 import type {
   ActiveSessionBackupData,
   AppView,
@@ -2080,24 +2081,42 @@ export default function App() {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({
+              endpoint: '/api/count-physical-stock',
               imageBase64: prepared.dataUrl,
               mimeType: prepared.mimeType,
+              apiKeys: getApiKeysPayload(),
             }),
           });
           const data = (await res.json().catch(() => null)) as
-            | (Partial<PhysicalPhotoCountResult> & {error?: string})
+            | (Partial<PhysicalPhotoCountResult> & {
+                ok?: boolean;
+                error?: string;
+                truncated?: boolean;
+                finishReason?: string;
+                data?: Partial<PhysicalPhotoCountResult> &
+                  Partial<Record<CimolCategoryKey | 'paperBag', number>>;
+              })
             | null;
           if (physicalScanEpochRef.current !== epoch) return;
-          if (!res.ok) {
+          if (!res.ok || data?.ok === false || data?.truncated === true) {
+            const failMsg =
+              data?.truncated === true
+                ? `Hasil hitung stok fisik terpotong (${data.finishReason || 'truncated'}) — data stok lama tetap dipertahankan.`
+                : data?.error || res.status;
             throw new Error(
               formatOcrServerError(
-                data?.error || res.status,
+                failMsg,
                 'Gagal menghitung stok fisik dari foto.',
                 targetUrl,
               ),
             );
           }
-          const detected = data?.detectedCounts ?? {};
+          const nestedData = data?.data;
+          const detected: Partial<Record<CimolCategoryKey | 'paperBag', number>> =
+            data?.detectedCounts ??
+            (nestedData && typeof nestedData === 'object'
+              ? nestedData.detectedCounts ?? nestedData
+              : {});
           for (const cat of CIMOL_CATEGORIES) {
             const count = detected[cat.key];
             if (typeof count === 'number' && Number.isFinite(count) && count >= 0) {

@@ -490,3 +490,165 @@ test('Bagian 2. Penjualan: Panduan multi-kolom dihapus & panel Hasil Teks foto a
   assert.match(panelSource, /Hasil Teks dari Foto \(Bisa Diedit\)/);
   assert.match(panelSource, /onClick=\{\(\)\s*=>\s*setIsOcrTextOpen\(\(prev\)\s*=>\s*!prev\)\}/);
 });
+
+test('Kontrak Code.gs: buildProxyFetchInit menormalkan images[] multi-foto + apiKeys & parser membaca seluruh field diagnostik termasuk HTTP 422 / truncated', async () => {
+  const {extractOcrDiagnosticMarkersFromText} = await import('../src/utils/apiConfig');
+  const gasUrl = 'https://script.google.com/macros/s/AKfycbTestFreshDeployment123/exec';
+
+  // 1. Payload multi-foto images[] + mimeType + apiKeys + endpoint
+  const multiInit = buildProxyFetchInit(gasUrl, '/api/ocr-sales', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      images: [
+        {imageBase64: 'data:image/jpeg;base64,fotoSatuBase64==', mimeType: 'image/jpeg'},
+        {imageBase64: 'data:image/png;base64,fotoDuaBase64=='},
+      ],
+      apiKeys: {geminiApiKey: 'test-key-1'},
+    }),
+  });
+  const multiBody = JSON.parse(String(multiInit.body)) as {
+    endpoint?: string;
+    mimeType?: string;
+    apiKeys?: {geminiApiKey?: string};
+    images?: Array<{imageBase64?: string; mimeType?: string}>;
+  };
+  assert.equal(multiBody.endpoint, '/api/ocr-sales');
+  assert.equal(multiBody.mimeType, 'image/jpeg');
+  assert.equal(multiBody.apiKeys?.geminiApiKey, 'test-key-1');
+  assert.equal(multiBody.images?.length, 2);
+  assert.equal(multiBody.images?.[0]?.imageBase64, 'fotoSatuBase64==');
+  assert.equal(multiBody.images?.[0]?.mimeType, 'image/jpeg');
+  assert.equal(multiBody.images?.[1]?.imageBase64, 'fotoDuaBase64==');
+  assert.equal(multiBody.images?.[1]?.mimeType, 'image/png');
+
+  // 2. Respons sukses Code.gs dengan needsReview, blurWarnings, reviewItems, finishReason, truncated=false, attempts
+  const parsedOk = extractTextFromGeminiProxyResponse({
+    ok: true,
+    model: 'gemini-3.5-flash-lite',
+    data: 'Category:Bundling\nDouble Ngeju 30.000 1 30.000\nBLUR_WARNING: Bagian bawah struk agak buram\n[CEK STRUK] Double Ngeju Menu 2',
+    needsReview: true,
+    blurWarnings: ['Bagian kanan atas sedikit silau'],
+    reviewItems: [{rawName: 'Double Ngeju Menu 2', reason: 'Angka kecil buram'}],
+    finishReason: 'STOP',
+    truncated: false,
+    attempts: [{model: 'gemini-3.5-flash-lite', status: 200}],
+  });
+  assert.equal(parsedOk.ok, true);
+  assert.equal(parsedOk.model, 'gemini-3.5-flash-lite');
+  assert.equal(parsedOk.needsReview, true);
+  assert.equal(parsedOk.finishReason, 'STOP');
+  assert.equal(parsedOk.truncated, false);
+  assert.deepEqual(parsedOk.blurWarnings, ['Bagian kanan atas sedikit silau']);
+  assert.deepEqual(parsedOk.reviewItems, ['Double Ngeju Menu 2 — Angka kecil buram']);
+  assert.equal(Array.isArray(parsedOk.attempts), true);
+
+  const textMarkers = extractOcrDiagnosticMarkersFromText(parsedOk.rawText ?? '');
+  assert.deepEqual(textMarkers.blurWarnings, ['Bagian bawah struk agak buram']);
+  assert.deepEqual(textMarkers.reviewItems, ['[CEK STRUK] Double Ngeju Menu 2']);
+
+  // 3. Respons HTTP 422 / truncated dari executeProxyFetch wajib mempertahankan rawText parsial + diagnostik tanpa membuang Draft
+  const normalized422 = await executeProxyFetch(
+    gasUrl,
+    '/api/ocr-sales',
+    {method: 'POST', body: JSON.stringify({imageBase64: 'abc'})},
+    async () =>
+      new Response(
+        JSON.stringify({
+          ok: false,
+          status: 422,
+          model: 'gemini-3.8-flash',
+          rawText: 'Category: Cimol Ayam\nCIMOL AYAM PORSI BESAR 22.000 1 22.000',
+          needsReview: true,
+          truncated: true,
+          finishReason: 'MAX_TOKENS',
+          blurWarnings: ['Terpotong di akhir struk'],
+          reviewItems: ['[CEK STRUK] Total item belum lengkap'],
+          attempts: [
+            {model: 'gemini-3.5-flash-lite', status: 429},
+            {model: 'gemini-3.8-flash', status: 422},
+          ],
+          error: 'Hasil OCR terpotong sebelum summary selesai.',
+        }),
+        {status: 200, headers: {'Content-Type': 'application/json'}},
+      ),
+  );
+  assert.equal(normalized422.status, 422);
+  const body422 = (await normalized422.json()) as Record<string, unknown>;
+  assert.equal(body422.ok, false);
+  assert.equal(body422.truncated, true);
+  assert.equal(body422.finishReason, 'MAX_TOKENS');
+  assert.equal(body422.needsReview, true);
+  assert.match(String(body422.rawText), /CIMOL AYAM PORSI BESAR/);
+  assert.deepEqual(body422.blurWarnings, ['Terpotong di akhir struk']);
+  assert.equal(Array.isArray(body422.attempts), true);
+
+  // 4. Pastikan panel OCR & App.tsx mengirim endpoint + apiKeys serta memiliki guard Draft (422/truncated)
+  const panelSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/SalesPhotoOcrPanel.tsx'),
+    'utf8',
+  );
+  const appSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/App.tsx'),
+    'utf8',
+  );
+  assert.match(panelSource, /endpoint:\s*'\/api\/ocr-sales'/);
+  assert.match(panelSource, /images:\s*entries\.map/);
+  assert.match(panelSource, /Draft · Tidak Disinkronkan/);
+  assert.match(panelSource, /if\s*\(diag\?\.isDraft\)/);
+  assert.match(appSource, /endpoint:\s*'\/api\/count-physical-stock'/);
+  assert.match(appSource, /apiKeys:\s*getApiKeysPayload\(\)/);
+});
+
+test('Timeout fetch per percobaan memakai AbortController (HTTP 408), info model/attempt gagal tampil, dan fitur potong cepat tersedia', async () => {
+  const {executeProxyFetchWithTimeout} = await import('../src/utils/apiConfig');
+  const gasUrl = 'https://script.google.com/macros/s/AKfycbTestFreshDeployment123/exec';
+
+  let sawAbort = false;
+  await assert.rejects(
+    () =>
+      executeProxyFetchWithTimeout(
+        gasUrl,
+        '/api/ocr-sales',
+        {method: 'POST', body: '{}'},
+        1000,
+        async (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              sawAbort = true;
+              const abortErr = new Error('Aborted');
+              abortErr.name = 'AbortError';
+              reject(abortErr);
+            });
+          }),
+      ),
+    (err: unknown) => {
+      assert(err instanceof Error);
+      assert.match(err.message, /HTTP 408/);
+      assert.match(err.message, /AKfycbTestFreshDeployment123\/exec/);
+      return true;
+    },
+  );
+  assert.equal(sawAbort, true);
+
+  const formatted408 = formatOcrServerError(
+    new Error(`Waktu permintaan ke endpoint ${gasUrl} habis (HTTP 408 Request Timeout).`),
+    'Gagal',
+    gasUrl,
+  );
+  assert.match(formatted408, /HTTP 408/);
+  assert.match(formatted408, /Potong bagian struk/i);
+  assert.match(formatted408, /Coba OCR Lokal \(Tesseract\)/);
+  assert.match(formatted408, /Data di layar tetap aman/);
+
+  const panelSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/SalesPhotoOcrPanel.tsx'),
+    'utf8',
+  );
+  assert.match(panelSource, /ONLINE_PER_ATTEMPT_TIMEOUT_MS\s*=\s*28_000/);
+  assert.match(panelSource, /executeProxyFetchWithTimeout/);
+  assert.match(panelSource, /compressSalesOcrImageForUpload/);
+  assert.match(panelSource, /Model terakhir:/);
+  assert.match(panelSource, /Attempt gagal:/);
+  assert.match(panelSource, /Potong Bagian Struk/);
+});
