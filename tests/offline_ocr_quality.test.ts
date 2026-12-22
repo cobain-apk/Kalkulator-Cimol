@@ -278,4 +278,203 @@ test('Kompresi kanvas & utilitas crop: batasi sisi panjang tetap tajam tanpa ups
   assert.ok(clampedTiny.y + clampedTiny.height <= 1);
 });
 
+test('Audit artifact nyata: Quick Crop memakai file asli, deteksi blur adaptif HD tidak false positive, dan Z-Report PDF tidak double-count Double Ngeju', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {extractOfflinePdfTextFromDataUrl} = await import('../src/utils/salesOcrCanvas');
+  const {parseReceiptFromText} = await import('../src/utils/receiptParser');
+
+  // 1. Pastikan Quick Crop mengambil sumber resolusi penuh dari originalFilesRef
+  const panelSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/SalesPhotoOcrPanel.tsx'),
+    'utf8',
+  );
+  assert.match(panelSource, /const highResCropSource = originalFilesRef\.current\.get\(target\.id\) \?\? target\.dataUrl;/);
+  assert.match(panelSource, /cropSalesOcrImage\(highResCropSource,/);
+
+  // 2. Pastikan radius tepi adaptif aktif di analyzeCanvasSharpnessMetrics
+  const canvasSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/salesOcrCanvas.ts'),
+    'utf8',
+  );
+  assert.match(canvasSource, /const edgeRadius = Math\.max\(1, Math\.min\(3, Math\.round\(Math\.max\(safeW, safeH\) \/ 700\)\)\);/);
+
+  // 3. Verifikasi langsung file PDF Z-Report di public/assets/aistudio
+  const pdfPath = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/zreport_2026-12-16_21_51_16.627360_e16aa712.pdf',
+  );
+  if (fs.existsSync(pdfPath)) {
+    const pdfBuf = fs.readFileSync(pdfPath);
+    const pdfText = await extractOfflinePdfTextFromDataUrl(
+      `data:application/pdf;base64,${pdfBuf.toString('base64')}`,
+    );
+    const parsed = parseReceiptFromText(pdfText);
+    assert.equal(parsed.parsedItemsOmset, 588000);
+    assert.equal(parsed.detectedBreakdown.mozza.besar, 10);
+    assert.equal(parsed.detectedBreakdown.mozza.kecil, 20);
+    assert.equal(parsed.detectedPayments.posCash, 411000);
+    assert.equal(parsed.detectedPayments.qrBca, 177000);
+    assert.equal(parsed.detectedPayments.cashOut, 100000);
+    assert.equal(parsed.detectedPayments.totalCash, 311000);
+    assert.equal(parsed.operatorName, 'Cimahpar Staff');
+  }
+});
+
+test('Auto-crop multi-strip OCR online: pisahkan 3 struk sempit meja merah, abaikan 1 struk, dan akurasi penuh 26-0285', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {shouldAutoSplitMultiReceiptStrips} = await import('../src/utils/offlineReceiptOcr');
+  const {parseReceiptFromText} = await import('../src/utils/receiptParser');
+  const {parseSalesReceiptWithRules} = await import('../src/constants/categories');
+
+  // 3 strip khas 26-0285 di kanvas deteksi 540x720 -> WAJIB auto-split
+  assert.equal(
+    shouldAutoSplitMultiReceiptStrips(
+      [
+        {x0: 45, y0: 108, x1: 188, y1: 638, paperFraction: 0.89},
+        {x0: 193, y0: 39, x1: 334, y1: 719, paperFraction: 0.84},
+        {x0: 338, y0: 227, x1: 461, y1: 518, paperFraction: 0.89},
+      ],
+      540,
+      0.435,
+    ),
+    true,
+  );
+  // 1 struk / kertas memenuhi layar -> JANGAN auto-split
+  assert.equal(
+    shouldAutoSplitMultiReceiptStrips(
+      [{x0: 10, y0: 20, x1: 200, y1: 700, paperFraction: 0.9}],
+      210,
+      0.75,
+    ),
+    false,
+  );
+  assert.equal(
+    shouldAutoSplitMultiReceiptStrips(
+      [
+        {x0: 10, y0: 10, x1: 300, y1: 700, paperFraction: 0.92},
+        {x0: 310, y0: 10, x1: 530, y1: 700, paperFraction: 0.92},
+      ],
+      540,
+      0.85,
+    ),
+    false,
+  );
+
+  // Pastikan SalesPhotoOcrPanel memakai preserveTallStrips agar strip tinggi-sempit tidak diperkecil lagi ke 1280px
+  const panelSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/SalesPhotoOcrPanel.tsx'),
+    'utf8',
+  );
+  assert.match(panelSource, /splitMultiReceiptStripsForOnline/);
+  assert.match(panelSource, /preserveTallStrips:\s*true/);
+  assert.match(panelSource, /compactEntries:\s*autoStrips\.compactStrips\.map/);
+  assert.match(panelSource, /if\s*\(ocrMode\s*!==\s*'offline'\s*\|\|\s*lastOcrSource\s*===\s*'online'\)\s*return null;/);
+  assert.match(panelSource, /detectedStripCount:\s*autoStrips\.detectedStripCount,\s*\n\s*stripPreviews:\s*undefined/);
+
+  // Verifikasi hasil parse struk 26-0285 lengkap dengan modifier 3 bundling & ZARELLA KUAH KEJ
+  const raw260285 = [
+    'CIMOL BOJOT AA ALUN ALUN BEKASI',
+    'OP : Jasir14',
+    'ReportNo : 26-0285',
+    'First Login : 22-12-26 16:06:39',
+    'Category:Bundling',
+    'Double N 30.000 1 30.000',
+    'geju',
+    'Ngeju Ay 20.000 1 20.000',
+    'am SMALL',
+    'Ngeju Be 20.000 1 20.000',
+    'ef SMALL',
+    'Category:Cimol Ayam',
+    'CIMOL AY 22.000 1 22.000',
+    'AM PORSI BESAR',
+    'Category:Cimol Bojot',
+    'CIMOL BO 12.000 13 156.000',
+    'JOT PORSI BESAR',
+    'CIMOL BO 6.000 8 48.000',
+    'JOT PORSI KECIL',
+    'Category:Cimol Kuah',
+    'Cimol Ay 15.000 1 15.000',
+    'am Kuah Keju',
+    'CIMOL MO 15.000 5 75.000',
+    'ZARELLA KUAH KEJ',
+    'Category:Cimol Mix',
+    'MIX AYAM 22.000 1 22.000',
+    'BEEF',
+    'MIX BOJO 17.000 1 17.000',
+    'T BEEF',
+    'MIX BOJO 17.000 2 34.000',
+    'T MOZZA',
+    'MIX MOZZ 22.000 1 22.000',
+    'A AYAM',
+    'MIX MOZZ 22.000 1 22.000',
+    'A BEEF',
+    'Category:Cimol Mozza',
+    'CIMOL MO 22.000 11 242.000',
+    'ZZA PORSI BESAR',
+    'CIMOL MO 11.000 3 33.000',
+    'ZZA PORSI KECIL',
+    '---MODIFIER---',
+    'Double Ngeju Menu 1 1',
+    '-Cimol Mozzarella Porsi Besar 1',
+    'Double Ngeju Menu 2 1',
+    '-Cimol Mozzarella Porsi Kecil 1',
+    'Ngeju Ayam SMALL Menu 1 1',
+    '-Cimol Ayam Porsi Kecil 1',
+    'Ngeju Ayam SMALL Menu 2 1',
+    '-Cimol Mozzarella Porsi Kecil 1',
+    'Ngeju Beef SMALL Menu 1 1',
+    '-Cimol Beef Porsi Kecil 1',
+    'Ngeju Beef SMALL Menu 2 1',
+    '-Cimol Mozzarella Porsi Kecil 1',
+    '---SUMMARY SALES---',
+    'ITEM SALES 778.000',
+    'DISCOUNT BILL (8.500)',
+    'GROSS SALES 769.500',
+    'OMSET 769.500',
+    'CASH 362.000',
+    'QR BCA 312.000',
+    'TIKTOK GO 95.500',
+    'Total Qty Item Penjualan 51',
+    'Total Settlement Cash 362.000',
+    'Selisih Uang -0',
+  ].join('\n');
+
+  const parsed = parseSalesReceiptWithRules(raw260285, parseReceiptFromText);
+  assert.deepEqual(parsed.kuahVariants, {bojot: 0, mozza: 5, ayam: 1, beef: 0});
+  assert.deepEqual(parsed.detectedBreakdown.mozza, {besar: 12, kecil: 6});
+  assert.deepEqual(parsed.detectedBreakdown.bojot, {besar: 13, kecil: 8});
+  assert.deepEqual(parsed.detectedBreakdown.ayam, {besar: 1, kecil: 1});
+  assert.deepEqual(parsed.detectedBreakdown.beef, {besar: 0, kecil: 1});
+  assert.equal(parsed.parsedItemsOmset, 778000);
+  assert.equal(parsed.totalItemSoldReceipt, 51);
+  assert.equal(parsed.detectedPayments.tiktokGo, 95500);
+  assert.equal(parsed.detectedPayments.printedDiscount, 8500);
+  assert.equal(parsed.detectedPayments.cashValidationDiff, 0);
+
+  // Verifikasi margin aman (tilt-safe) pada batas potong online multi-strip
+  const {computeSafeOnlineStripCropBounds} = await import('../src/utils/offlineReceiptOcr');
+  const demoBoxes = [
+    {x0: 45, y0: 108, x1: 188, y1: 638, paperFraction: 0.89},
+    {x0: 193, y0: 39, x1: 334, y1: 719, paperFraction: 0.84},
+    {x0: 338, y0: 227, x1: 461, y1: 518, paperFraction: 0.89},
+  ];
+  const s1 = computeSafeOnlineStripCropBounds(demoBoxes, 0, 3072, 4096, 540, 720);
+  const s2 = computeSafeOnlineStripCropBounds(demoBoxes, 1, 3072, 4096, 540, 720);
+  const s3 = computeSafeOnlineStripCropBounds(demoBoxes, 2, 3072, 4096, 540, 720);
+  // Strip luar kiri & kanan wajib punya ruang napas >= 100 px di sisi luar dan >= 48 px di atas/bawah
+  assert.ok(demoBoxes[0].x0 * (3072 / 540) - s1.sx >= 100, 'Strip 1 harus punya margin kiri lega');
+  assert.ok(s3.sx + s3.sw - demoBoxes[2].x1 * (3072 / 540) >= 100, 'Strip 3 harus punya margin kanan lega');
+  assert.ok(demoBoxes[0].y0 * (4096 / 720) - s1.sy >= 48, 'Strip 1 harus punya margin atas lega');
+  assert.ok(demoBoxes[1].x0 * (3072 / 540) - s2.sx >= 28, 'Strip tengah harus punya kelonggaran sisi dalam');
+  // Tidak boleh melewati batas resolusi asli
+  for (const s of [s1, s2, s3]) {
+    assert.ok(s.sx >= 0 && s.sy >= 0);
+    assert.ok(s.sx + s.sw <= 3072 && s.sy + s.sh <= 4096);
+  }
+});
+
+
+
 

@@ -44,8 +44,22 @@ declare global {
 }
 
 const DESKTOP_LAYOUT_WIDTH = 980;
-const HTML_TO_IMAGE_CDN_URL =
-  'https://cdnjs.cloudflare.com/ajax/libs/html-to-image/1.11.11/html-to-image.min.js';
+const HTML_TO_IMAGE_LOCAL_PATH = './vendor/html-to-image.min.js';
+
+function resolveLocalHtmlToImageUrl(): string {
+  try {
+    const base =
+      (typeof document !== 'undefined' && document.baseURI) ||
+      (typeof window !== 'undefined' && window.location?.href) ||
+      '';
+    if (base) {
+      return new URL(HTML_TO_IMAGE_LOCAL_PATH, base).href;
+    }
+  } catch {
+    // Fallback ke path relatif
+  }
+  return HTML_TO_IMAGE_LOCAL_PATH;
+}
 
 function pickNonEmptyField(...candidates: Array<string | undefined>): string {
   for (const val of candidates) {
@@ -133,10 +147,11 @@ async function ensureHtmlToImage(): Promise<HtmlToImageApi> {
     return window.htmlToImage;
   }
 
+  const localScriptUrl = resolveLocalHtmlToImageUrl();
   await new Promise<void>((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      `script[src="${HTML_TO_IMAGE_CDN_URL}"]`,
-    );
+    const existing =
+      document.querySelector<HTMLScriptElement>(`script[src="${HTML_TO_IMAGE_LOCAL_PATH}"]`) ||
+      document.querySelector<HTMLScriptElement>(`script[src="${localScriptUrl}"]`);
     if (existing) {
       if (typeof window.htmlToImage?.toJpeg === 'function') {
         resolve();
@@ -145,24 +160,22 @@ async function ensureHtmlToImage(): Promise<HtmlToImageApi> {
       existing.addEventListener('load', () => resolve(), {once: true});
       existing.addEventListener(
         'error',
-        () => reject(new Error('Gagal memuat library screenshot html-to-image.')),
+        () => reject(new Error('Gagal memuat library screenshot lokal html-to-image.')),
         {once: true},
       );
       return;
     }
 
     const script = document.createElement('script');
-    script.src = HTML_TO_IMAGE_CDN_URL;
-    script.crossOrigin = 'anonymous';
-    script.referrerPolicy = 'no-referrer';
+    script.src = localScriptUrl;
     script.onload = () => resolve();
     script.onerror = () =>
-      reject(new Error('Gagal memuat library screenshot html-to-image.'));
+      reject(new Error('Gagal memuat library screenshot lokal html-to-image.'));
     document.head.appendChild(script);
   });
 
   if (typeof window.htmlToImage?.toJpeg !== 'function') {
-    throw new Error('Library html-to-image tidak tersedia.');
+    throw new Error('Library lokal html-to-image tidak tersedia.');
   }
   return window.htmlToImage;
 }
@@ -445,10 +458,22 @@ export function StockOpnameSheet({
       const targetWidth = DESKTOP_LAYOUT_WIDTH;
       const targetHeight = targetElement.scrollHeight || targetElement.clientHeight;
 
+      const nav =
+        typeof navigator !== 'undefined'
+          ? (navigator as Navigator & {deviceMemory?: number; hardwareConcurrency?: number})
+          : undefined;
+      const isLowMemoryMobile =
+        (typeof nav?.deviceMemory === 'number' && nav.deviceMemory <= 3) ||
+        (typeof window !== 'undefined' &&
+          window.innerWidth <= 480 &&
+          typeof nav?.hardwareConcurrency === 'number' &&
+          nav.hardwareConcurrency <= 4);
+      const adaptivePixelRatio = isLowMemoryMobile ? 1.5 : 2;
+
       const htmlToImage = await ensureHtmlToImage();
       const jpegDataUrl = await htmlToImage.toJpeg(targetElement, {
         quality: 0.95,
-        pixelRatio: 2,
+        pixelRatio: adaptivePixelRatio,
         backgroundColor: '#f1f4f9',
         width: targetWidth,
         height: targetHeight,

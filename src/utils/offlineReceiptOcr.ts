@@ -18,8 +18,20 @@ export interface OfflineReceiptOcrOutput {
   averageConfidence: number;
 }
 
-const MAX_HIGHRES_DIM = 3200;
-const MAX_HIGHRES_PIXELS = 12_500_000;
+const MAX_HIGHRES_DIM = 2400;
+const MAX_HIGHRES_PIXELS = 6_000_000;
+const LOW_RAM_HIGHRES_DIM = 2000;
+const LOW_RAM_HIGHRES_PIXELS = 4_000_000;
+
+function getOfflineReceiptCanvasBudget(): {maxDim: number; maxPixels: number} {
+  if (typeof navigator !== 'undefined') {
+    const devMem = (navigator as Navigator & {deviceMemory?: number}).deviceMemory;
+    if (typeof devMem === 'number' && devMem <= 3) {
+      return {maxDim: LOW_RAM_HIGHRES_DIM, maxPixels: LOW_RAM_HIGHRES_PIXELS};
+    }
+  }
+  return {maxDim: MAX_HIGHRES_DIM, maxPixels: MAX_HIGHRES_PIXELS};
+}
 
 /**
  * Mengidentifikasi piksel kertas struk termal (netral / saturasi rendah) dan membuang
@@ -199,14 +211,18 @@ export function detectReceiptStripBoxes(
     const segH = bestY1 - bestY0 + 1;
     if (segH < minStripH) continue;
 
-    // Perlebar margin kiri/kanan sedikit (aman sampai setengah celah antar strip)
-    // agar sudut lembar miring (mis. digit 000 di kanan Strip 3) tidak terpotong.
+    // Perlebar margin kiri/kanan agar sudut lembar miring (mis. digit 000 di kanan Strip 3
+    // atau sisi kiri Strip 1) tidak terpotong; pada celah antar strip tetap aman tidak menabrak teks tetangga.
     const prevSeg = sIdx > 0 ? validSegs[sIdx - 1] : null;
     const nextSeg = sIdx + 1 < validSegs.length ? validSegs[sIdx + 1] : null;
-    const maxExpandLeft = prevSeg ? Math.floor((seg.x0 - prevSeg.x1) / 2) - 2 : Math.round(segW * 0.14);
-    const maxExpandRight = nextSeg ? Math.floor((nextSeg.x0 - seg.x1) / 2) - 2 : Math.round(segW * 0.14);
-    const expandLeft = Math.max(0, Math.min(Math.round(segW * 0.12), maxExpandLeft));
-    const expandRight = Math.max(0, Math.min(Math.round(segW * 0.14), maxExpandRight));
+    const maxExpandLeft = prevSeg
+      ? Math.max(0, Math.floor((seg.x0 - prevSeg.x1) / 2))
+      : Math.round(segW * 0.2);
+    const maxExpandRight = nextSeg
+      ? Math.max(0, Math.floor((nextSeg.x0 - seg.x1) / 2))
+      : Math.round(segW * 0.2);
+    const expandLeft = Math.max(0, Math.min(Math.round(segW * 0.16), maxExpandLeft));
+    const expandRight = Math.max(0, Math.min(Math.round(segW * 0.18), maxExpandRight));
     const x0 = Math.max(0, seg.x0 - expandLeft);
     const x1 = Math.min(w - 1, seg.x1 + expandRight);
 
@@ -219,7 +235,7 @@ export function detectReceiptStripBoxes(
     const paperFraction = paperInBox / (segW * segH);
     if (paperFraction < 0.35) continue;
 
-    const padY = Math.max(6, Math.round(segH * 0.015));
+    const padY = Math.max(8, Math.round(segH * 0.025));
     boxes.push({
       x0,
       y0: Math.max(0, bestY0 - padY),
@@ -620,20 +636,21 @@ export async function runHighResOfflineReceiptOcr(
   const srcW = Math.max(1, img.naturalWidth || img.width);
   const srcH = Math.max(1, img.naturalHeight || img.height);
 
+  const {maxDim, maxPixels} = getOfflineReceiptCanvasBudget();
   let targetW = srcW;
   let targetH = srcH;
-  if (targetW > MAX_HIGHRES_DIM) {
-    const r = MAX_HIGHRES_DIM / targetW;
-    targetW = MAX_HIGHRES_DIM;
+  if (targetW > maxDim) {
+    const r = maxDim / targetW;
+    targetW = maxDim;
     targetH = Math.max(1, Math.round(targetH * r));
   }
-  if (targetH > MAX_HIGHRES_DIM) {
-    const r = MAX_HIGHRES_DIM / targetH;
-    targetH = MAX_HIGHRES_DIM;
+  if (targetH > maxDim) {
+    const r = maxDim / targetH;
+    targetH = maxDim;
     targetW = Math.max(1, Math.round(targetW * r));
   }
-  if (targetW * targetH > MAX_HIGHRES_PIXELS) {
-    const r = Math.sqrt(MAX_HIGHRES_PIXELS / (targetW * targetH));
+  if (targetW * targetH > maxPixels) {
+    const r = Math.sqrt(maxPixels / (targetW * targetH));
     targetW = Math.max(1, Math.round(targetW * r));
     targetH = Math.max(1, Math.round(targetH * r));
   }
@@ -746,3 +763,313 @@ export async function runHighResOfflineReceiptOcr(
     averageConfidence,
   };
 }
+
+export interface OnlineAutoStripResult {
+  dataUrl: string;
+  mimeType: 'image/jpeg';
+  fileName: string;
+  width: number;
+  height: number;
+  estimatedBytes: number;
+  previewDataUrl: string;
+}
+
+export interface OnlineAutoStripBundle {
+  primaryStrips: OnlineAutoStripResult[];
+  compactStrips: OnlineAutoStripResult[];
+  detectedStripCount: number;
+  paperRatio: number;
+}
+
+export function shouldAutoSplitMultiReceiptStrips(
+  boxes: StripBox[],
+  detWidth: number,
+  paperRatio: number,
+): boolean {
+  if (detWidth <= 0 || boxes.length < 2 || boxes.length > 4) return false;
+  if (paperRatio < 0.15 || paperRatio > 0.78) return false;
+  const allWellFilled = boxes.every((b) => b.paperFraction >= 0.65 && b.x1 > b.x0 && b.y1 > b.y0);
+  if (!allWellFilled) return false;
+  const avgWidthFrac =
+    boxes.reduce((sum, b) => sum + (b.x1 - b.x0) / detWidth, 0) / boxes.length;
+  return avgWidthFrac < 0.52;
+}
+
+/**
+ * Menghitung batas potong aman (tilt-safe) pada resolusi asli untuk OCR online:
+ * - Sisi luar (tanpa tetangga): ruang napas lega (~16% lebar strip, 60–160 px) agar sudut
+ *   struk miring maupun tepi bergerigi tidak pernah terpotong.
+ * - Sisi dalam (bersebelahan strip lain): beri kelonggaran aman (~6% lebar strip) melewati
+ *   titik tengah celah agar huruf/angka tepi strip miring tetap utuh (Gemini Vision kebal
+ *   terhadap sedikit pinggiran strip sebelah, namun gagal jika digit tepi terpotong).
+ * - Atas/bawah: ruang napas ~6% tinggi strip (48–140 px) agar header & baris "-0" tetap aman.
+ */
+export function computeSafeOnlineStripCropBounds(
+  boxes: StripBox[],
+  index: number,
+  origW: number,
+  origH: number,
+  detW: number,
+  detH: number,
+): {sx: number; sy: number; sw: number; sh: number} {
+  const b = boxes[index];
+  const invScaleX = origW / Math.max(1, detW);
+  const invScaleY = origH / Math.max(1, detH);
+
+  const rawLeft = b.x0 * invScaleX;
+  const rawRight = b.x1 * invScaleX;
+  const rawTop = b.y0 * invScaleY;
+  const rawBottom = b.y1 * invScaleY;
+  const stripOrigW = Math.max(2, rawRight - rawLeft);
+  const stripOrigH = Math.max(2, rawBottom - rawTop);
+
+  const hasLeftNeighbor = index > 0;
+  const hasRightNeighbor = index < boxes.length - 1;
+
+  const outerPadX = Math.max(60, Math.min(160, Math.round(stripOrigW * 0.16)));
+  const innerPadX = Math.max(28, Math.min(72, Math.round(stripOrigW * 0.06)));
+  const padY = Math.max(48, Math.min(140, Math.round(stripOrigH * 0.055)));
+
+  const leftPad = hasLeftNeighbor ? innerPadX : outerPadX;
+  const rightPad = hasRightNeighbor ? innerPadX : outerPadX;
+
+  const sx = Math.max(0, Math.floor(rawLeft - leftPad));
+  const sy = Math.max(0, Math.floor(rawTop - padY));
+  const ex = Math.min(origW, Math.ceil(rawRight + rightPad));
+  const ey = Math.min(origH, Math.ceil(rawBottom + padY));
+
+  return {
+    sx,
+    sy,
+    sw: Math.max(2, ex - sx),
+    sh: Math.max(2, ey - sy),
+  };
+}
+
+function estimateDataUrlBytesLocal(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  return Math.floor((b64.length * 3) / 4);
+}
+
+function loadDrawableFromSource(source: File | Blob | string): Promise<{
+  img: HTMLImageElement;
+  cleanup: () => void;
+}> {
+  return new Promise((resolve, reject) => {
+    let revokeUrl: string | null = null;
+    const img = new Image();
+    img.onload = () => {
+      resolve({
+        img,
+        cleanup: () => {
+          img.src = '';
+          if (revokeUrl) URL.revokeObjectURL(revokeUrl);
+        },
+      });
+    };
+    img.onerror = () => {
+      if (revokeUrl) URL.revokeObjectURL(revokeUrl);
+      reject(new Error('Gagal memuat gambar untuk auto-crop multi-strip.'));
+    };
+    if (typeof source === 'string') {
+      img.src = source;
+    } else {
+      revokeUrl = URL.createObjectURL(source);
+      img.src = revokeUrl;
+    }
+  });
+}
+
+function exportStripJpegWithinBudget(
+  canvas: HTMLCanvasElement,
+  initialQuality: number,
+  maxBytes: number,
+): {dataUrl: string; estimatedBytes: number} {
+  let quality = initialQuality;
+  let dataUrl = canvas.toDataURL('image/jpeg', quality);
+  let bytes = estimateDataUrlBytesLocal(dataUrl);
+  while (bytes > maxBytes && quality > 0.58) {
+    quality = Math.max(0.58, Math.round((quality - 0.08) * 100) / 100);
+    dataUrl = canvas.toDataURL('image/jpeg', quality);
+    bytes = estimateDataUrlBytesLocal(dataUrl);
+  }
+  return {dataUrl, estimatedBytes: bytes};
+}
+
+/**
+ * Memisahkan otomatis 2–4 lembar struk termal yang difoto berdampingan di atas meja
+ * berwarna/gelap menggunakan kanvas deteksi ringan (maks. 720px, ~1,5 MB RGBA),
+ * lalu me-render tiap lembar dari gambar asli dengan lebar tajam tanpa background meja
+ * agar OCR online (images[]) membaca angka kecil & modifier jauh lebih akurat.
+ * Mengembalikan null bila foto hanya berisi 1 struk / bukan multi-strip.
+ */
+export async function splitMultiReceiptStripsForOnline(
+  source: File | Blob | string,
+  options: {
+    fileName?: string;
+    detectMaxLongEdge?: number;
+    maxStripWidth?: number;
+    maxStripHeight?: number;
+    maxBytesPerStrip?: number;
+    compactMaxStripWidth?: number;
+    compactMaxStripHeight?: number;
+    compactMaxBytesPerStrip?: number;
+  } = {},
+): Promise<OnlineAutoStripBundle | null> {
+  if (typeof document === 'undefined') return null;
+
+  const {
+    fileName = 'receipt.jpg',
+    detectMaxLongEdge = 720,
+    maxStripWidth = 720,
+    maxStripHeight = 2200,
+    maxBytesPerStrip = 135_000,
+    compactMaxStripWidth = 580,
+    compactMaxStripHeight = 1760,
+    compactMaxBytesPerStrip = 90_000,
+  } = options;
+
+  let loaded: {img: HTMLImageElement; cleanup: () => void} | null = null;
+  const detectCanvas = document.createElement('canvas');
+
+  try {
+    loaded = await loadDrawableFromSource(source);
+    const origW = Math.max(1, loaded.img.naturalWidth || loaded.img.width);
+    const origH = Math.max(1, loaded.img.naturalHeight || loaded.img.height);
+    if (origW < 600 || origH < 400) return null;
+
+    const detScale = Math.min(1, detectMaxLongEdge / Math.max(origW, origH));
+    const detW = Math.max(32, Math.round(origW * detScale));
+    const detH = Math.max(32, Math.round(origH * detScale));
+    detectCanvas.width = detW;
+    detectCanvas.height = detH;
+    const detCtx = detectCanvas.getContext('2d');
+    if (!detCtx) return null;
+    detCtx.fillStyle = '#FFFFFF';
+    detCtx.fillRect(0, 0, detW, detH);
+    detCtx.drawImage(loaded.img, 0, 0, detW, detH);
+
+    const {data: rgba} = detCtx.getImageData(0, 0, detW, detH);
+    const {isPaper, paperRatio} = classifyReceiptPaperMask(rgba, detW, detH);
+    const boxes = detectReceiptStripBoxes(isPaper, detW, detH);
+    if (!shouldAutoSplitMultiReceiptStrips(boxes, detW, paperRatio)) {
+      return null;
+    }
+
+    // Bebaskan buffer kanvas deteksi sebelum mulai memotong strip resolusi penuh
+    detectCanvas.width = 0;
+    detectCanvas.height = 0;
+
+    const baseName = fileName.replace(/\.[a-z0-9]+$/i, '') || 'receipt';
+
+    const primaryStrips: OnlineAutoStripResult[] = [];
+    const compactStrips: OnlineAutoStripResult[] = [];
+
+    const renderStrip = (
+      sx: number,
+      sy: number,
+      sw: number,
+      sh: number,
+      targetMaxW: number,
+      targetMaxH: number,
+      targetMaxBytes: number,
+      quality: number,
+      stripIdx: number,
+      includePreview: boolean,
+    ): OnlineAutoStripResult | null => {
+      const ratio = Math.min(1, targetMaxW / sw, targetMaxH / sh);
+      const outW = Math.max(1, Math.round(sw * ratio));
+      const outH = Math.max(1, Math.round(sh * ratio));
+      const sCanvas = document.createElement('canvas');
+      sCanvas.width = outW;
+      sCanvas.height = outH;
+      try {
+        const sCtx = sCanvas.getContext('2d');
+        if (!sCtx) return null;
+        sCtx.imageSmoothingEnabled = true;
+        sCtx.imageSmoothingQuality = 'high';
+        sCtx.fillStyle = '#FFFFFF';
+        sCtx.fillRect(0, 0, outW, outH);
+        const supportsCssFilter = typeof sCtx.filter === 'string';
+        if (supportsCssFilter) {
+          sCtx.filter = 'contrast(1.12) brightness(1.02)';
+        }
+        sCtx.drawImage(loaded!.img, sx, sy, sw, sh, 0, 0, outW, outH);
+        if (supportsCssFilter) {
+          sCtx.filter = 'none';
+        }
+        const exported = exportStripJpegWithinBudget(sCanvas, quality, targetMaxBytes);
+        const previewDataUrl = includePreview ? makePreviewDataUrl(sCanvas, 260) : '';
+        return {
+          dataUrl: exported.dataUrl,
+          mimeType: 'image/jpeg',
+          fileName: `${baseName}-strip-${stripIdx}.jpg`,
+          width: outW,
+          height: outH,
+          estimatedBytes: exported.estimatedBytes,
+          previewDataUrl,
+        };
+      } finally {
+        sCanvas.width = 0;
+        sCanvas.height = 0;
+      }
+    };
+
+    for (let i = 0; i < boxes.length; i++) {
+      const {sx, sy, sw, sh} = computeSafeOnlineStripCropBounds(
+        boxes,
+        i,
+        origW,
+        origH,
+        detW,
+        detH,
+      );
+
+      const primary = renderStrip(
+        sx,
+        sy,
+        sw,
+        sh,
+        maxStripWidth,
+        maxStripHeight,
+        maxBytesPerStrip,
+        0.82,
+        i + 1,
+        true,
+      );
+      const compact = renderStrip(
+        sx,
+        sy,
+        sw,
+        sh,
+        compactMaxStripWidth,
+        compactMaxStripHeight,
+        compactMaxBytesPerStrip,
+        0.74,
+        i + 1,
+        false,
+      );
+      if (!primary || !compact) return null;
+      primaryStrips.push(primary);
+      compactStrips.push(compact);
+    }
+
+    return {
+      primaryStrips,
+      compactStrips,
+      detectedStripCount: primaryStrips.length,
+      paperRatio,
+    };
+  } catch {
+    return null;
+  } finally {
+    detectCanvas.width = 0;
+    detectCanvas.height = 0;
+    if (loaded) {
+      loaded.cleanup();
+      loaded = null;
+    }
+  }
+}
+

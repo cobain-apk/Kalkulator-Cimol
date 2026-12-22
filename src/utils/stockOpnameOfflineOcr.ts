@@ -35,8 +35,8 @@ interface VisualRow {
   text: string;
 }
 
-const MAX_CANVAS_PIXELS = 16_000_000;
-const MAX_CANVAS_DIM = 8192;
+const MAX_CANVAS_PIXELS = 6_000_000;
+const MAX_CANVAS_DIM = 3200;
 
 function clampCanvasDimensions(
   desiredW: number,

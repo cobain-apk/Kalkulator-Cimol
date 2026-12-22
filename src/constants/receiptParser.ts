@@ -398,6 +398,13 @@ export function extractOperatorNameFromText(text: string): string | null {
       const val = m[1].trim();
       return /^jas[i1l]r\s*14$/i.test(val) ? 'Jasir14' : val;
     }
+    const manajerMatch = /^\s*manajer\s+([A-Za-z][A-Za-z0-9_.\s-]{1,28}?)\s*$/i.exec(raw);
+    if (manajerMatch) {
+      const val = manajerMatch[1].replace(/\s+/g, ' ').trim();
+      if (val && !/^(?:waktu|saldo|cash|rekap|total)\b/i.test(val)) {
+        return val;
+      }
+    }
   }
   if (/\bjas[i1l]r\s*14\b/i.test(text)) {
     return 'Jasir14';
@@ -3465,22 +3472,28 @@ export function parseReceiptFromText(text: string): ParsedReceiptTextResult {
         breakdown.bundlingOmset = (breakdown.bundlingOmset ?? 0) + normTotal;
       }
       const bundlingParts = extractDynamicBundlingParts(modifierSource, qty, displayName);
+      const hasZreportPilihanChoices =
+        bundlingParts.length === 0 &&
+        /\brekap\s+modifier\b/i.test(text) &&
+        /\(pilihan\)\s*cimol\b/i.test(text);
       const effectiveParts: DynamicBundlingPart[] =
         bundlingParts.length > 0
           ? bundlingParts
-          : isExplicitBeef
-            ? [
-                {category: 'beef', size: 'kecil', qty},
-                {category: 'mozza', size: 'kecil', qty},
-              ]
-            : isExplicitAyam
+          : hasZreportPilihanChoices && !isExplicitBeef && !isExplicitAyam
+            ? []
+            : isExplicitBeef
               ? [
-                  {category: 'ayam', size: 'kecil', qty},
+                  {category: 'beef', size: 'kecil', qty},
                   {category: 'mozza', size: 'kecil', qty},
                 ]
-              : [
-                  {category: 'mozza', size: 'besar', qty},
-                ];
+              : isExplicitAyam
+                ? [
+                    {category: 'ayam', size: 'kecil', qty},
+                    {category: 'mozza', size: 'kecil', qty},
+                  ]
+                : [
+                    {category: 'mozza', size: 'besar', qty},
+                  ];
       if (!breakdown.bundlingBreakdown) {
         breakdown.bundlingBreakdown = {};
       }

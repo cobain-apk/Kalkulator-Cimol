@@ -12,14 +12,7 @@ const APP_SHELL_PATHS = [
   './pwa-512x512.png',
   './pwa-maskable-512x512.png',
   './apple-touch-icon.png',
-  './tesseract/eng.traineddata.gz',
-  './tesseract/worker.min.js',
-  './tesseract/tesseract-core.wasm.js',
-  './tesseract/tesseract-core-lstm.wasm.js',
-  './tesseract/tesseract-core-simd.wasm.js',
-  './tesseract/tesseract-core-simd-lstm.wasm.js',
-  './tesseract/tesseract-core-relaxedsimd.wasm.js',
-  './tesseract/tesseract-core-relaxedsimd-lstm.wasm.js',
+  './vendor/html-to-image.min.js',
 ];
 
 const STATIC_EXT_RE =
@@ -133,6 +126,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('/assets/') ||
     isSrcAsset ||
     url.pathname.includes('/tesseract/') ||
+    url.pathname.includes('/vendor/') ||
     (!isUnbundledSrcCode && STATIC_EXT_RE.test(url.pathname));
 
   if (isStaticAsset) {

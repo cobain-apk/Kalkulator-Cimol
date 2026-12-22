@@ -161,12 +161,14 @@ export function analyzeCanvasSharpnessMetrics(
     return 0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2];
   };
 
-  const padX = safeW >= 40 ? Math.floor(safeW * 0.05) : 1;
-  const padY = safeH >= 40 ? Math.floor(safeH * 0.05) : 1;
-  const xStart = Math.max(1, padX);
-  const xEnd = Math.min(safeW - 2, safeW - 1 - padX);
-  const yStart = Math.max(1, padY);
-  const yEnd = Math.min(safeH - 2, safeH - 1 - padY);
+  // Radius tepi adaptif terhadap resolusi agar stroke huruf 3-6px pada foto HD tidak terbaca blur palsu
+  const edgeRadius = Math.max(1, Math.min(3, Math.round(Math.max(safeW, safeH) / 700)));
+  const padX = Math.max(edgeRadius + 1, safeW >= 40 ? Math.floor(safeW * 0.05) : 1);
+  const padY = Math.max(edgeRadius + 1, safeH >= 40 ? Math.floor(safeH * 0.05) : 1);
+  const xStart = Math.max(edgeRadius, padX);
+  const xEnd = Math.min(safeW - 1 - edgeRadius, safeW - 1 - padX);
+  const yStart = Math.max(edgeRadius, padY);
+  const yEnd = Math.min(safeH - 1 - edgeRadius, safeH - 1 - padY);
 
   const spanW = Math.max(1, xEnd - xStart + 1);
   const spanH = Math.max(1, yEnd - yStart + 1);
@@ -188,10 +190,10 @@ export function analyzeCanvasSharpnessMetrics(
       const c = lumAt(x, y);
       hist[Math.max(0, Math.min(255, Math.round(c)))] += 1;
 
-      const left = lumAt(x - 1, y);
-      const right = lumAt(x + 1, y);
-      const top = lumAt(x, y - 1);
-      const bottom = lumAt(x, y + 1);
+      const left = lumAt(x - edgeRadius, y);
+      const right = lumAt(x + edgeRadius, y);
+      const top = lumAt(x, y - edgeRadius);
+      const bottom = lumAt(x, y + edgeRadius);
 
       const lap = Math.abs(4 * c - left - right - top - bottom);
       const grad = Math.max(Math.abs(right - left), Math.abs(bottom - top));

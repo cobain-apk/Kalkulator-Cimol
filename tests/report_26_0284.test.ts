@@ -272,11 +272,19 @@ test('26-0284 multi-foto: dedup, bersih noise UI, kolom terpisah, typo MO77A/spa
   assert.ok(modIssue.reason.includes('rincian Menu 1/2 di MODIFIER'));
   assert.ok(!/hilang total/i.test(modIssue.reason));
 
-  // Pastikan card warning di App.tsx tidak menampilkan centang hijau saat ada catatan missing_modifier
+  // Pastikan card validasi terpadu di SalesPhotoOcrPanel.tsx tidak menampilkan centang hijau saat ada catatan missing_modifier
+  // dan blok validasi ganda di bawah Paper Bag pada App.tsx sudah dihapus
   const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
-  assert.ok(appSrc.includes('hasMissingModifierNote'));
-  assert.ok(/hasItemWarning\s*=\s*[\s\S]*?hasMissingModifierNote/.test(appSrc));
-  assert.ok(appSrc.includes('Catatan komposisi bundling (Menu 1/2 di MODIFIER belum terbaca):'));
+  const panelSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/SalesPhotoOcrPanel.tsx'),
+    'utf8',
+  );
+  assert.ok(panelSrc.includes('hasMissingModifierNote'));
+  assert.ok(/hasAnyWarning\s*=\s*[\s\S]*?hasMissingModifierNote/.test(panelSrc));
+  assert.ok(panelSrc.includes('Catatan komposisi bundling (Menu 1/2 di MODIFIER belum terbaca):'));
+  assert.ok(appSrc.includes('liveSummary={{'));
+  assert.ok(!appSrc.includes('Cek Item — Stok:'));
+  assert.ok(!appSrc.includes('Cek Pembayaran:'));
 });
 
 test('26-0284 dengan blok MODIFIER lengkap: Menu 1/2 identik tidak ter-dedup & warning bundling hilang', () => {

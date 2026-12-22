@@ -652,3 +652,57 @@ test('Timeout fetch per percobaan memakai AbortController (HTTP 408), info model
   assert.match(panelSource, /Attempt gagal:/);
   assert.match(panelSource, /Potong Bagian Struk/);
 });
+
+test('Seluruh canvas termasuk ekspor JPG Stock Opname memakai aset lokal offline tanpa CDN luar', () => {
+  const localVendorPath = path.resolve(process.cwd(), 'public/vendor/html-to-image.min.js');
+  assert.equal(fs.existsSync(localVendorPath), true);
+  assert.ok(fs.statSync(localVendorPath).size > 5_000);
+
+  const indexSource = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+  const swSource = fs.readFileSync(path.resolve(process.cwd(), 'public/sw.js'), 'utf8');
+  const soSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/StockOpnameSheet.tsx'),
+    'utf8',
+  );
+
+  assert.doesNotMatch(indexSource, /cdnjs\.cloudflare\.com/i);
+  assert.doesNotMatch(soSource, /cdnjs\.cloudflare\.com/i);
+  assert.match(indexSource, /\.\/vendor\/html-to-image\.min\.js/);
+  assert.match(soSource, /\.\/vendor\/html-to-image\.min\.js/);
+  assert.match(swSource, /\.\/vendor\/html-to-image\.min\.js/);
+});
+
+test('SW precache ringan tanpa 6 core Tesseract sekaligus, caching on-demand tetap aktif, dan batas memori canvas aman untuk HP RAM kecil', () => {
+  const swSource = fs.readFileSync(path.resolve(process.cwd(), 'public/sw.js'), 'utf8');
+  const appShellMatch = swSource.match(/const APP_SHELL_PATHS = \[([\s\S]*?)\];/);
+  assert.ok(appShellMatch, 'APP_SHELL_PATHS harus ditemukan di public/sw.js');
+  const appShellBlock = appShellMatch[1];
+
+  // Tidak mem-precache seluruh core Tesseract (~28 MB) saat instalasi awal
+  assert.doesNotMatch(appShellBlock, /tesseract-core|eng\.traineddata\.gz|worker\.min\.js/);
+  assert.match(appShellBlock, /\.\/vendor\/html-to-image\.min\.js/);
+  // Caching on-demand Cache-First untuk /tesseract/ tetap aktif
+  assert.match(swSource, /url\.pathname\.includes\('\/tesseract\/'\)/);
+
+  const receiptOcrSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/offlineReceiptOcr.ts'),
+    'utf8',
+  );
+  assert.match(receiptOcrSource, /const MAX_HIGHRES_DIM = 2400;/);
+  assert.match(receiptOcrSource, /const MAX_HIGHRES_PIXELS = 6_000_000;/);
+  assert.match(receiptOcrSource, /getOfflineReceiptCanvasBudget/);
+
+  const soOcrSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/stockOpnameOfflineOcr.ts'),
+    'utf8',
+  );
+  assert.match(soOcrSource, /const MAX_CANVAS_PIXELS = 6_000_000;/);
+  assert.match(soOcrSource, /const MAX_CANVAS_DIM = 3200;/);
+
+  const soSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/StockOpnameSheet.tsx'),
+    'utf8',
+  );
+  assert.match(soSource, /adaptivePixelRatio = isLowMemoryMobile \? 1\.5 : 2;/);
+});
+

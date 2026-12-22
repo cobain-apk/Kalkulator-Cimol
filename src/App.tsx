@@ -117,6 +117,10 @@ import {HistoryView} from './components/HistoryView';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {StockOpnameSheet, getSoDraftStorageKey} from './components/StockOpnameSheet';
 import {buildDefaultSoRows, syncRecordWithSoData, toLocalIsoDate} from './constants/stockOpname';
+import {
+  evaluateSaveToHistoryRisks,
+  shouldConfirmOcrOverwrite,
+} from './utils/sessionSafetyGuards';
 
 const STORAGE_DRAFT_KEY = 'hitung_cimol_draft_v1';
 const STORAGE_HISTORY_KEY = 'hitung_cimol_history_v1';
@@ -754,6 +758,72 @@ export default function App() {
   );
   const soMountedBaselineRef = useRef<string | null>(null);
   const [soExitModalOpen, setSoExitModalOpen] = useState(false);
+
+  type ParsedOcrSyncPayload = {
+    subItems: ReceiptSubItem[];
+    parsedItemsOmset: number;
+    totalItemSoldReceipt?: number | null;
+    detectedBreakdown: SalesByCategory;
+    kuahVariants: KuahVariantsCount;
+    mixSales: MixSalesCount;
+    detectedPayments?: DetectedPayments;
+    receiptDate?: string | null;
+    stockOpnameDate?: string | null;
+    outletName?: string | null;
+    operatorName?: string | null;
+    headerMeta?: ReceiptHeaderMeta;
+    hasDretailData: boolean;
+    soData?: ParsedStockOpnameData;
+    soVsReceiptDiffs?: string[];
+    allowResetOnEmpty?: boolean;
+  };
+  type OcrUndoSnapshot = {
+    summaryLabel: string;
+    baseOldStock: CategoryStock;
+    addedNewStock: CategoryStock;
+    availableStock: CategoryStock;
+    manualAvailable: Record<CimolCategoryKey, boolean>;
+    paperBagBaseOld: number;
+    paperBagAddedNew: number;
+    paperBagUsed: number;
+    paperBagAvailable: number;
+    manualPaperBagUsed: boolean;
+    manualPaperBagAvailable: boolean;
+    kuahPackagingBaseOld: Record<KuahPackagingKey, number>;
+    kuahPackagingAddedNew: Record<KuahPackagingKey, number>;
+    kuahPackagingAvailable: Record<KuahPackagingKey, number>;
+    manualKuahPackagingAvailable: Record<KuahPackagingKey, boolean>;
+    salesBreakdown: SalesByCategory;
+    kuahVariants: KuahVariantsCount;
+    mixSales: MixSalesCount;
+    ocrRecon: {
+      receiptQty: number | null;
+      parsedItemsOmset: number;
+      itemSalesReceipt: number;
+      subItems: ReceiptSubItem[];
+    };
+    ocrText: string;
+    paymentSummary: SalesPaymentSummary;
+    receiptDate: string | null;
+    stockOpnameDate: string | null;
+    outletName: string;
+    operatorName: string;
+    shiftTimeRange: string;
+    reportNo: string;
+  };
+  const [lastOcrUndoSnapshot, setLastOcrUndoSnapshot] = useState<OcrUndoSnapshot | null>(null);
+  const [pendingOcrSync, setPendingOcrSync] = useState<{
+    parsed: ParsedOcrSyncPayload;
+    reasons: string[];
+    overwritesStock: boolean;
+  } | null>(null);
+  const [pendingSaveConfirm, setPendingSaveConfirm] = useState<{
+    action:
+      | {kind: 'history'; label: string; navigateToHistory: boolean}
+      | {kind: 'stock-opname'};
+    warnings: string[];
+    hasDuplicate: boolean;
+  } | null>(null);
 
   const [saveFeedbackToast, setSaveFeedbackToast] = useState<string | null>(null);
   const saveToastTimerRef = useRef<number | null>(null);
@@ -1441,25 +1511,95 @@ export default function App() {
   };
 
   // Sync only when OCR completes or user clicks "Sinkronisasi" (never on keystroke)
-  const handleSyncParsedReceipt = (parsed: {
-    subItems: ReceiptSubItem[];
-    parsedItemsOmset: number;
-    totalItemSoldReceipt?: number | null;
-    detectedBreakdown: SalesByCategory;
-    kuahVariants: KuahVariantsCount;
-    mixSales: MixSalesCount;
-    detectedPayments?: DetectedPayments;
-    receiptDate?: string | null;
-    stockOpnameDate?: string | null;
-    outletName?: string | null;
-    operatorName?: string | null;
-    headerMeta?: ReceiptHeaderMeta;
-    hasDretailData: boolean;
-    soData?: ParsedStockOpnameData;
-    soVsReceiptDiffs?: string[];
-    allowResetOnEmpty?: boolean;
-  }) => {
+  const captureOcrUndoSnapshot = (): OcrUndoSnapshot => ({
+    summaryLabel: [
+      reportNo.trim() ? `Laporan ${reportNo.trim()}` : null,
+      outletName.trim() || null,
+      salesRecon.totalAllPortions > 0 ? `${salesRecon.totalAllPortions} porsi` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'Sesi Sebelumnya',
+    baseOldStock: {...baseOldStock},
+    addedNewStock: {...addedNewStock},
+    availableStock: {...availableStock},
+    manualAvailable: {...manualAvailable},
+    paperBagBaseOld,
+    paperBagAddedNew,
+    paperBagUsed,
+    paperBagAvailable,
+    manualPaperBagUsed,
+    manualPaperBagAvailable,
+    kuahPackagingBaseOld: {...kuahPackagingBaseOld},
+    kuahPackagingAddedNew: {...kuahPackagingAddedNew},
+    kuahPackagingAvailable: {...kuahPackagingAvailable},
+    manualKuahPackagingAvailable: {...manualKuahPackagingAvailable},
+    salesBreakdown: {
+      bojot: {...salesBreakdown.bojot},
+      mozza: {...salesBreakdown.mozza},
+      ayam: {...salesBreakdown.ayam},
+      beef: {...salesBreakdown.beef},
+      kuah: salesBreakdown.kuah,
+      frozen: salesBreakdown.frozen,
+      airMineral: salesBreakdown.airMineral,
+      bundlingNgejuBeef: salesBreakdown.bundlingNgejuBeef ?? 0,
+      bundlingOmset: salesBreakdown.bundlingOmset ?? 0,
+      bundlingBreakdown: salesBreakdown.bundlingBreakdown,
+    },
+    kuahVariants: {...kuahVariants},
+    mixSales: normalizeMixSales(mixSales),
+    ocrRecon: {
+      ...ocrRecon,
+      subItems: [...ocrRecon.subItems],
+    },
+    ocrText,
+    paymentSummary: {...paymentSummary},
+    receiptDate,
+    stockOpnameDate,
+    outletName,
+    operatorName,
+    shiftTimeRange,
+    reportNo,
+  });
+
+  const handleUndoLastOcr = () => {
+    if (!lastOcrUndoSnapshot) return;
+    const snap = lastOcrUndoSnapshot;
+    setBaseOldStock(snap.baseOldStock);
+    setAddedNewStock(snap.addedNewStock);
+    setAvailableStock(snap.availableStock);
+    setManualAvailable(snap.manualAvailable);
+    setPaperBagBaseOld(snap.paperBagBaseOld);
+    setPaperBagAddedNew(snap.paperBagAddedNew);
+    setPaperBagUsed(snap.paperBagUsed);
+    setPaperBagAvailable(snap.paperBagAvailable);
+    setManualPaperBagUsed(snap.manualPaperBagUsed);
+    setManualPaperBagAvailable(snap.manualPaperBagAvailable);
+    setKuahPackagingBaseOld(snap.kuahPackagingBaseOld);
+    setKuahPackagingAddedNew(snap.kuahPackagingAddedNew);
+    setKuahPackagingAvailable(snap.kuahPackagingAvailable);
+    setManualKuahPackagingAvailable(snap.manualKuahPackagingAvailable);
+    setSalesBreakdown(snap.salesBreakdown);
+    setKuahVariants(snap.kuahVariants);
+    setMixSales(snap.mixSales);
+    setOcrRecon(snap.ocrRecon);
+    ocrTextRef.current = snap.ocrText;
+    setOcrText(snap.ocrText);
+    setPaymentSummary(snap.paymentSummary);
+    setReceiptDate(snap.receiptDate);
+    setStockOpnameDate(snap.stockOpnameDate);
+    setOutletName(snap.outletName);
+    setOperatorName(snap.operatorName);
+    setShiftTimeRange(snap.shiftTimeRange);
+    setReportNo(snap.reportNo);
+    setLastOcrUndoSnapshot(null);
+    showSaveFeedbackToast('✓ Hasil OCR dibatalkan — data sesi sebelumnya dipulihkan.');
+  };
+
+  const applyParsedReceipt = (parsed: ParsedOcrSyncPayload) => {
     const allowResetOnEmpty = Boolean(parsed.allowResetOnEmpty);
+    if (!allowResetOnEmpty && (salesRecon.totalAllPortions > 0 || paymentMetrics.netOmset > 0 || ocrText.trim().length > 0)) {
+      setLastOcrUndoSnapshot(captureOcrUndoSnapshot());
+    }
     const soData = parsed.soData;
     if (soData?.detected) {
       setBaseOldStock((prev) => {
@@ -1798,6 +1938,43 @@ export default function App() {
           : prev,
       );
     }
+  };
+
+  const handleSyncParsedReceipt = (parsed: ParsedOcrSyncPayload) => {
+    const hasExistingStock =
+      Object.values(oldStock).some((v) => v > 0) ||
+      Object.values(effectiveAvailableStock).some((v) => v > 0) ||
+      paperBagOld > 0;
+    const check = shouldConfirmOcrOverwrite(
+      {
+        hasExistingSales: salesRecon.totalAllPortions > 0 || paymentMetrics.netOmset > 0,
+        hasExistingStock,
+        hasExistingOcrText: ocrText.trim().length > 0,
+        reportNo,
+        receiptDate,
+        outletName,
+      },
+      {
+        allowResetOnEmpty: parsed.allowResetOnEmpty,
+        hasSoData: Boolean(parsed.soData?.detected),
+        hasIncomingSales:
+          parsed.subItems.length > 0 ||
+          Boolean(parsed.detectedPayments && hasAnyDetectedPayment(parsed.detectedPayments)),
+        reportNo: parsed.headerMeta?.reportNo ?? null,
+        receiptDate:
+          parsed.receiptDate || parsed.headerMeta?.rawIsoDate || parsed.stockOpnameDate || null,
+        outletName: parsed.headerMeta?.fullOutletName || parsed.outletName || null,
+      },
+    );
+    if (check.needsConfirm) {
+      setPendingOcrSync({
+        parsed,
+        reasons: check.reasons,
+        overwritesStock: check.overwritesStock,
+      });
+      return;
+    }
+    applyParsedReceipt(parsed);
   };
 
   const handleUpdateAvailableStock = useCallback((key: CimolCategoryKey, value: number) => {
@@ -2584,9 +2761,90 @@ export default function App() {
     showSaveFeedbackToast('✓ Data Stock Opname berhasil disimpan ke Riwayat!');
   };
 
+  const computeCurrentSaveRisks = () => {
+    let savedOutletFallback = '';
+    try {
+      savedOutletFallback = localStorage.getItem(STORAGE_SAVED_OUTLET_KEY)?.trim() || '';
+    } catch {
+      // Ignore storage errors
+    }
+    const resolvedOutlet = formatSoBranchName(outletName || savedOutletFallback) || '';
+    const priorityFromOcr = resolveSettlementPriorityDate(ocrTextRef.current);
+    const ocrFallbackDate =
+      priorityFromOcr ||
+      (ocrTextRef.current.trim() ? extractReceiptDateFromText(ocrTextRef.current) : null);
+    const resolvedSoDate =
+      ocrFallbackDate || receiptDate || stockOpnameDate || toLocalIsoDate(new Date().toISOString());
+    const parsedMenuQty = ocrRecon.subItems.reduce((sum, it) => sum + it.qty, 0);
+    const hasBundlingSubItem = ocrRecon.subItems.some((it) => it.category === 'bundling');
+    const qtyMismatch =
+      ocrRecon.receiptQty !== null &&
+      ocrRecon.receiptQty !== salesRecon.totalAllPortions &&
+      !(hasBundlingSubItem && parsedMenuQty === ocrRecon.receiptQty);
+    const effectiveCheckOmset =
+      ocrRecon.parsedItemsOmset > 0 ? ocrRecon.parsedItemsOmset : calculatedOmset;
+    const itemSalesMismatch =
+      ocrRecon.itemSalesReceipt > 0 &&
+      ((calculatedOmset > 0 && calculatedOmset !== ocrRecon.itemSalesReceipt) ||
+        (ocrRecon.parsedItemsOmset > 0 &&
+          ocrRecon.parsedItemsOmset !== ocrRecon.itemSalesReceipt));
+    const itemSalesDelta =
+      ocrRecon.itemSalesReceipt > 0
+        ? Math.abs(ocrRecon.itemSalesReceipt - effectiveCheckOmset)
+        : 0;
+    const posCashMethod = paymentMetrics.netOmset - paymentMetrics.totalNonTunai;
+    const paymentTargetOmset =
+      paymentMetrics.netOmset > 0 ? paymentMetrics.netOmset : paymentMetrics.grossSales;
+    const totalMethodPaymentSum =
+      posCashMethod + paymentMetrics.qrBca + paymentMetrics.tiktokGoNet + paymentMetrics.gofood;
+    const hasPaymentMethods =
+      paymentMetrics.netOmset > 0 &&
+      (paymentMetrics.qrBca > 0 ||
+        paymentMetrics.tiktokGoNet > 0 ||
+        paymentMetrics.gofood > 0 ||
+        paymentMetrics.expectedCash > 0 ||
+        (paymentSummary.cashOut ?? 0) > 0 ||
+        (paymentSummary.cashIn ?? 0) > 0);
+    const paymentMatch =
+      hasPaymentMethods && paymentTargetOmset > 0
+        ? totalMethodPaymentSum === paymentTargetOmset
+        : null;
+    const bagManualMismatch =
+      manualPaperBagUsed && effectivePaperBagUsed !== salesRecon.paperBagAuto;
+
+    return evaluateSaveToHistoryRisks({
+      existingRecords: records,
+      reportNo,
+      soDate: resolvedSoDate,
+      outletName: resolvedOutlet,
+      totalOmset: activeTotalOmset,
+      qtyMismatch,
+      inputPortions: salesRecon.totalAllPortions,
+      receiptQty: ocrRecon.receiptQty,
+      itemSalesMismatch,
+      itemSalesDelta,
+      paymentMatch,
+      paymentDelta: paymentTargetOmset > 0 ? Math.abs(totalMethodPaymentSum - paymentTargetOmset) : 0,
+      internalStockDiff: salesRecon.internalStockDiff,
+      bagManualMismatch,
+      effectivePaperBagUsed,
+      paperBagAuto: salesRecon.paperBagAuto,
+      formatRupiahFn: formatRupiah,
+    });
+  };
+
   const requestSaveRecord = (label: string, navigateToHistory = true) => {
     const nowMs = Date.now();
     if (nowMs - lastSaveActionAtRef.current < 700) return;
+    const risk = computeCurrentSaveRisks();
+    if (risk.warnings.length > 0) {
+      setPendingSaveConfirm({
+        action: {kind: 'history', label, navigateToHistory},
+        warnings: risk.warnings,
+        hasDuplicate: risk.hasDuplicate,
+      });
+      return;
+    }
     lastSaveActionAtRef.current = nowMs;
     handleSaveRecord(label);
     if (navigateToHistory) {
@@ -2647,6 +2905,9 @@ export default function App() {
     setSelectedSoRecordId(null);
     setActiveSessionRecordId(null);
     sessionEditedSinceLinkRef.current = false;
+    setLastOcrUndoSnapshot(null);
+    setPendingOcrSync(null);
+    setPendingSaveConfirm(null);
     setOcrMode('online');
     setActiveView('old-stock');
   };
@@ -2691,7 +2952,7 @@ export default function App() {
     setActiveView('stock-opname');
   };
 
-  const handleSaveAndOpenStockOpname = () => {
+  const executeSaveAndOpenStockOpname = () => {
     const nowMs = Date.now();
     if (nowMs - lastSaveActionAtRef.current < 700) return;
     lastSaveActionAtRef.current = nowMs;
@@ -2793,6 +3054,19 @@ export default function App() {
     setSoSyncVersion((v) => v + 1);
     setSoReturnView(activeView);
     setActiveView('stock-opname');
+  };
+
+  const handleSaveAndOpenStockOpname = () => {
+    const risk = computeCurrentSaveRisks();
+    if (risk.warnings.length > 0) {
+      setPendingSaveConfirm({
+        action: {kind: 'stock-opname'},
+        warnings: risk.warnings,
+        hasDuplicate: risk.hasDuplicate,
+      });
+      return;
+    }
+    executeSaveAndOpenStockOpname();
   };
 
   const selectedSoRecord = useMemo(
@@ -3308,31 +3582,165 @@ export default function App() {
               {/* TAB 2: PENJUALAN */}
               {activeView === 'sales' && (
                 <>
-                  <SalesPhotoOcrPanel
-                    ocrText={ocrText}
-                    onOcrTextChange={(nextText) => {
-                      ocrTextRef.current = nextText;
-                      setOcrText(nextText);
-                      if (!nextText.trim()) {
-                        setPaymentSummary((prev) =>
-                          prev.fromOcr ? {...EMPTY_PAYMENT_SUMMARY} : prev,
-                        );
-                        setReceiptDate(null);
-                        setStockOpnameDate(null);
-                        setOutletName('');
-                        setShiftTimeRange('');
-                        setReportNo('');
-                      }
-                    }}
-                    onSyncParsedReceipt={handleSyncParsedReceipt}
-                    photos={salesPhotos}
-                    onPhotosChange={setSalesPhotos}
-                    onOfflineOcrBlocked={triggerOfflineOcrToast}
-                    ocrMode={ocrMode}
-                    savedOutletName={outletName}
-                    receiptDate={receiptDate}
-                    onQuickAddKuah={handleQuickAddKuah}
-                  />
+                  {lastOcrUndoSnapshot && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950"
+                    >
+                      <span className="font-medium leading-snug">
+                        Hasil OCR baru diterapkan (Draft sesi diperbarui). Salah struk?
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleUndoLastOcr}
+                          className="h-7 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Batalkan OCR</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLastOcrUndoSnapshot(null)}
+                          className="h-7 px-2 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-[11px] font-semibold cursor-pointer"
+                        >
+                          Tutup
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {(() => {
+                    const hasExplicitKuahOrBowlKeyword = /\b(?:kuah|ku4h|bowl)\b/i.test(
+                      ocrText || '',
+                    );
+                    const parsedMenuQty = ocrRecon.subItems.reduce(
+                      (sum, it) => sum + it.qty,
+                      0,
+                    );
+                    const hasBundlingSubItem = ocrRecon.subItems.some(
+                      (it) => it.category === 'bundling',
+                    );
+                    const qtyMismatch =
+                      ocrRecon.receiptQty !== null &&
+                      ocrRecon.receiptQty !== salesRecon.totalAllPortions &&
+                      !(hasBundlingSubItem && parsedMenuQty === ocrRecon.receiptQty);
+                    const itemSalesMismatch =
+                      ocrRecon.itemSalesReceipt > 0 &&
+                      ((calculatedOmset > 0 && calculatedOmset !== ocrRecon.itemSalesReceipt) ||
+                        (ocrRecon.parsedItemsOmset > 0 &&
+                          ocrRecon.parsedItemsOmset !== ocrRecon.itemSalesReceipt));
+                    const bagManualMismatch =
+                      manualPaperBagUsed && effectivePaperBagUsed !== salesRecon.paperBagAuto;
+                    const ocrIssues =
+                      itemSalesMismatch || qtyMismatch || ocrText.trim()
+                        ? detectTruncatedOrMissingOcrItems(
+                            ocrText,
+                            ocrRecon.subItems,
+                            kuahVariants,
+                            ocrRecon.itemSalesReceipt,
+                            ocrRecon.parsedItemsOmset > 0
+                              ? ocrRecon.parsedItemsOmset
+                              : calculatedOmset,
+                            ocrRecon.receiptQty,
+                          )
+                        : [];
+                    const actionIssues = ocrIssues.filter(
+                      (x) =>
+                        x.kind === 'missing_modifier' ||
+                        ((itemSalesMismatch || qtyMismatch) &&
+                          ((x.kind === 'missing_kuah' && hasExplicitKuahOrBowlKeyword) ||
+                            x.kind === 'deficit_summary' ||
+                            x.kind === 'truncated_name' ||
+                            x.kind === 'unparsed_line')),
+                    );
+                    const hasPaymentMethods =
+                      paymentMetrics.netOmset > 0 &&
+                      (paymentMetrics.qrBca > 0 ||
+                        paymentMetrics.tiktokGoNet > 0 ||
+                        paymentMetrics.gofood > 0 ||
+                        paymentMetrics.expectedCash > 0 ||
+                        (paymentSummary.cashOut ?? 0) > 0 ||
+                        (paymentSummary.cashIn ?? 0) > 0);
+                    const posCashMethod =
+                      paymentMetrics.netOmset - paymentMetrics.totalNonTunai;
+                    const paymentTargetOmset =
+                      paymentMetrics.netOmset > 0
+                        ? paymentMetrics.netOmset
+                        : paymentMetrics.grossSales;
+                    const totalMethodPaymentSum =
+                      posCashMethod +
+                      paymentMetrics.qrBca +
+                      paymentMetrics.tiktokGoNet +
+                      paymentMetrics.gofood;
+                    const paymentMatch =
+                      paymentTargetOmset > 0 && totalMethodPaymentSum === paymentTargetOmset;
+
+                    return (
+                      <SalesPhotoOcrPanel
+                        ocrText={ocrText}
+                        onOcrTextChange={(nextText) => {
+                          ocrTextRef.current = nextText;
+                          setOcrText(nextText);
+                          if (!nextText.trim()) {
+                            setPaymentSummary((prev) =>
+                              prev.fromOcr ? {...EMPTY_PAYMENT_SUMMARY} : prev,
+                            );
+                            setReceiptDate(null);
+                            setStockOpnameDate(null);
+                            setOutletName('');
+                            setShiftTimeRange('');
+                            setReportNo('');
+                          }
+                        }}
+                        onSyncParsedReceipt={handleSyncParsedReceipt}
+                        photos={salesPhotos}
+                        onPhotosChange={setSalesPhotos}
+                        onOfflineOcrBlocked={triggerOfflineOcrToast}
+                        ocrMode={ocrMode}
+                        savedOutletName={outletName}
+                        receiptDate={receiptDate}
+                        onQuickAddKuah={handleQuickAddKuah}
+                        liveSummary={{
+                          regStock: salesRecon.regStock,
+                          mixStock: salesRecon.mixStock,
+                          mixPortions: salesRecon.mixPortions,
+                          kuahStock: salesRecon.kuahStock,
+                          totalCimolStock: salesRecon.totalCimolStock,
+                          totalCimolPortions: salesRecon.totalCimolPortions,
+                          totalAllPortions: salesRecon.totalAllPortions,
+                          regPortions: salesRecon.regPortions,
+                          paperBagAuto: salesRecon.paperBagAuto,
+                          paperBowlAuto: salesRecon.paperBowlAuto,
+                          effectivePaperBagUsed,
+                          manualPaperBagUsed,
+                          internalStockDiff: salesRecon.internalStockDiff,
+                          calculatedOmset,
+                          parsedItemsOmset: ocrRecon.parsedItemsOmset,
+                          itemSalesReceipt: ocrRecon.itemSalesReceipt,
+                          receiptQty: ocrRecon.receiptQty,
+                          qtyMismatch,
+                          itemSalesMismatch,
+                          bagManualMismatch,
+                          hasExplicitKuahOrBowlKeyword,
+                          actionIssues,
+                          hasPaymentMethods,
+                          posCashMethod,
+                          qrBca: paymentMetrics.qrBca,
+                          tiktokGoNet: paymentMetrics.tiktokGoNet,
+                          gofood: paymentMetrics.gofood,
+                          discountBill: paymentSummary.tiktokGoDiscount ?? 0,
+                          cashOut: paymentSummary.cashOut ?? 0,
+                          cashOutNote: paymentSummary.cashOutNote,
+                          cashIn: paymentSummary.cashIn ?? 0,
+                          expectedCash: paymentMetrics.expectedCash,
+                          totalMethodPaymentSum,
+                          paymentTargetOmset,
+                          paymentMatch,
+                        }}
+                      />
+                    );
+                  })()}
 
                   <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-5 space-y-3">
                     <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
@@ -3420,273 +3828,6 @@ export default function App() {
                         actionButton={paperBagActionButton}
                       />
                     </div>
-
-                    {(() => {
-                      const hasExplicitKuahOrBowlKeyword = /\b(?:kuah|ku4h|bowl)\b/i.test(
-                        ocrText || '',
-                      );
-                      const parsedMenuQty = ocrRecon.subItems.reduce(
-                        (sum, it) => sum + it.qty,
-                        0,
-                      );
-                      const hasBundlingSubItem = ocrRecon.subItems.some(
-                        (it) => it.category === 'bundling',
-                      );
-                      const qtyMismatch =
-                        ocrRecon.receiptQty !== null &&
-                        ocrRecon.receiptQty !== salesRecon.totalAllPortions &&
-                        !(hasBundlingSubItem && parsedMenuQty === ocrRecon.receiptQty);
-                      const itemSalesMismatch =
-                        ocrRecon.itemSalesReceipt > 0 &&
-                        ((calculatedOmset > 0 && calculatedOmset !== ocrRecon.itemSalesReceipt) ||
-                          (ocrRecon.parsedItemsOmset > 0 &&
-                            ocrRecon.parsedItemsOmset !== ocrRecon.itemSalesReceipt));
-                      const bagManualMismatch =
-                        manualPaperBagUsed && effectivePaperBagUsed !== salesRecon.paperBagAuto;
-                      const ocrIssues =
-                        itemSalesMismatch || qtyMismatch || ocrText.trim()
-                          ? detectTruncatedOrMissingOcrItems(
-                              ocrText,
-                              ocrRecon.subItems,
-                              kuahVariants,
-                              ocrRecon.itemSalesReceipt,
-                              ocrRecon.parsedItemsOmset > 0
-                                ? ocrRecon.parsedItemsOmset
-                                : calculatedOmset,
-                              ocrRecon.receiptQty,
-                            )
-                          : [];
-                      const actionIssues = ocrIssues.filter(
-                        (x) =>
-                          x.kind === 'missing_modifier' ||
-                          ((itemSalesMismatch || qtyMismatch) &&
-                            ((x.kind === 'missing_kuah' && hasExplicitKuahOrBowlKeyword) ||
-                              x.kind === 'deficit_summary' ||
-                              x.kind === 'truncated_name' ||
-                              x.kind === 'unparsed_line')),
-                      );
-                      const hasPaymentMethods =
-                        paymentMetrics.netOmset > 0 &&
-                        (paymentMetrics.qrBca > 0 ||
-                          paymentMetrics.tiktokGoNet > 0 ||
-                          paymentMetrics.gofood > 0 ||
-                          paymentMetrics.expectedCash > 0 ||
-                          (paymentSummary.cashOut ?? 0) > 0 ||
-                          (paymentSummary.cashIn ?? 0) > 0);
-                      const posCashMethod =
-                        paymentMetrics.netOmset - paymentMetrics.totalNonTunai;
-                      const paymentTargetOmset =
-                        paymentMetrics.netOmset > 0
-                          ? paymentMetrics.netOmset
-                          : paymentMetrics.grossSales;
-                      const totalMethodPaymentSum =
-                        posCashMethod +
-                        paymentMetrics.qrBca +
-                        paymentMetrics.tiktokGoNet +
-                        paymentMetrics.gofood;
-                      const paymentMatch =
-                        paymentTargetOmset > 0 && totalMethodPaymentSum === paymentTargetOmset;
-
-                      const hasMissingModifierNote = actionIssues.some(
-                        (x) => x.kind === 'missing_modifier',
-                      );
-                      const hasOnlyModifierNote =
-                        actionIssues.length > 0 &&
-                        actionIssues.every((x) => x.kind === 'missing_modifier');
-                      const hasItemWarning =
-                        salesRecon.internalStockDiff !== 0 ||
-                        qtyMismatch ||
-                        itemSalesMismatch ||
-                        bagManualMismatch ||
-                        hasMissingModifierNote;
-                      if (
-                        salesRecon.totalAllPortions === 0 &&
-                        !hasItemWarning &&
-                        !hasPaymentMethods
-                      ) {
-                        return null;
-                      }
-                      const effectiveCheckOmset =
-                        ocrRecon.parsedItemsOmset > 0
-                          ? ocrRecon.parsedItemsOmset
-                          : calculatedOmset;
-                      const omsetDelta =
-                        ocrRecon.itemSalesReceipt > 0
-                          ? ocrRecon.itemSalesReceipt - effectiveCheckOmset
-                          : 0;
-                      const absOmsetDelta = Math.abs(omsetDelta);
-
-                      return (
-                        <div className="space-y-2">
-                          {/* 1. Cek Item: Total Qty & Subtotal vs ITEM SALES struk */}
-                          <div
-                            role="status"
-                            className={`rounded-xl px-3 py-2.5 text-[11px] font-mono-num space-y-1.5 ${
-                              hasItemWarning
-                                ? 'bg-amber-50 border border-amber-200 text-amber-950'
-                                : 'bg-emerald-50/70 border border-emerald-200/80 text-emerald-900'
-                            }`}
-                          >
-                            <p className="font-semibold flex items-center gap-1.5">
-                              {hasItemWarning ? (
-                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                              ) : (
-                                <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              )}
-                              <span>
-                                Cek Item — Stok: {salesRecon.regStock} reg +{' '}
-                                {salesRecon.mixStock} mix ({salesRecon.mixPortions} porsi)
-                                {salesRecon.kuahStock > 0
-                                  ? ` + ${salesRecon.kuahStock} kuah`
-                                  : ''}{' '}
-                                = {salesRecon.totalCimolStock} stok (
-                                {salesRecon.totalCimolPortions} porsi)
-                              </span>
-                            </p>
-                            {salesRecon.internalStockDiff !== 0 && (
-                              <p className="text-amber-800 font-semibold">
-                                Selisih internal kategori vs total Pakai:{' '}
-                                {salesRecon.internalStockDiff > 0 ? '+' : ''}
-                                {salesRecon.internalStockDiff} stok
-                              </p>
-                            )}
-                            {qtyMismatch && (
-                              <p className="text-amber-800 font-semibold">
-                                Selisih Qty vs Struk: input {salesRecon.totalAllPortions} porsi vs
-                                struk {ocrRecon.receiptQty} porsi
-                              </p>
-                            )}
-                            {itemSalesMismatch && (
-                              <p className="text-amber-800 font-semibold">
-                                Selisih menu vs ITEM SALES: {formatRupiah(absOmsetDelta)} (hitung{' '}
-                                {formatRupiah(effectiveCheckOmset)} vs struk{' '}
-                                {formatRupiah(ocrRecon.itemSalesReceipt)}, cek item yang
-                                terpotong/belum terbaca)
-                              </p>
-                            )}
-                            {bagManualMismatch && (
-                              <p className="text-amber-800 font-semibold">
-                                Paper Bag manual ({effectivePaperBagUsed}) ≠ otomatis (
-                                {salesRecon.paperBagAuto} = {salesRecon.regPortions} reg +{' '}
-                                {salesRecon.mixPortions} mix)
-                              </p>
-                            )}
-                            {actionIssues.length > 0 && (
-                              <div className="pt-1 border-t border-amber-200/80 space-y-1 font-sans">
-                                <p className="text-[11px] font-bold text-amber-950">
-                                  {hasOnlyModifierNote
-                                    ? 'Catatan komposisi bundling (Menu 1/2 di MODIFIER belum terbaca):'
-                                    : 'Daftar item terpotong / belum terbaca:'}
-                                </p>
-                                <ul className="space-y-1">
-                                  {actionIssues.map((issue) => (
-                                    <li
-                                      key={issue.id}
-                                      className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-amber-900"
-                                    >
-                                      <span>
-                                        <strong className="font-mono-num">{issue.rawName}</strong>{' '}
-                                        — {issue.reason}
-                                      </span>
-                                      {hasExplicitKuahOrBowlKeyword &&
-                                        issue.suggestedKuahVariant &&
-                                        issue.suggestedQty && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              handleQuickAddKuah(
-                                                issue.suggestedKuahVariant!,
-                                                issue.suggestedQty!,
-                                                issue.suggestedPrice ?? 15000,
-                                              )
-                                            }
-                                            className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
-                                          >
-                                            +{issue.suggestedQty} Kuah{' '}
-                                            {issue.suggestedKuahVariant.charAt(0).toUpperCase() +
-                                              issue.suggestedKuahVariant.slice(1)}
-                                          </button>
-                                        )}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                            {!hasItemWarning &&
-                              ocrRecon.itemSalesReceipt > 0 &&
-                              calculatedOmset === ocrRecon.itemSalesReceipt && (
-                                <p className="text-emerald-800">
-                                  Cocok dengan ITEM SALES ({formatRupiah(ocrRecon.itemSalesReceipt)})
-                                  {' • '}Paper Bag: {salesRecon.paperBagAuto} ({salesRecon.regPortions}{' '}
-                                  reguler + {salesRecon.mixPortions} mix)
-                                  {salesRecon.paperBowlAuto > 0
-                                    ? ` • Paper Bowl (Kuah): ${salesRecon.paperBowlAuto}`
-                                    : ''}
-                                </p>
-                              )}
-                          </div>
-
-                          {/* 2. Cek Pembayaran: (CASH + QR BCA + TIKTOK GO) vs OMSET / GROSS SALES */}
-                          {hasPaymentMethods && (
-                            <div
-                              role="status"
-                              className={`rounded-xl px-3 py-2 text-[11px] font-mono-num space-y-1 ${
-                                paymentMatch
-                                  ? 'bg-emerald-50/70 border border-emerald-200/80 text-emerald-900'
-                                  : 'bg-amber-50 border border-amber-200 text-amber-950'
-                              }`}
-                            >
-                              <p className="font-semibold flex items-center gap-1.5">
-                                {paymentMatch ? (
-                                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                ) : (
-                                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                )}
-                                <span>
-                                  Cek Pembayaran:{' '}
-                                  {[
-                                    `CASH ${formatRupiah(posCashMethod)}`,
-                                    paymentMetrics.qrBca > 0
-                                      ? `QR BCA ${formatRupiah(paymentMetrics.qrBca)}`
-                                      : null,
-                                    paymentMetrics.tiktokGoNet > 0
-                                      ? `TIKTOK GO ${formatRupiah(paymentMetrics.tiktokGoNet)}`
-                                      : null,
-                                    paymentMetrics.gofood > 0
-                                      ? `GOFOOD ${formatRupiah(paymentMetrics.gofood)}`
-                                      : null,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' + ')}{' '}
-                                  = {formatRupiah(totalMethodPaymentSum)} (
-                                  {paymentMatch
-                                    ? `Cocok dengan OMSET ${formatRupiah(paymentTargetOmset)}`
-                                    : `OMSET ${formatRupiah(paymentTargetOmset)}`}
-                                  )
-                                </span>
-                              </p>
-                              {((paymentSummary.cashOut ?? 0) > 0 ||
-                                (paymentSummary.cashIn ?? 0) > 0) && (
-                                <p className="text-[10.5px] opacity-90">
-                                  Settlement Cash: CASH {formatRupiah(posCashMethod)}
-                                  {(paymentSummary.cashOut ?? 0) > 0
-                                    ? ` - Cash Out ${formatRupiah(paymentSummary.cashOut ?? 0)}${
-                                        paymentSummary.cashOutNote?.trim()
-                                          ? ` (${paymentSummary.cashOutNote.trim()})`
-                                          : ''
-                                      }`
-                                    : ''}
-                                  {(paymentSummary.cashIn ?? 0) > 0
-                                    ? ` + Cash In ${formatRupiah(paymentSummary.cashIn ?? 0)}`
-                                    : ''}{' '}
-                                  = <strong>{formatRupiah(paymentMetrics.expectedCash)}</strong>
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
 
                     <div className="hidden lg:block pt-3 border-t border-slate-100 space-y-3">
                       <div className="space-y-1.5 text-xs sm:text-sm font-mono-num">
@@ -4267,6 +4408,120 @@ export default function App() {
         onClose={() => setReturModalOpen(false)}
         onApply={handleApplyRetur}
       />
+
+      {pendingOcrSync && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ocr-overwrite-title"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-5 space-y-4">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3
+                  id="ocr-overwrite-title"
+                  className="text-base font-extrabold text-slate-900"
+                >
+                  {pendingOcrSync.overwritesStock
+                    ? 'Timpa Penjualan & Stok Sesi Ini?'
+                    : 'Timpa Data Sesi Saat Ini?'}
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Riwayat lama tetap aman. Hasil scan OCR baru akan memperbarui Draft sesi aktif:
+                </p>
+              </div>
+            </div>
+            <ul className="list-disc pl-5 space-y-1 text-xs text-amber-950 bg-amber-50 border border-amber-200 rounded-xl p-3">
+              {pendingOcrSync.reasons.map((reason, idx) => (
+                <li key={idx}>{reason}</li>
+              ))}
+            </ul>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingOcrSync(null)}
+                className="h-10 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                Batal (Pertahankan Data Lama)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const payload = pendingOcrSync.parsed;
+                  setPendingOcrSync(null);
+                  applyParsedReceipt(payload);
+                }}
+                className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-bold cursor-pointer"
+              >
+                Ya, Terapkan Hasil OCR
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingSaveConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="save-risk-title"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-5 space-y-4">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3
+                  id="save-risk-title"
+                  className="text-base font-extrabold text-slate-900"
+                >
+                  {pendingSaveConfirm.hasDuplicate
+                    ? 'Potensi Duplikat / Selisih Sebelum Simpan'
+                    : 'Simpan ke Riwayat dengan Selisih?'}
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Periksa catatan berikut sebelum data ini masuk ke Riwayat:
+                </p>
+              </div>
+            </div>
+            <ul className="list-disc pl-5 space-y-1 text-xs text-red-950 bg-red-50 border border-red-200 rounded-xl p-3 font-mono-num">
+              {pendingSaveConfirm.warnings.map((w, idx) => (
+                <li key={idx}>{w}</li>
+              ))}
+            </ul>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingSaveConfirm(null)}
+                className="h-10 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                Kembali Cek
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextAction = pendingSaveConfirm.action;
+                  setPendingSaveConfirm(null);
+                  if (nextAction.kind === 'stock-opname') {
+                    executeSaveAndOpenStockOpname();
+                  } else {
+                    lastSaveActionAtRef.current = Date.now();
+                    handleSaveRecord(nextAction.label);
+                    if (nextAction.navigateToHistory) {
+                      setActiveView('history');
+                    }
+                  }
+                }}
+                className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-bold cursor-pointer"
+              >
+                Tetap Simpan ke Riwayat
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
