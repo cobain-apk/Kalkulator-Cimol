@@ -121,310 +121,28 @@ import {
   evaluateSaveToHistoryRisks,
   shouldConfirmOcrOverwrite,
 } from './utils/sessionSafetyGuards';
+import {
+  EMPTY_MANUAL_FLAGS,
+  STORAGE_ACTIVE_SO_ID_KEY,
+  STORAGE_DRAFT_KEY,
+  STORAGE_HISTORY_KEY,
+  STORAGE_OCR_MODE_EXPLICIT_KEY,
+  STORAGE_OCR_MODE_KEY,
+  STORAGE_PRICES_KEY,
+  STORAGE_SAVED_OUTLET_KEY,
+  STORAGE_SAVED_PETUGAS_KEY,
+  computeInitialBootstrap,
+  loadJson,
+  loadStoredPetugas,
+  normalizeStock,
+  type DraftState,
+} from './utils/sessionStorage';
+import {
+  OcrOverwriteConfirmModal,
+  SaveRiskConfirmModal,
+  SoUnsavedExitModal,
+} from './components/SessionConfirmModals';
 
-const STORAGE_DRAFT_KEY = 'hitung_cimol_draft_v1';
-const STORAGE_HISTORY_KEY = 'hitung_cimol_history_v1';
-const STORAGE_PRICES_KEY = 'hitung_cimol_prices_v2';
-const STORAGE_ACTIVE_SO_ID_KEY = 'hitung_cimol_active_so_id_v1';
-const STORAGE_OCR_MODE_KEY = 'hitung_cimol_ocr_mode_v1';
-const STORAGE_OCR_MODE_EXPLICIT_KEY = 'hitung_cimol_ocr_mode_user_v1';
-const STORAGE_SAVED_OUTLET_KEY = 'hitung_cimol_so_saved_outlet_v1';
-const STORAGE_SAVED_PETUGAS_KEY = 'hitung_cimol_so_saved_petugas_v1';
-
-const EMPTY_MANUAL_FLAGS: Record<CimolCategoryKey, boolean> = {
-  bojot: false,
-  mozza: false,
-  ayam: false,
-  beef: false,
-  kuah: false,
-  frozen: false,
-  airMineral: false,
-};
-
-interface DraftState {
-  oldStock: CategoryStock;
-  baseOldStock?: CategoryStock;
-  addedNewStock?: CategoryStock;
-  sales?: CategoryStock;
-  salesBreakdown?: SalesByCategory;
-  kuahVariants?: KuahVariantsCount;
-  mixSales?: MixSalesCount;
-  availableStock: CategoryStock;
-  returStock?: ReturStockMap;
-  manualAvailable: Record<CimolCategoryKey, boolean>;
-  paperBagOld?: number;
-  paperBagBaseOld?: number;
-  paperBagAddedNew?: number;
-  paperBagUsed?: number;
-  paperBagAvailable?: number;
-  manualPaperBagUsed?: boolean;
-  manualPaperBagAvailable?: boolean;
-  kuahPackagingBaseOld?: Record<KuahPackagingKey, number>;
-  kuahPackagingAddedNew?: Record<KuahPackagingKey, number>;
-  kuahPackagingAvailable?: Record<KuahPackagingKey, number>;
-  manualKuahPackagingAvailable?: Record<KuahPackagingKey, boolean>;
-  paymentSummary?: SalesPaymentSummary;
-  receiptDate?: string | null;
-  soDate?: string | null;
-  outletName?: string;
-  operatorName?: string;
-  shiftTimeRange?: string;
-  reportNo?: string;
-  sessionNote?: string;
-  ocrText: string;
-}
-
-function loadJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function loadStoredPetugas(): string {
-  try {
-    return localStorage.getItem(STORAGE_SAVED_PETUGAS_KEY)?.trim() || '';
-  } catch {
-    return '';
-  }
-}
-
-function normalizeStock(
-  partial?: Partial<CategoryStock>,
-  fallback: CategoryStock = EMPTY_STOCK,
-): CategoryStock {
-  return {
-    bojot: partial?.bojot ?? fallback.bojot,
-    mozza: partial?.mozza ?? fallback.mozza,
-    ayam: partial?.ayam ?? fallback.ayam,
-    beef: partial?.beef ?? fallback.beef,
-    kuah: partial?.kuah ?? fallback.kuah,
-    frozen: partial?.frozen ?? fallback.frozen,
-    airMineral: partial?.airMineral ?? fallback.airMineral,
-  };
-}
-
-function resolveInitialSalesBreakdown(draft: Partial<DraftState>): SalesByCategory {
-  if (draft.salesBreakdown) {
-    return {
-      bojot: draft.salesBreakdown.bojot ?? {besar: 0, kecil: 0},
-      mozza: draft.salesBreakdown.mozza ?? {besar: 0, kecil: 0},
-      ayam: draft.salesBreakdown.ayam ?? {besar: 0, kecil: 0},
-      beef: draft.salesBreakdown.beef ?? {besar: 0, kecil: 0},
-      kuah: normalizeKuahCount(draft.salesBreakdown.kuah),
-      frozen: Math.max(0, Math.round(draft.salesBreakdown.frozen ?? 0)),
-      airMineral: Math.max(0, Math.round(draft.salesBreakdown.airMineral ?? 0)),
-      bundlingNgejuBeef: Math.max(0, Math.round(draft.salesBreakdown.bundlingNgejuBeef ?? 0)),
-      bundlingOmset: Math.max(0, Math.round(draft.salesBreakdown.bundlingOmset ?? 0)),
-      bundlingBreakdown: draft.salesBreakdown.bundlingBreakdown,
-    };
-  }
-  if (draft.sales) {
-    return {
-      bojot: {besar: 0, kecil: draft.sales.bojot ?? 0},
-      mozza: {besar: 0, kecil: draft.sales.mozza ?? 0},
-      ayam: {besar: 0, kecil: draft.sales.ayam ?? 0},
-      beef: {besar: 0, kecil: draft.sales.beef ?? 0},
-      kuah: Math.max(0, draft.sales.kuah ?? 0),
-      frozen: Math.max(0, draft.sales.frozen ?? 0),
-      airMineral: Math.max(0, draft.sales.airMineral ?? 0),
-      bundlingNgejuBeef: 0,
-      bundlingOmset: 0,
-    };
-  }
-  return {...EMPTY_SALES_BREAKDOWN};
-}
-
-function computeInitialBootstrap() {
-  const savedActiveSoId = (() => {
-    try {
-      return localStorage.getItem(STORAGE_ACTIVE_SO_ID_KEY);
-    } catch {
-      return null;
-    }
-  })();
-  const initialRecords = loadJson<CalculationRecord[]>(STORAGE_HISTORY_KEY, []);
-  const hasSavedActiveSo = Boolean(
-    savedActiveSoId && initialRecords.some((item) => item.id === savedActiveSoId),
-  );
-
-  const initialDraft = loadJson<Partial<DraftState>>(STORAGE_DRAFT_KEY, {});
-  const initialKuahVariants: KuahVariantsCount = normalizeKuahVariants(
-    initialDraft.kuahVariants,
-  );
-  const rawInitialBreakdown = resolveInitialSalesBreakdown(initialDraft);
-  const initialKuahSum = sumKuahVariants(initialKuahVariants);
-  const initialBreakdown: SalesByCategory = {
-    ...rawInitialBreakdown,
-    kuah: initialKuahSum > 0 ? initialKuahSum : rawInitialBreakdown.kuah,
-  };
-
-  const trimmedOcr = initialDraft.ocrText?.trim() || '';
-  const initialParsedOcr = trimmedOcr
-    ? parseSalesReceiptWithRules(initialDraft.ocrText!, parseReceiptFromText)
-    : null;
-  const initialHeaderMeta = trimmedOcr ? extractReceiptHeaderMeta(initialDraft.ocrText!) : null;
-  const initialResolvedOcrDate = trimmedOcr
-    ? resolveSettlementPriorityDate(initialDraft.ocrText!) ||
-      extractReceiptDateFromText(initialDraft.ocrText!)
-    : null;
-
-  const savedMix = normalizeMixSales(initialDraft.mixSales);
-  const initialMixSales: MixSalesCount = hasAnyMixSales(savedMix)
-    ? savedMix
-    : initialParsedOcr
-      ? initialParsedOcr.mixSales
-      : {...EMPTY_MIX_SALES, items: []};
-
-  const initialSalesTotals = breakdownWithKuahToTotals(
-    initialBreakdown,
-    initialKuahVariants,
-    initialMixSales,
-  );
-  const initialBaseOldStock = normalizeStock(
-    initialDraft.baseOldStock ?? initialDraft.oldStock,
-    EMPTY_STOCK,
-  );
-  const initialAddedNewStock = normalizeStock(initialDraft.addedNewStock, EMPTY_STOCK);
-  const initialOldStock: CategoryStock = {
-    bojot: initialBaseOldStock.bojot + initialAddedNewStock.bojot,
-    mozza: initialBaseOldStock.mozza + initialAddedNewStock.mozza,
-    ayam: initialBaseOldStock.ayam + initialAddedNewStock.ayam,
-    beef: initialBaseOldStock.beef + initialAddedNewStock.beef,
-    kuah: initialBaseOldStock.kuah + initialAddedNewStock.kuah,
-    frozen: initialBaseOldStock.frozen + initialAddedNewStock.frozen,
-    airMineral: initialBaseOldStock.airMineral + initialAddedNewStock.airMineral,
-  };
-
-  const initialPbBaseOld = Math.max(
-    0,
-    initialDraft.paperBagBaseOld ?? initialDraft.paperBagOld ?? 0,
-  );
-  const initialPbAddedNew = Math.max(0, initialDraft.paperBagAddedNew ?? 0);
-  const initialPbOld = initialPbBaseOld + initialPbAddedNew;
-  const initialManualPbUsed = initialDraft.manualPaperBagUsed ?? false;
-  const initialAutoPaperBagUsed = calcPaperBagFromSales(initialBreakdown, initialMixSales);
-  const initialPbUsed = initialManualPbUsed
-    ? (initialDraft.paperBagUsed ?? initialAutoPaperBagUsed)
-    : initialAutoPaperBagUsed;
-  const initialManualPbAvail = initialDraft.manualPaperBagAvailable ?? false;
-
-  const initialPaymentSummary: SalesPaymentSummary = (() => {
-    const savedPay: SalesPaymentSummary = {
-      ...EMPTY_PAYMENT_SUMMARY,
-      ...initialDraft.paymentSummary,
-    };
-    if (initialParsedOcr) {
-      const fromText = initialParsedOcr.detectedPayments;
-      if (hasAnyDetectedPayment(fromText)) {
-        const preferText = savedPay.fromOcr !== false;
-        const textGross = fromText.grossSales ?? 0;
-        const nextGross =
-          textGross > 0 && (preferText || (savedPay.grossSales ?? 0) === 0)
-            ? textGross
-            : (savedPay.grossSales ?? 0);
-        const nextQr =
-          fromText.qrBca > 0 && (preferText || (savedPay.qrBca ?? 0) === 0)
-            ? fromText.qrBca
-            : (savedPay.qrBca ?? 0);
-        const nextQrDretail =
-          fromText.qrBca > 0
-            ? fromText.qrBca
-            : (savedPay.qrBcaDretail ?? 0);
-        const nextTt =
-          fromText.tiktokGo > 0 && (preferText || (savedPay.tiktokGo ?? 0) === 0)
-            ? fromText.tiktokGo
-            : (savedPay.tiktokGo ?? 0);
-        const textGofood = fromText.gofood ?? 0;
-        const nextGofood =
-          textGofood > 0 && (preferText || (savedPay.gofood ?? 0) === 0)
-            ? textGofood
-            : (savedPay.gofood ?? 0);
-        const nextPosGofood =
-          textGofood > 0
-            ? textGofood
-            : (savedPay.posGofood ?? 0);
-        const nextDisc =
-          fromText.tiktokGoDiscount > 0 &&
-          (preferText || (savedPay.tiktokGoDiscount ?? 0) === 0)
-            ? fromText.tiktokGoDiscount
-            : (savedPay.tiktokGoDiscount ?? 0);
-        const nextCashOut =
-          (fromText.cashOut ?? 0) > 0 && (preferText || (savedPay.cashOut ?? 0) === 0)
-            ? (fromText.cashOut ?? 0)
-            : (savedPay.cashOut ?? 0);
-        const nextCashOutNote =
-          fromText.cashOutNote?.trim() ||
-          (nextCashOut > 0 ? savedPay.cashOutNote?.trim() || '' : '');
-        const nextCashIn =
-          (fromText.cashIn ?? 0) > 0 && (preferText || (savedPay.cashIn ?? 0) === 0)
-            ? (fromText.cashIn ?? 0)
-            : (savedPay.cashIn ?? 0);
-
-        const hasOcrOmset = nextGross > 0 || fromText.totalOmset > 0;
-        const nextManualOmset =
-          hasOcrOmset || Boolean(savedPay.manualTotalOmset);
-        const nextOmset =
-          nextGross > 0
-            ? Math.max(0, nextGross - nextDisc)
-            : fromText.totalOmset > 0 && (preferText || !savedPay.manualTotalOmset)
-              ? fromText.totalOmset
-              : (savedPay.customTotalOmset ?? 0);
-
-        const nextManualCash = Boolean(savedPay.manualTotalCash);
-        const nextCash = nextManualCash ? (savedPay.totalCash ?? 0) : 0;
-
-        return {
-          ...savedPay,
-          grossSales: nextGross,
-          qrBca: nextQr,
-          qrBcaDretail: nextQrDretail,
-          tiktokGo: nextTt,
-          gofood: nextGofood,
-          posGofood: nextPosGofood,
-          tiktokGoDiscount: nextDisc,
-          cashOut: nextCashOut,
-          cashOutNote: nextCashOutNote,
-          cashIn: nextCashIn,
-          manualTotalOmset: nextManualOmset,
-          customTotalOmset: nextOmset,
-          manualTotalCash: nextManualCash,
-          totalCash: nextCash,
-          fromOcr: true,
-          fromTruncatedItems: hasOcrOmset ? false : savedPay.fromTruncatedItems,
-        };
-      }
-    }
-    return savedPay;
-  })();
-
-  return {
-    savedActiveSoId,
-    initialRecords,
-    hasSavedActiveSo,
-    initialDraft,
-    initialKuahVariants,
-    initialBreakdown,
-    initialMixSales,
-    initialSalesTotals,
-    initialBaseOldStock,
-    initialAddedNewStock,
-    initialOldStock,
-    initialPbBaseOld,
-    initialPbAddedNew,
-    initialPbOld,
-    initialManualPbUsed,
-    initialPbUsed,
-    initialManualPbAvail,
-    initialResolvedOcrDate,
-    initialHeaderMeta,
-    initialPaymentSummary,
-    initialParsedOcr,
-  };
-}
 
 export default function App() {
   const bootstrapRef = useRef<ReturnType<typeof computeInitialBootstrap> | null>(null);
@@ -3259,51 +2977,12 @@ export default function App() {
           </div>
         )}
 
-        {soExitModalOpen && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 no-print"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="so-unsaved-exit-title"
-          >
-            <div className="w-full max-w-sm rounded-2xl bg-white shadow-xl border border-slate-200 p-5 space-y-4">
-              <div className="space-y-1.5">
-                <h3
-                  id="so-unsaved-exit-title"
-                  className="text-base font-extrabold text-slate-900"
-                >
-                  Save DATA sebelum keluar OPNAME ?
-                </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Perubahan pada lembar Stock Opname belum disimpan ke Riwayat.
-                </p>
-              </div>
-              <div className="flex flex-col gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleSaveSoAndExit}
-                  className="w-full h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold cursor-pointer"
-                >
-                  Simpan &amp; Keluar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDiscardSoAndExit}
-                  className="w-full h-10 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-xs sm:text-sm font-bold cursor-pointer"
-                >
-                  Keluar Tanpa Simpan
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSoExitModalOpen(false)}
-                  className="w-full h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold cursor-pointer"
-                >
-                  Batal
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <SoUnsavedExitModal
+          isOpen={soExitModalOpen}
+          onSaveAndExit={handleSaveSoAndExit}
+          onDiscardAndExit={handleDiscardSoAndExit}
+          onCancel={() => setSoExitModalOpen(false)}
+        />
       </div>
     );
   }
@@ -4489,119 +4168,39 @@ export default function App() {
         onApply={handleApplyRetur}
       />
 
-      {pendingOcrSync && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 no-print"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="ocr-overwrite-title"
-        >
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-5 space-y-4">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <h3
-                  id="ocr-overwrite-title"
-                  className="text-base font-extrabold text-slate-900"
-                >
-                  {pendingOcrSync.overwritesStock
-                    ? 'Timpa Penjualan & Stok Sesi Ini?'
-                    : 'Timpa Data Sesi Saat Ini?'}
-                </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Riwayat lama tetap aman. Hasil scan OCR baru akan memperbarui Draft sesi aktif:
-                </p>
-              </div>
-            </div>
-            <ul className="list-disc pl-5 space-y-1 text-xs text-amber-950 bg-amber-50 border border-amber-200 rounded-xl p-3">
-              {pendingOcrSync.reasons.map((reason, idx) => (
-                <li key={idx}>{reason}</li>
-              ))}
-            </ul>
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setPendingOcrSync(null)}
-                className="h-10 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold cursor-pointer"
-              >
-                Batal (Pertahankan Data Lama)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const payload = pendingOcrSync.parsed;
-                  setPendingOcrSync(null);
-                  applyParsedReceipt(payload);
-                }}
-                className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-bold cursor-pointer"
-              >
-                Ya, Terapkan Hasil OCR
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <OcrOverwriteConfirmModal
+        isOpen={Boolean(pendingOcrSync)}
+        overwritesStock={pendingOcrSync?.overwritesStock ?? false}
+        reasons={pendingOcrSync?.reasons ?? []}
+        onCancel={() => setPendingOcrSync(null)}
+        onConfirm={() => {
+          if (!pendingOcrSync) return;
+          const payload = pendingOcrSync.parsed;
+          setPendingOcrSync(null);
+          applyParsedReceipt(payload);
+        }}
+      />
 
-      {pendingSaveConfirm && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 no-print"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="save-risk-title"
-        >
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-5 space-y-4">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <h3
-                  id="save-risk-title"
-                  className="text-base font-extrabold text-slate-900"
-                >
-                  {pendingSaveConfirm.hasDuplicate
-                    ? 'Potensi Duplikat / Selisih Sebelum Simpan'
-                    : 'Simpan ke Riwayat dengan Selisih?'}
-                </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Periksa catatan berikut sebelum data ini masuk ke Riwayat:
-                </p>
-              </div>
-            </div>
-            <ul className="list-disc pl-5 space-y-1 text-xs text-red-950 bg-red-50 border border-red-200 rounded-xl p-3 font-mono-num">
-              {pendingSaveConfirm.warnings.map((w, idx) => (
-                <li key={idx}>{w}</li>
-              ))}
-            </ul>
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setPendingSaveConfirm(null)}
-                className="h-10 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold cursor-pointer"
-              >
-                Kembali Cek
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const nextAction = pendingSaveConfirm.action;
-                  setPendingSaveConfirm(null);
-                  if (nextAction.kind === 'stock-opname') {
-                    executeSaveAndOpenStockOpname();
-                  } else {
-                    lastSaveActionAtRef.current = Date.now();
-                    handleSaveRecord(nextAction.label);
-                    if (nextAction.navigateToHistory) {
-                      setActiveView('history');
-                    }
-                  }
-                }}
-                className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-bold cursor-pointer"
-              >
-                Tetap Simpan ke Riwayat
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <SaveRiskConfirmModal
+        isOpen={Boolean(pendingSaveConfirm)}
+        hasDuplicate={pendingSaveConfirm?.hasDuplicate ?? false}
+        warnings={pendingSaveConfirm?.warnings ?? []}
+        onCancel={() => setPendingSaveConfirm(null)}
+        onConfirm={() => {
+          if (!pendingSaveConfirm) return;
+          const nextAction = pendingSaveConfirm.action;
+          setPendingSaveConfirm(null);
+          if (nextAction.kind === 'stock-opname') {
+            executeSaveAndOpenStockOpname();
+          } else {
+            lastSaveActionAtRef.current = Date.now();
+            handleSaveRecord(nextAction.label);
+            if (nextAction.navigateToHistory) {
+              setActiveView('history');
+            }
+          }
+        }}
+      />
     </div>
   );
 }

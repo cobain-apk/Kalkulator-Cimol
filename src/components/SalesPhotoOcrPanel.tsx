@@ -74,6 +74,7 @@ import {resetPhotoScanItemsForModeSwitch} from '../ocr/ocrContract';
 import {routeOcr} from '../ocr/ocrRouter';
 import type {HybridOcrSource} from '../ocr/ocrContract';
 import {getApiKeysPayload} from '../utils/apiKeys';
+import {copyTextReliable} from '../utils/clipboard';
 import {
   executeProxyFetchWithTimeout,
   extractOcrDiagnosticMarkersFromText,
@@ -2166,8 +2167,8 @@ export function SalesPhotoOcrPanel({
 
   const handleCopyText = async () => {
     if (!ocrText) return;
-    try {
-      await navigator.clipboard.writeText(ocrText);
+    const ok = await copyTextReliable(ocrText);
+    if (ok) {
       setCopiedText(true);
       if (copiedTextTimerRef.current) {
         clearTimeout(copiedTextTimerRef.current);
@@ -2176,7 +2177,7 @@ export function SalesPhotoOcrPanel({
         setCopiedText(false);
         copiedTextTimerRef.current = null;
       }, 2000);
-    } catch {
+    } else {
       setErrorMsg('Tidak bisa menyalin teks otomatis di browser ini.');
     }
   };

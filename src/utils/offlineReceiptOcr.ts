@@ -1,5 +1,14 @@
-import {PSM, createWorker} from 'tesseract.js';
-import {resolveTesseractAssetBase} from './apiConfig';
+import {PSM} from 'tesseract.js';
+import {
+  createLocalTesseractWorker,
+  terminateTesseractWorkerSafely,
+} from './tesseractWorker';
+import {
+  estimateSalesOcrDataUrlBytes,
+  getDrawableSize,
+  loadDrawableSafe,
+  type DrawableSource,
+} from './salesOcrCanvas';
 
 export interface StripBox {
   x0: number;
@@ -513,22 +522,6 @@ function rotateAndCropGrayBilinear(
   return {w: cw, h: ch, data: out};
 }
 
-function loadImageElement(file: File): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(img);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('File gambar rusak atau tidak dapat diproses untuk OCR offline.'));
-    };
-    img.src = url;
-  });
-}
-
 function binaryToCanvas(w: number, h: number, bin: Uint8Array): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -632,9 +625,10 @@ function fixThermalFragmentText(text: string): string {
 export async function runHighResOfflineReceiptOcr(
   file: File,
 ): Promise<OfflineReceiptOcrOutput> {
-  const img = await loadImageElement(file);
-  const srcW = Math.max(1, img.naturalWidth || img.width);
-  const srcH = Math.max(1, img.naturalHeight || img.height);
+  const loaded = await loadDrawableSafe(file);
+  const {width: rawW, height: rawH} = getDrawableSize(loaded.drawable);
+  const srcW = Math.max(1, rawW);
+  const srcH = Math.max(1, rawH);
 
   const {maxDim, maxPixels} = getOfflineReceiptCanvasBudget();
   let targetW = srcW;
@@ -660,18 +654,20 @@ export async function runHighResOfflineReceiptOcr(
   baseCanvas.height = targetH;
   const baseCtx = baseCanvas.getContext('2d');
   if (!baseCtx) {
+    loaded.cleanup();
     baseCanvas.width = 0;
     baseCanvas.height = 0;
     throw new Error('Browser tidak mendukung pemrosesan kanvas untuk OCR offline.');
   }
   baseCtx.fillStyle = '#FFFFFF';
   baseCtx.fillRect(0, 0, targetW, targetH);
-  baseCtx.drawImage(img, 0, 0, targetW, targetH);
+  baseCtx.drawImage(loaded.drawable, 0, 0, targetW, targetH);
 
   let rgba: Uint8ClampedArray;
   try {
     rgba = baseCtx.getImageData(0, 0, targetW, targetH).data;
   } finally {
+    loaded.cleanup();
     baseCanvas.width = 0;
     baseCanvas.height = 0;
   }
@@ -682,13 +678,7 @@ export async function runHighResOfflineReceiptOcr(
       ? [{x0: 0, y0: 0, x1: targetW - 1, y1: targetH - 1, paperFraction: 1}]
       : detectReceiptStripBoxes(isPaper, targetW, targetH);
 
-  const tesseractBase = resolveTesseractAssetBase();
-  const worker = await createWorker('eng', 1, {
-    workerPath: `${tesseractBase}/worker.min.js`,
-    corePath: tesseractBase,
-    langPath: tesseractBase,
-    workerBlobURL: false,
-  });
+  const worker = await createLocalTesseractWorker('eng');
 
   const stripPreviews: string[] = [];
   const skewAngles: number[] = [];
@@ -733,11 +723,7 @@ export async function runHighResOfflineReceiptOcr(
       }
     }
   } finally {
-    try {
-      await worker.terminate();
-    } catch {
-      // Abaikan error terminasi worker
-    }
+    await terminateTesseractWorkerSafely(worker);
   }
 
   const orderedParts: string[] = [];
@@ -846,41 +832,6 @@ export function computeSafeOnlineStripCropBounds(
   };
 }
 
-function estimateDataUrlBytesLocal(dataUrl: string): number {
-  const commaIdx = dataUrl.indexOf(',');
-  const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-  return Math.floor((b64.length * 3) / 4);
-}
-
-function loadDrawableFromSource(source: File | Blob | string): Promise<{
-  img: HTMLImageElement;
-  cleanup: () => void;
-}> {
-  return new Promise((resolve, reject) => {
-    let revokeUrl: string | null = null;
-    const img = new Image();
-    img.onload = () => {
-      resolve({
-        img,
-        cleanup: () => {
-          img.src = '';
-          if (revokeUrl) URL.revokeObjectURL(revokeUrl);
-        },
-      });
-    };
-    img.onerror = () => {
-      if (revokeUrl) URL.revokeObjectURL(revokeUrl);
-      reject(new Error('Gagal memuat gambar untuk auto-crop multi-strip.'));
-    };
-    if (typeof source === 'string') {
-      img.src = source;
-    } else {
-      revokeUrl = URL.createObjectURL(source);
-      img.src = revokeUrl;
-    }
-  });
-}
-
 function exportStripJpegWithinBudget(
   canvas: HTMLCanvasElement,
   initialQuality: number,
@@ -888,11 +839,11 @@ function exportStripJpegWithinBudget(
 ): {dataUrl: string; estimatedBytes: number} {
   let quality = initialQuality;
   let dataUrl = canvas.toDataURL('image/jpeg', quality);
-  let bytes = estimateDataUrlBytesLocal(dataUrl);
+  let bytes = estimateSalesOcrDataUrlBytes(dataUrl);
   while (bytes > maxBytes && quality > 0.58) {
     quality = Math.max(0.58, Math.round((quality - 0.08) * 100) / 100);
     dataUrl = canvas.toDataURL('image/jpeg', quality);
-    bytes = estimateDataUrlBytesLocal(dataUrl);
+    bytes = estimateSalesOcrDataUrlBytes(dataUrl);
   }
   return {dataUrl, estimatedBytes: bytes};
 }
@@ -930,13 +881,14 @@ export async function splitMultiReceiptStripsForOnline(
     compactMaxBytesPerStrip = 90_000,
   } = options;
 
-  let loaded: {img: HTMLImageElement; cleanup: () => void} | null = null;
+  let loaded: {drawable: DrawableSource; cleanup: () => void} | null = null;
   const detectCanvas = document.createElement('canvas');
 
   try {
-    loaded = await loadDrawableFromSource(source);
-    const origW = Math.max(1, loaded.img.naturalWidth || loaded.img.width);
-    const origH = Math.max(1, loaded.img.naturalHeight || loaded.img.height);
+    loaded = await loadDrawableSafe(source);
+    const {width: rawW, height: rawH} = getDrawableSize(loaded.drawable);
+    const origW = Math.max(1, rawW);
+    const origH = Math.max(1, rawH);
     if (origW < 600 || origH < 400) return null;
 
     const detScale = Math.min(1, detectMaxLongEdge / Math.max(origW, origH));
@@ -948,7 +900,7 @@ export async function splitMultiReceiptStripsForOnline(
     if (!detCtx) return null;
     detCtx.fillStyle = '#FFFFFF';
     detCtx.fillRect(0, 0, detW, detH);
-    detCtx.drawImage(loaded.img, 0, 0, detW, detH);
+    detCtx.drawImage(loaded.drawable, 0, 0, detW, detH);
 
     const {data: rgba} = detCtx.getImageData(0, 0, detW, detH);
     const {isPaper, paperRatio} = classifyReceiptPaperMask(rgba, detW, detH);
@@ -995,7 +947,7 @@ export async function splitMultiReceiptStripsForOnline(
         if (supportsCssFilter) {
           sCtx.filter = 'contrast(1.12) brightness(1.02)';
         }
-        sCtx.drawImage(loaded!.img, sx, sy, sw, sh, 0, 0, outW, outH);
+        sCtx.drawImage(loaded!.drawable, sx, sy, sw, sh, 0, 0, outW, outH);
         if (supportsCssFilter) {
           sCtx.filter = 'none';
         }

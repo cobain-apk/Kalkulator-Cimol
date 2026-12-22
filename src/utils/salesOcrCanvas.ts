@@ -511,9 +511,9 @@ export function computeSalesOcrCanvasDimensions(
   return {width, height};
 }
 
-type DrawableSource = HTMLImageElement | ImageBitmap;
+export type DrawableSource = HTMLImageElement | ImageBitmap;
 
-function getDrawableSize(drawable: DrawableSource): {width: number; height: number} {
+export function getDrawableSize(drawable: DrawableSource): {width: number; height: number} {
   if ('naturalWidth' in drawable) {
     return {
       width: drawable.naturalWidth || drawable.width || 0,
@@ -579,7 +579,7 @@ function loadHtmlImageSafe(source: File | Blob | string): Promise<{
   });
 }
 
-async function loadDrawableSafe(source: File | Blob | string): Promise<{
+export async function loadDrawableSafe(source: File | Blob | string): Promise<{
   drawable: DrawableSource;
   cleanup: () => void;
 }> {

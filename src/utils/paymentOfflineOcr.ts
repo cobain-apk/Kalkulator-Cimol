@@ -1,4 +1,4 @@
-import {PSM, createWorker} from 'tesseract.js';
+import {PSM} from 'tesseract.js';
 import type Tesseract from 'tesseract.js';
 import type {OcrResult, PaymentOcrChannel} from '../ocr/ocrContract';
 import {
@@ -7,7 +7,10 @@ import {
   parseRupiahTokenToInt,
 } from './paymentOcrParser';
 import {ensurePreparedSalesOcrFile} from './salesOcrCanvas';
-import {resolveTesseractAssetBase} from './apiConfig';
+import {
+  createLocalTesseractWorker,
+  terminateTesseractWorkerSafely,
+} from './tesseractWorker';
 
 export interface CropRect {
   left: number;
@@ -53,21 +56,11 @@ let paymentWorkerQueue: Promise<unknown> = Promise.resolve();
 
 function enqueuePaymentOcrTask<T>(task: (worker: Tesseract.Worker) => Promise<T>): Promise<T> {
   const run = async (): Promise<T> => {
-    const tesseractBase = resolveTesseractAssetBase();
-    const worker = await createWorker('eng', 1, {
-      workerPath: `${tesseractBase}/worker.min.js`,
-      corePath: tesseractBase,
-      langPath: tesseractBase,
-      workerBlobURL: false,
-    });
+    const worker = await createLocalTesseractWorker('eng');
     try {
       return await task(worker);
     } finally {
-      try {
-        await worker.terminate();
-      } catch {
-        // Ignore cleanup failure
-      }
+      await terminateTesseractWorkerSafely(worker);
     }
   };
   const next = paymentWorkerQueue.then(run, run);

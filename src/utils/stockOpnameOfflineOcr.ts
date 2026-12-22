@@ -1,6 +1,9 @@
-import {createWorker, PSM} from 'tesseract.js';
+import {PSM} from 'tesseract.js';
 import type Tesseract from 'tesseract.js';
-import {resolveTesseractAssetBase} from './apiConfig';
+import {
+  createLocalTesseractWorker,
+  terminateTesseractWorkerSafely,
+} from './tesseractWorker';
 import type {
   ImportedSoImagePayload,
   ImportedSoImageRowInput,
@@ -1751,13 +1754,7 @@ export async function scanStockOpnameImageOffline(
     invertCanvasColors(headerCanvas);
   }
 
-  const tesseractBase = resolveTesseractAssetBase();
-  const worker = await createWorker('eng', 1, {
-    workerPath: `${tesseractBase}/worker.min.js`,
-    corePath: tesseractBase,
-    langPath: tesseractBase,
-    workerBlobURL: false,
-  });
+  const worker = await createLocalTesseractWorker('eng');
 
   let tableCanvas: HTMLCanvasElement | null = null;
   let nameStripCanvas: HTMLCanvasElement | null = null;
@@ -2632,6 +2629,6 @@ export async function scanStockOpnameImageOffline(
       nameStripCanvas.width = 0;
       nameStripCanvas.height = 0;
     }
-    await worker.terminate();
+    await terminateTesseractWorkerSafely(worker);
   }
 }

@@ -1,22 +1,15 @@
-import {useMemo, useEffect, useRef, useState} from 'react';
-import {AnimatePresence, motion} from 'motion/react';
+import {useMemo, useState} from 'react';
 import {
   AlertTriangle,
   Calendar,
-  Camera,
   CheckCircle2,
   ChevronDown,
-  ImagePlus,
-  Loader2,
   Plus,
   Settings2,
-  X,
 } from 'lucide-react';
 import {
   CIMOL_CATEGORIES,
   KUAH_PACKAGING_ITEMS,
-  PAPER_BAG_CATEGORIES,
-  PAPER_BOWL_REFERENCE_PRICE,
   breakdownWithKuahToTotals,
   calcMixPortions,
   calcMixUnits,
@@ -32,7 +25,6 @@ import {
   getVarianceItems,
   hasAnyMixSales,
   normalizeKuahVariants,
-  normalizePortionPrices,
   sumCimolVariantStock,
   type QrMissingSaleSuggestion,
 } from '../constants/categories';
@@ -40,15 +32,10 @@ import {
   formatOutletDisplayLabel,
   formatShiftDateIndonesia,
 } from '../constants/receiptParser';
-import {
-  isSalesOcrAlreadyPrepared,
-  prepareSalesOcrImage,
-  processSalesOcrSequentially,
-  rotateSalesOcrImage90,
-} from '../utils/salesOcrCanvas';
 import type {HybridOcrSource} from '../ocr/ocrContract';
-import {runOfflinePaymentOcrWithRoi} from '../utils/paymentOfflineOcr';
-import {MiniPhotoScanPreview} from './MiniPhotoScanPreview';
+import {formatThousandsID} from '../utils/numberFormat';
+import {PaymentChannelCard} from './PaymentChannelCard';
+import {PortionPriceModal} from './PortionPriceModal';
 import {SafeNumericInput} from './SafeNumericInput';
 import type {
   AppView,
@@ -57,7 +44,6 @@ import type {
   KuahVariantsCount,
   MixSalesCount,
   PaperBagStock,
-  PhotoScanItem,
   PortionPrices,
   SalesByCategory,
   SalesPaymentSummary,
@@ -104,17 +90,6 @@ interface LiveSummarySidebarProps {
   ocrMode?: HybridOcrSource;
 }
 
-function parseNum(raw: string): number {
-  const digits = raw.replace(/[^0-9]/g, '');
-  if (!digits) return 0;
-  const parsed = parseInt(digits, 10);
-  return Number.isNaN(parsed) ? 0 : Math.max(0, parsed);
-}
-
-function formatThousandsID(value: number): string {
-  return Math.max(0, Math.round(value)).toLocaleString('id-ID');
-}
-
 export function LiveSummarySidebar({
   activeView,
   onNavigate,
@@ -136,106 +111,9 @@ export function LiveSummarySidebar({
   onUpdateManualCash,
   onUpdatePaymentNote,
   onApplyQrMissingSale,
-  ocrMode = 'online',
 }: LiveSummarySidebarProps) {
-  const bcaCamInputRef = useRef<HTMLInputElement | null>(null);
-  const bcaGalleryInputRef = useRef<HTMLInputElement | null>(null);
-  const tiktokCamInputRef = useRef<HTMLInputElement | null>(null);
-  const tiktokGalleryInputRef = useRef<HTMLInputElement | null>(null);
-  const gofoodCamInputRef = useRef<HTMLInputElement | null>(null);
-  const gofoodGalleryInputRef = useRef<HTMLInputElement | null>(null);
-
-  const bcaDropdownRef = useRef<HTMLDivElement | null>(null);
-  const tiktokDropdownRef = useRef<HTMLDivElement | null>(null);
-  const gofoodDropdownRef = useRef<HTMLDivElement | null>(null);
-
   const [priceModalOpen, setPriceModalOpen] = useState(false);
-  const [draftPrices, setDraftPrices] = useState<PortionPrices>(() =>
-    normalizePortionPrices(portionPrices),
-  );
-  const [isPriceEditMode, setIsPriceEditMode] = useState(false);
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [newMenuName, setNewMenuName] = useState('');
-  const [newMenuPrice, setNewMenuPrice] = useState('');
-  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [mobileTableOpen, setMobileTableOpen] = useState(false);
-
-  const [bcaMenuOpen, setBcaMenuOpen] = useState(false);
-  const [bcaPhotos, setBcaPhotos] = useState<PhotoScanItem[]>([]);
-  const bcaPhotosRef = useRef<PhotoScanItem[]>(bcaPhotos);
-  bcaPhotosRef.current = bcaPhotos;
-  const [isScanningBca, setIsScanningBca] = useState(false);
-  const [bcaScanError, setBcaScanError] = useState<string | null>(null);
-  const [bcaScanNotice, setBcaScanNotice] = useState<string | null>(null);
-  const [bcaOcrSource, setBcaOcrSource] = useState<HybridOcrSource | null>(null);
-
-  const [tiktokMenuOpen, setTiktokMenuOpen] = useState(false);
-  const [tiktokPhotos, setTiktokPhotos] = useState<PhotoScanItem[]>([]);
-  const tiktokPhotosRef = useRef<PhotoScanItem[]>(tiktokPhotos);
-  tiktokPhotosRef.current = tiktokPhotos;
-  const [isScanningTiktok, setIsScanningTiktok] = useState(false);
-  const [tiktokScanError, setTiktokScanError] = useState<string | null>(null);
-  const [tiktokScanNotice, setTiktokScanNotice] = useState<string | null>(null);
-  const [tiktokOcrSource, setTiktokOcrSource] = useState<HybridOcrSource | null>(null);
-
-  const [gofoodMenuOpen, setGofoodMenuOpen] = useState(false);
-  const [gofoodPhotos, setGofoodPhotos] = useState<PhotoScanItem[]>([]);
-  const gofoodPhotosRef = useRef<PhotoScanItem[]>(gofoodPhotos);
-  gofoodPhotosRef.current = gofoodPhotos;
-  const [isScanningGofood, setIsScanningGofood] = useState(false);
-  const [gofoodScanError, setGofoodScanError] = useState<string | null>(null);
-  const [gofoodScanNotice, setGofoodScanNotice] = useState<string | null>(null);
-  const [gofoodOcrSource, setGofoodOcrSource] = useState<HybridOcrSource | null>(null);
-
-  const [isPreparingChannel, setIsPreparingChannel] = useState<
-    Record<'bca' | 'tiktok' | 'gofood', boolean>
-  >({
-    bca: false,
-    tiktok: false,
-    gofood: false,
-  });
-  const filePrepLockRef = useRef<Record<'bca' | 'tiktok' | 'gofood', boolean>>({
-    bca: false,
-    tiktok: false,
-    gofood: false,
-  });
-  const scanningLockRef = useRef<Record<'bca' | 'tiktok' | 'gofood', boolean>>({
-    bca: false,
-    tiktok: false,
-    gofood: false,
-  });
-
-  useEffect(() => {
-    if (!bcaMenuOpen && !tiktokMenuOpen && !gofoodMenuOpen) return;
-    const handleOutsideClick = (event: MouseEvent | TouchEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (bcaMenuOpen && bcaDropdownRef.current && !bcaDropdownRef.current.contains(target)) {
-        setBcaMenuOpen(false);
-      }
-      if (
-        tiktokMenuOpen &&
-        tiktokDropdownRef.current &&
-        !tiktokDropdownRef.current.contains(target)
-      ) {
-        setTiktokMenuOpen(false);
-      }
-      if (
-        gofoodMenuOpen &&
-        gofoodDropdownRef.current &&
-        !gofoodDropdownRef.current.contains(target)
-      ) {
-        setGofoodMenuOpen(false);
-      }
-    };
-
-    document.addEventListener('mousedown', handleOutsideClick);
-    document.addEventListener('touchstart', handleOutsideClick);
-    return () => {
-      document.removeEventListener('mousedown', handleOutsideClick);
-      document.removeEventListener('touchstart', handleOutsideClick);
-    };
-  }, [bcaMenuOpen, tiktokMenuOpen, gofoodMenuOpen]);
 
   const kuahSummary = useMemo(
     () => formatKuahVariantsSummary(kuahVariants),
@@ -340,378 +218,7 @@ export function LiveSummarySidebar({
     kuahPackaging,
   ]);
 
-  const openPriceModal = () => {
-    const normalized = normalizePortionPrices(portionPrices);
-    setDraftPrices({
-      bojot: {...normalized.bojot},
-      mozza: {...normalized.mozza},
-      ayam: {...normalized.ayam},
-      beef: {...normalized.beef},
-      kuah: normalized.kuah,
-      mixBojotMozza: normalized.mixBojotMozza,
-      mixAyamBeef: normalized.mixAyamBeef,
-      frozen: normalized.frozen,
-      airMineral: normalized.airMineral,
-      customMenus: [...(normalized.customMenus ?? [])],
-      hiddenPriceKeys: [...(normalized.hiddenPriceKeys ?? [])],
-    });
-    setIsPriceEditMode(false);
-    setAddMenuOpen(false);
-    setNewMenuName('');
-    setNewMenuPrice('');
-    setConfirmDeleteKey(null);
-    setPriceModalOpen(true);
-  };
 
-  const closePriceModal = () => {
-    setIsPriceEditMode(false);
-    setAddMenuOpen(false);
-    setConfirmDeleteKey(null);
-    setPriceModalOpen(false);
-  };
-
-  const handleSavePrices = () => {
-    onUpdatePortionPrices(normalizePortionPrices(draftPrices));
-    closePriceModal();
-  };
-
-  const handleAddCustomMenu = () => {
-    const trimmedName = newMenuName.trim();
-    if (!trimmedName) return;
-    const priceNum = parseNum(newMenuPrice);
-    const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setDraftPrices((prev) => ({
-      ...prev,
-      customMenus: [...(prev.customMenus ?? []), {id, name: trimmedName, price: priceNum}],
-    }));
-    setNewMenuName('');
-    setNewMenuPrice('');
-    setAddMenuOpen(false);
-  };
-
-  const handleConfirmDeletePriceRow = (rowKey: string) => {
-    if (rowKey.startsWith('custom:')) {
-      const targetId = rowKey.slice('custom:'.length);
-      setDraftPrices((prev) => ({
-        ...prev,
-        customMenus: (prev.customMenus ?? []).filter((item) => item.id !== targetId),
-      }));
-    } else {
-      setDraftPrices((prev) => ({
-        ...prev,
-        hiddenPriceKeys: Array.from(new Set([...(prev.hiddenPriceKeys ?? []), rowKey])),
-      }));
-    }
-    setConfirmDeleteKey(null);
-  };
-
-  interface PaymentChannelBinding {
-    prefix: 'bca' | 'tiktok' | 'gofood';
-    defaultLabel: string;
-    loadErrorMsg: string;
-    scanErrorMsg: string;
-    photosRef: React.MutableRefObject<PhotoScanItem[]>;
-    isScanning: boolean;
-    setMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
-    setPhotos: React.Dispatch<React.SetStateAction<PhotoScanItem[]>>;
-    setIsScanning: React.Dispatch<React.SetStateAction<boolean>>;
-    setScanError: React.Dispatch<React.SetStateAction<string | null>>;
-    setScanNotice: React.Dispatch<React.SetStateAction<string | null>>;
-    setOcrSource: React.Dispatch<React.SetStateAction<HybridOcrSource | null>>;
-    onSuccessTotal: (totalDetected: number, lastSource: HybridOcrSource | null) => void;
-  }
-
-  const getChannelBinding = (channel: 'bca' | 'tiktok' | 'gofood'): PaymentChannelBinding => {
-    if (channel === 'bca') {
-      return {
-        prefix: 'bca',
-        defaultLabel: 'Foto BCA',
-        loadErrorMsg: 'Gagal memuat foto Merchant BCA.',
-        scanErrorMsg: 'Gagal membaca screenshot Merchant BCA.',
-        photosRef: bcaPhotosRef,
-        isScanning: isScanningBca,
-        setMenuOpen: setBcaMenuOpen,
-        setPhotos: setBcaPhotos,
-        setIsScanning: setIsScanningBca,
-        setScanError: setBcaScanError,
-        setScanNotice: setBcaScanNotice,
-        setOcrSource: setBcaOcrSource,
-        onSuccessTotal: (totalDetected, lastSource) => {
-          if (totalDetected > 0) {
-            onUpdatePaymentField('qrBca', totalDetected);
-          } else if (qrBca > 0) {
-            setBcaScanNotice(
-              `Hasil Scan BCA terbaca Rp 0 — nilai QR BCA (${formatRupiah(qrBca)}) dipertahankan.`,
-            );
-          } else {
-            setBcaScanNotice(
-              lastSource === 'offline'
-                ? 'Offline OCR tidak menemukan nominal QR BCA yang valid (Rp 0).'
-                : 'Nominal QR BCA tidak terdeteksi (Rp 0) dari gambar.',
-            );
-          }
-        },
-      };
-    }
-    if (channel === 'tiktok') {
-      return {
-        prefix: 'tiktok',
-        defaultLabel: 'Foto TikTok',
-        loadErrorMsg: 'Gagal memuat foto TikTok Go.',
-        scanErrorMsg: 'Gagal membaca screenshot TikTok Go.',
-        photosRef: tiktokPhotosRef,
-        isScanning: isScanningTiktok,
-        setMenuOpen: setTiktokMenuOpen,
-        setPhotos: setTiktokPhotos,
-        setIsScanning: setIsScanningTiktok,
-        setScanError: setTiktokScanError,
-        setScanNotice: setTiktokScanNotice,
-        setOcrSource: setTiktokOcrSource,
-        onSuccessTotal: (totalDetected, lastSource) => {
-          if (totalDetected > 0) {
-            onUpdatePaymentField('tiktokScanAmount', totalDetected);
-            if (tiktokGoNet === 0) {
-              onUpdatePaymentField('tiktokGo', totalDetected);
-            }
-          } else if (tiktokGoNet > 0 || tiktokScanAmount > 0) {
-            setTiktokScanNotice(
-              'Hasil Scan TikTok terbaca Rp 0 — nilai TikTok Go sebelumnya dipertahankan.',
-            );
-          } else {
-            setTiktokScanNotice(
-              lastSource === 'offline'
-                ? 'Offline OCR tidak menemukan nominal TikTok Go yang valid (Rp 0).'
-                : 'Nominal TikTok Go tidak terdeteksi (Rp 0) dari gambar.',
-            );
-          }
-        },
-      };
-    }
-    return {
-      prefix: 'gofood',
-      defaultLabel: 'Foto GoFood',
-      loadErrorMsg: 'Gagal memuat foto GoFood / GoBiz.',
-      scanErrorMsg: 'Gagal membaca screenshot GoFood / GoBiz.',
-      photosRef: gofoodPhotosRef,
-      isScanning: isScanningGofood,
-      setMenuOpen: setGofoodMenuOpen,
-      setPhotos: setGofoodPhotos,
-      setIsScanning: setIsScanningGofood,
-      setScanError: setGofoodScanError,
-      setScanNotice: setGofoodScanNotice,
-      setOcrSource: setGofoodOcrSource,
-      onSuccessTotal: (totalDetected, lastSource) => {
-        if (totalDetected > 0) {
-          onUpdatePaymentField('gofood', totalDetected);
-        } else if (gofood > 0) {
-          setGofoodScanNotice(
-            `Hasil Scan GoFood terbaca Rp 0 — nilai GoFood (${formatRupiah(gofood)}) dipertahankan.`,
-          );
-        } else {
-          setGofoodScanNotice(
-            lastSource === 'offline'
-              ? 'Offline OCR tidak menemukan nominal GoFood yang valid (Rp 0).'
-              : 'Nominal GoFood tidak terdeteksi (Rp 0) dari gambar.',
-          );
-        }
-      },
-    };
-  };
-
-  const addChannelFiles = async (
-    channel: 'bca' | 'tiktok' | 'gofood',
-    fileList: FileList | File[],
-  ) => {
-    if (filePrepLockRef.current[channel] || scanningLockRef.current[channel]) return;
-    const ch = getChannelBinding(channel);
-    const imageFiles = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
-    if (imageFiles.length === 0) return;
-    filePrepLockRef.current[channel] = true;
-    setIsPreparingChannel((prev) => ({...prev, [channel]: true}));
-    ch.setMenuOpen(false);
-    ch.setScanError(null);
-    ch.setScanNotice(null);
-    try {
-      const preparedList: Array<{label: string; fileName: string; dataUrl: string; mimeType: string}> = [];
-      await processSalesOcrSequentially(imageFiles, async (file) => {
-        const prepared = await prepareSalesOcrImage(file, {
-          fileName: file.name || `${ch.prefix}.jpg`,
-          mimeType: file.type || 'image/jpeg',
-        });
-        preparedList.push({
-          label: file.name || ch.defaultLabel,
-          fileName: prepared.file.name,
-          dataUrl: prepared.dataUrl,
-          mimeType: prepared.mimeType,
-        });
-      });
-      const newItems: PhotoScanItem[] = preparedList.map((entry, idx) => ({
-        id: `${ch.prefix}-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
-        label: entry.label,
-        fileName: entry.fileName,
-        dataUrl: entry.dataUrl,
-        mimeType: entry.mimeType,
-        status: 'ready',
-      }));
-      const next = [...ch.photosRef.current, ...newItems];
-      ch.photosRef.current = next;
-      ch.setPhotos(next);
-    } catch (err) {
-      ch.setScanError(err instanceof Error ? err.message : ch.loadErrorMsg);
-    } finally {
-      filePrepLockRef.current[channel] = false;
-      setIsPreparingChannel((prev) => ({...prev, [channel]: false}));
-    }
-  };
-
-  const rotateChannelPhoto = async (
-    channel: 'bca' | 'tiktok' | 'gofood',
-    photoId: string,
-  ) => {
-    const ch = getChannelBinding(channel);
-    if (ch.isScanning || scanningLockRef.current[channel] || filePrepLockRef.current[channel]) {
-      return;
-    }
-    const target = ch.photosRef.current.find((p) => p.id === photoId);
-    if (!target) return;
-    filePrepLockRef.current[channel] = true;
-    setIsPreparingChannel((prev) => ({...prev, [channel]: true}));
-    ch.setScanError(null);
-    ch.setScanNotice(null);
-    try {
-      const rotated = await rotateSalesOcrImage90(
-        target.dataUrl,
-        true,
-        target.fileName || 'pay.jpg',
-      );
-      const next = ch.photosRef.current.map((item) =>
-        item.id === photoId
-          ? {
-              ...item,
-              fileName: rotated.file.name,
-              dataUrl: rotated.dataUrl,
-              mimeType: rotated.mimeType,
-              status: 'ready' as const,
-              error: undefined,
-            }
-          : item,
-      );
-      ch.photosRef.current = next;
-      ch.setPhotos(next);
-    } catch (err) {
-      ch.setScanError(err instanceof Error ? err.message : 'Gagal memutar foto.');
-    } finally {
-      filePrepLockRef.current[channel] = false;
-      setIsPreparingChannel((prev) => ({...prev, [channel]: false}));
-    }
-  };
-
-  const removeChannelPhoto = (
-    channel: 'bca' | 'tiktok' | 'gofood',
-    photoId: string,
-  ) => {
-    const ch = getChannelBinding(channel);
-    if (ch.isScanning || scanningLockRef.current[channel] || filePrepLockRef.current[channel]) {
-      return;
-    }
-    const next = ch.photosRef.current.filter((item) => item.id !== photoId);
-    ch.photosRef.current = next;
-    ch.setPhotos(next);
-    if (next.length === 0) {
-      ch.setOcrSource(null);
-    }
-  };
-
-  const runChannelScanTargets = async (
-    channel: 'bca' | 'tiktok' | 'gofood',
-    targets: PhotoScanItem[],
-  ) => {
-    const ch = getChannelBinding(channel);
-    if (
-      targets.length === 0 ||
-      ch.isScanning ||
-      scanningLockRef.current[channel] ||
-      filePrepLockRef.current[channel]
-    ) {
-      return;
-    }
-    scanningLockRef.current[channel] = true;
-    const targetIds = new Set(targets.map((t) => t.id));
-    ch.setIsScanning(true);
-    ch.setScanError(null);
-    ch.setScanNotice(null);
-
-    const analyzingList = ch.photosRef.current.map((item) =>
-      targetIds.has(item.id)
-        ? {...item, status: 'analyzing' as const, error: undefined}
-        : item,
-    );
-    ch.photosRef.current = analyzingList;
-    ch.setPhotos(analyzingList);
-
-    let totalDetected = 0;
-    let hadSuccess = false;
-    let lastSource: HybridOcrSource | null = null;
-
-    try {
-      for (const target of targets) {
-        try {
-          const prepared = await prepareSalesOcrImage(target.dataUrl, {
-            fileName: target.fileName || 'pay.jpg',
-            mimeType: target.mimeType || 'image/jpeg',
-            force: !isSalesOcrAlreadyPrepared(target.dataUrl),
-          });
-          const ocrRes = await runOfflinePaymentOcrWithRoi(prepared.file, ch.prefix);
-          totalDetected += ocrRes.amount;
-          hadSuccess = true;
-          lastSource = ocrRes.engine;
-          const doneList = ch.photosRef.current.map((item) =>
-            item.id === target.id
-              ? {...item, status: 'done' as const, ocrSource: ocrRes.engine, error: undefined}
-              : item,
-          );
-          ch.photosRef.current = doneList;
-          ch.setPhotos(doneList);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : ch.scanErrorMsg;
-          ch.setScanError(msg);
-          const errList = ch.photosRef.current.map((item) =>
-            item.id === target.id ? {...item, status: 'error' as const, error: msg} : item,
-          );
-          ch.photosRef.current = errList;
-          ch.setPhotos(errList);
-        }
-      }
-
-      if (lastSource) {
-        ch.setOcrSource(lastSource);
-      }
-
-      if (hadSuccess) {
-        ch.onSuccessTotal(totalDetected, lastSource);
-      }
-    } finally {
-      scanningLockRef.current[channel] = false;
-      ch.setIsScanning(false);
-    }
-  };
-
-  const handleBcaFiles = (fileList: FileList | File[]) => addChannelFiles('bca', fileList);
-  const handleRotateBcaPhoto = (photoId: string) => rotateChannelPhoto('bca', photoId);
-  const handleRemoveBcaPhoto = (photoId: string) => removeChannelPhoto('bca', photoId);
-  const runBcaScanTargets = (targets: PhotoScanItem[]) => runChannelScanTargets('bca', targets);
-
-  const handleTiktokFiles = (fileList: FileList | File[]) => addChannelFiles('tiktok', fileList);
-  const handleRotateTiktokPhoto = (photoId: string) => rotateChannelPhoto('tiktok', photoId);
-  const handleRemoveTiktokPhoto = (photoId: string) => removeChannelPhoto('tiktok', photoId);
-  const runTiktokScanTargets = (targets: PhotoScanItem[]) =>
-    runChannelScanTargets('tiktok', targets);
-
-  const handleGofoodFiles = (fileList: FileList | File[]) => addChannelFiles('gofood', fileList);
-  const handleRotateGofoodPhoto = (photoId: string) => rotateChannelPhoto('gofood', photoId);
-  const handleRemoveGofoodPhoto = (photoId: string) => removeChannelPhoto('gofood', photoId);
-  const runGofoodScanTargets = (targets: PhotoScanItem[]) =>
-    runChannelScanTargets('gofood', targets);
 
   const shortIdDate = receiptDate
     ? formatShiftDateIndonesia(receiptDate).shortShiftDate || formatIsoDateShortID(receiptDate)
@@ -838,7 +345,7 @@ export function LiveSummarySidebar({
             </h3>
             <button
               type="button"
-              onClick={openPriceModal}
+              onClick={() => setPriceModalOpen(true)}
               className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
               <Settings2 className="w-3.5 h-3.5" />
@@ -875,529 +382,207 @@ export function LiveSummarySidebar({
 
           {/* Row 1: Grid 2 Columns — QR BCA (left) & TikTok Go (right) */}
           <div className="grid grid-cols-2 gap-3 items-stretch">
-            {/* Left Column: QR BCA */}
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 flex flex-col justify-between gap-2 min-w-0">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
-                    QR BCA
-                  </span>
-
-                  <div className="relative shrink-0" ref={bcaDropdownRef}>
-                    <input
-                      ref={bcaCamInputRef}
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files.length > 0) {
-                          void handleBcaFiles(e.target.files);
-                        }
-                        e.target.value = '';
-                      }}
-                    />
-                    <input
-                      ref={bcaGalleryInputRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files.length > 0) {
-                          void handleBcaFiles(e.target.files);
-                        }
-                        e.target.value = '';
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTiktokMenuOpen(false);
-                        setGofoodMenuOpen(false);
-                        setBcaMenuOpen((prev) => !prev);
-                      }}
-                      disabled={isScanningBca || isPreparingChannel.bca}
-                      className="h-6 px-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-0.5 cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
-                    >
-                      {isScanningBca || isPreparingChannel.bca ? (
-                        <>
-                          <Loader2 className="w-2.5 h-2.5 animate-spin text-red-600 shrink-0" />
-                          <span>{isPreparingChannel.bca ? 'Siapkan...' : 'Scan...'}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Camera className="w-2.5 h-2.5 text-red-600 shrink-0" />
-                          <span>Scan BCA</span>
-                          <ChevronDown className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                        </>
-                      )}
-                    </button>
-
-                    {bcaMenuOpen && !isScanningBca && !isPreparingChannel.bca && (
-                      <div className="absolute right-0 mt-1 w-36 rounded-xl bg-white border border-slate-200 shadow-lg p-1 z-50 space-y-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBcaMenuOpen(false);
-                            bcaCamInputRef.current?.click();
-                          }}
-                          className="w-full h-8 px-2 rounded-lg hover:bg-slate-50 text-left text-[11px] font-semibold text-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        >
-                          <Camera className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                          <span>Kamera Bawaan</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBcaMenuOpen(false);
-                            bcaGalleryInputRef.current?.click();
-                          }}
-                          className="w-full h-8 px-2 rounded-lg hover:bg-slate-50 text-left text-[11px] font-semibold text-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        >
-                          <ImagePlus className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                          <span>Pilih Galeri</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1 bg-white rounded-lg border border-slate-200 focus-within:border-slate-400 px-2 h-9">
-                  <span className="text-[11px] font-semibold text-slate-400 shrink-0">Rp</span>
-                  <SafeNumericInput
-                    ariaLabel="Nominal QR BCA"
-                    value={qrBca}
-                    formatDisplay={formatThousandsID}
-                    onChange={(n) => onUpdatePaymentField('qrBca', n)}
-                    className="w-full min-w-0 text-xs sm:text-sm font-bold font-mono-num text-slate-900 bg-transparent focus:outline-none text-right"
-                  />
-                </div>
-
-                <MiniPhotoScanPreview
-                  compact={true}
-                  disabled={isScanningBca || isPreparingChannel.bca}
-                  photos={bcaPhotos}
-                  onRotate={(id) => void handleRotateBcaPhoto(id)}
-                  onRemove={handleRemoveBcaPhoto}
-                  onScanAll={() =>
-                    void runBcaScanTargets(bcaPhotosRef.current.filter((p) => p.status !== 'done'))
-                  }
-                  onRetryOne={(photo) => void runBcaScanTargets([photo])}
-                />
-              </div>
-
-              <div className="pt-2 border-t border-slate-200/70 space-y-1.5">
-                {bcaOcrSource && (
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className={`px-1.5 py-0.5 rounded-md text-[9px] font-bold tracking-tight inline-flex items-center gap-1 ${
-                        bcaOcrSource === 'offline'
-                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                          : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                      }`}
-                    >
-                      {bcaOcrSource === 'offline' ? '📴 Offline OCR' : '⚡ AI Online'}
-                    </span>
-                  </div>
-                )}
-                {bcaScanError && (
-                  <p className="text-[10px] text-red-600 leading-tight">{bcaScanError}</p>
-                )}
-                {bcaScanNotice && (
-                  <p className="text-[10px] text-amber-700 leading-tight font-medium">
-                    {bcaScanNotice}
+            <PaymentChannelCard
+              channel="bca"
+              title="QR BCA"
+              scanButtonLabel="Scan BCA"
+              defaultPhotoLabel="Foto BCA"
+              loadErrorMsg="Gagal memuat foto Merchant BCA."
+              scanErrorMsg="Gagal membaca screenshot Merchant BCA."
+              inputAriaLabel="Nominal QR BCA"
+              value={qrBca}
+              onChangeValue={(n) => onUpdatePaymentField('qrBca', n)}
+              onScanSuccess={(totalDetected, lastSource) => {
+                if (totalDetected > 0) {
+                  onUpdatePaymentField('qrBca', totalDetected);
+                  return;
+                }
+                if (qrBca > 0) {
+                  return {
+                    notice: `Hasil Scan BCA terbaca Rp 0 — nilai QR BCA (${formatRupiah(qrBca)}) dipertahankan.`,
+                  };
+                }
+                return {
+                  notice:
+                    lastSource === 'offline'
+                      ? 'Offline OCR tidak menemukan nominal QR BCA yang valid (Rp 0).'
+                      : 'Nominal QR BCA tidak terdeteksi (Rp 0) dari gambar.',
+                };
+              }}
+            >
+              {hasQrDiff ? (
+                <>
+                  <p className="text-[10px] font-mono-num font-semibold text-orange-700 leading-snug">
+                    POS: {formatRupiah(qrBcaDretail)} • QR BCA vs POS:{' '}
+                    {qrBcaDiff > 0 ? '+' : '-'}
+                    {formatRupiah(Math.abs(qrBcaDiff))}
                   </p>
-                )}
-                {hasQrDiff ? (
-                  <>
-                    <p className="text-[10px] font-mono-num font-semibold text-orange-700 leading-snug">
-                      POS: {formatRupiah(qrBcaDretail)} • QR BCA vs POS:{' '}
-                      {qrBcaDiff > 0 ? '+' : '-'}
-                      {formatRupiah(Math.abs(qrBcaDiff))}
+                  {qrBcaDiff < 0 ? (
+                    <p className="text-[10px] text-orange-800 font-medium leading-snug">
+                      QR BCA kurang {formatRupiah(Math.abs(qrBcaDiff))} dibanding POS.
                     </p>
-                    {qrBcaDiff < 0 ? (
-                      <p className="text-[10px] text-orange-800 font-medium leading-snug">
-                        QR BCA kurang {formatRupiah(Math.abs(qrBcaDiff))} dibanding POS.
+                  ) : qrStockSuggestion ? (
+                    <div className="rounded-lg bg-amber-50/90 border border-amber-200 p-1.5 space-y-1.5">
+                      <p className="text-[10px] text-amber-950 font-medium leading-snug">
+                        💡 {qrStockSuggestion.message}
                       </p>
-                    ) : qrStockSuggestion ? (
-                      <div className="rounded-lg bg-amber-50/90 border border-amber-200 p-1.5 space-y-1.5">
-                        <p className="text-[10px] text-amber-950 font-medium leading-snug">
-                          💡 {qrStockSuggestion.message}
-                        </p>
-                        {onApplyQrMissingSale && (
-                          <button
-                            type="button"
-                            onClick={() => onApplyQrMissingSale(qrStockSuggestion)}
-                            className="w-full h-7 px-2 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                          >
-                            <Plus className="w-3 h-3 shrink-0" />
-                            <span>Tambahkan ke Penjualan</span>
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="rounded-lg bg-amber-50/90 border border-amber-200 p-1.5">
-                        <p className="text-[10px] text-amber-950 font-medium leading-snug">
-                          💡 QR BCA lebih +{formatRupiah(qrBcaDiff)} dibanding POS. Cek ulang
-                          nominal mutasi QR BCA, struk POS, atau isi Sisa Fisik di Tab Stock
-                          Tersisa untuk rekomendasi item &amp; Kuah.
-                        </p>
-                      </div>
-                    )}
-                  </>
-                ) : qrBcaDretail > 0 ? (
-                  <p className="text-[10px] font-mono-num font-semibold text-emerald-700 leading-snug">
-                    ✓ Cocok dengan QR POS ({formatRupiah(qrBcaDretail)})
-                  </p>
-                ) : (
-                  <p className="text-[10px] text-slate-500 leading-snug">
-                    {qrBca > 0
-                      ? 'Input QR BCA siap dicocokkan dengan struk POS.'
-                      : 'Scan mutasi BCA atau isi nominal QR BCA.'}
-                  </p>
-                )}
-                {(hasQrDiff || Boolean(paymentSummary.qrBcaDiffNote?.trim())) &&
-                  onUpdatePaymentNote && (
-                    <input
-                      type="text"
-                      aria-label="Catatan selisih QR BCA"
-                      placeholder="Catatan selisih QR BCA..."
-                      value={paymentSummary.qrBcaDiffNote ?? ''}
-                      onChange={(e) => onUpdatePaymentNote('qrBcaDiffNote', e.target.value)}
-                      className="w-full h-7 rounded-md border border-orange-200 bg-white px-2 text-[10px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-orange-400"
-                    />
-                  )}
-              </div>
-            </div>
-
-            {/* Right Column: TikTok Go */}
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 flex flex-col justify-between gap-2 min-w-0">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
-                    TikTok Go
-                  </span>
-
-                  <div className="relative shrink-0" ref={tiktokDropdownRef}>
-                    <input
-                      ref={tiktokCamInputRef}
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files.length > 0) {
-                          void handleTiktokFiles(e.target.files);
-                        }
-                        e.target.value = '';
-                      }}
-                    />
-                    <input
-                      ref={tiktokGalleryInputRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files.length > 0) {
-                          void handleTiktokFiles(e.target.files);
-                        }
-                        e.target.value = '';
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBcaMenuOpen(false);
-                        setGofoodMenuOpen(false);
-                        setTiktokMenuOpen((prev) => !prev);
-                      }}
-                      disabled={isScanningTiktok || isPreparingChannel.tiktok}
-                      className="h-6 px-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-0.5 cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
-                    >
-                      {isScanningTiktok || isPreparingChannel.tiktok ? (
-                        <>
-                          <Loader2 className="w-2.5 h-2.5 animate-spin text-red-600 shrink-0" />
-                          <span>{isPreparingChannel.tiktok ? 'Siapkan...' : 'Scan...'}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Camera className="w-2.5 h-2.5 text-red-600 shrink-0" />
-                          <span>Scan TikTok</span>
-                          <ChevronDown className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                        </>
+                      {onApplyQrMissingSale && (
+                        <button
+                          type="button"
+                          onClick={() => onApplyQrMissingSale(qrStockSuggestion)}
+                          className="w-full h-7 px-2 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <Plus className="w-3 h-3 shrink-0" />
+                          <span>Tambahkan ke Penjualan</span>
+                        </button>
                       )}
-                    </button>
-
-                    {tiktokMenuOpen && !isScanningTiktok && !isPreparingChannel.tiktok && (
-                      <div className="absolute right-0 mt-1 w-36 rounded-xl bg-white border border-slate-200 shadow-lg p-1 z-50 space-y-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTiktokMenuOpen(false);
-                            tiktokCamInputRef.current?.click();
-                          }}
-                          className="w-full h-8 px-2 rounded-lg hover:bg-slate-50 text-left text-[11px] font-semibold text-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        >
-                          <Camera className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                          <span>Kamera Bawaan</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTiktokMenuOpen(false);
-                            tiktokGalleryInputRef.current?.click();
-                          }}
-                          className="w-full h-8 px-2 rounded-lg hover:bg-slate-50 text-left text-[11px] font-semibold text-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        >
-                          <ImagePlus className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                          <span>Pilih Galeri</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1 bg-white rounded-lg border border-slate-200 focus-within:border-slate-400 px-2 h-9">
-                  <span className="text-[11px] font-semibold text-slate-400 shrink-0">Rp</span>
-                  <SafeNumericInput
-                    ariaLabel="Nominal TikTok Go"
-                    value={tiktokGoNet}
-                    formatDisplay={formatThousandsID}
-                    onChange={(n) => onUpdatePaymentField('tiktokGo', n)}
-                    className="w-full min-w-0 text-xs sm:text-sm font-bold font-mono-num text-slate-900 bg-transparent focus:outline-none text-right"
-                  />
-                </div>
-
-                <MiniPhotoScanPreview
-                  compact={true}
-                  disabled={isScanningTiktok || isPreparingChannel.tiktok}
-                  photos={tiktokPhotos}
-                  onRotate={(id) => void handleRotateTiktokPhoto(id)}
-                  onRemove={handleRemoveTiktokPhoto}
-                  onScanAll={() =>
-                    void runTiktokScanTargets(
-                      tiktokPhotosRef.current.filter((p) => p.status !== 'done'),
-                    )
-                  }
-                  onRetryOne={(photo) => void runTiktokScanTargets([photo])}
-                />
-              </div>
-
-              <div className="pt-2 border-t border-slate-200/70 space-y-1">
-                {tiktokOcrSource && (
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className={`px-1.5 py-0.5 rounded-md text-[9px] font-bold tracking-tight inline-flex items-center gap-1 ${
-                        tiktokOcrSource === 'offline'
-                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                          : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                      }`}
-                    >
-                      {tiktokOcrSource === 'offline' ? '📴 Offline OCR' : '⚡ AI Online'}
-                    </span>
-                  </div>
-                )}
-                {tiktokScanError && (
-                  <p className="text-[10px] text-red-600 leading-tight">{tiktokScanError}</p>
-                )}
-                {tiktokScanNotice && (
-                  <p className="text-[10px] text-amber-700 leading-tight font-medium">
-                    {tiktokScanNotice}
-                  </p>
-                )}
-                {tiktokScanAmount > 0 ? (
-                  hasTiktokDiff ? (
-                    <p className="text-[10px] font-mono-num font-semibold text-orange-700 leading-snug">
-                      Scan TikTok: {formatRupiah(tiktokScanAmount)} (Selisih:{' '}
-                      {tiktokDiff > 0 ? '+' : '-'}
-                      {formatRupiah(Math.abs(tiktokDiff))})
-                    </p>
+                    </div>
                   ) : (
-                    <p className="text-[10px] font-mono-num font-semibold text-emerald-700 leading-snug">
-                      ✓ Cocok dengan TikTok POS ({formatRupiah(tiktokGoNet)})
-                    </p>
-                  )
-                ) : (
-                  <p className="text-[10px] text-slate-500 leading-snug">
-                    {tiktokGoNet > 0
-                      ? 'Nilai TikTok Go dari POS tercatat.'
-                      : 'Scan laporan TikTok Go atau isi nominalnya.'}
-                  </p>
-                )}
-                {(hasTiktokDiff || Boolean(paymentSummary.tiktokGoDiffNote?.trim())) &&
-                  onUpdatePaymentNote && (
-                    <input
-                      type="text"
-                      aria-label="Catatan selisih TikTok Go"
-                      placeholder="Catatan selisih TikTok Go..."
-                      value={paymentSummary.tiktokGoDiffNote ?? ''}
-                      onChange={(e) => onUpdatePaymentNote('tiktokGoDiffNote', e.target.value)}
-                      className="w-full h-7 rounded-md border border-orange-200 bg-white px-2 text-[10px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-orange-400"
-                    />
+                    <div className="rounded-lg bg-amber-50/90 border border-amber-200 p-1.5">
+                      <p className="text-[10px] text-amber-950 font-medium leading-snug">
+                        💡 QR BCA lebih +{formatRupiah(qrBcaDiff)} dibanding POS. Cek ulang
+                        nominal mutasi QR BCA, struk POS, atau isi Sisa Fisik di Tab Stock
+                        Tersisa untuk rekomendasi item &amp; Kuah.
+                      </p>
+                    </div>
                   )}
-              </div>
-            </div>
+                </>
+              ) : qrBcaDretail > 0 ? (
+                <p className="text-[10px] font-mono-num font-semibold text-emerald-700 leading-snug">
+                  ✓ Cocok dengan QR POS ({formatRupiah(qrBcaDretail)})
+                </p>
+              ) : (
+                <p className="text-[10px] text-slate-500 leading-snug">
+                  {qrBca > 0
+                    ? 'Input QR BCA siap dicocokkan dengan struk POS.'
+                    : 'Scan mutasi BCA atau isi nominal QR BCA.'}
+                </p>
+              )}
+              {(hasQrDiff || Boolean(paymentSummary.qrBcaDiffNote?.trim())) &&
+                onUpdatePaymentNote && (
+                  <input
+                    type="text"
+                    aria-label="Catatan selisih QR BCA"
+                    placeholder="Catatan selisih QR BCA..."
+                    value={paymentSummary.qrBcaDiffNote ?? ''}
+                    onChange={(e) => onUpdatePaymentNote('qrBcaDiffNote', e.target.value)}
+                    className="w-full h-7 rounded-md border border-orange-200 bg-white px-2 text-[10px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-orange-400"
+                  />
+                )}
+            </PaymentChannelCard>
+
+            <PaymentChannelCard
+              channel="tiktok"
+              title="TikTok Go"
+              scanButtonLabel="Scan TikTok"
+              defaultPhotoLabel="Foto TikTok"
+              loadErrorMsg="Gagal memuat foto TikTok Go."
+              scanErrorMsg="Gagal membaca screenshot TikTok Go."
+              inputAriaLabel="Nominal TikTok Go"
+              value={tiktokGoNet}
+              onChangeValue={(n) => onUpdatePaymentField('tiktokGo', n)}
+              onScanSuccess={(totalDetected, lastSource) => {
+                if (totalDetected > 0) {
+                  onUpdatePaymentField('tiktokScanAmount', totalDetected);
+                  if (tiktokGoNet === 0) {
+                    onUpdatePaymentField('tiktokGo', totalDetected);
+                  }
+                  return;
+                }
+                if (tiktokGoNet > 0 || tiktokScanAmount > 0) {
+                  return {
+                    notice: 'Hasil Scan TikTok terbaca Rp 0 — nilai TikTok Go sebelumnya dipertahankan.',
+                  };
+                }
+                return {
+                  notice:
+                    lastSource === 'offline'
+                      ? 'Offline OCR tidak menemukan nominal TikTok Go yang valid (Rp 0).'
+                      : 'Nominal TikTok Go tidak terdeteksi (Rp 0) dari gambar.',
+                };
+              }}
+            >
+              {tiktokScanAmount > 0 ? (
+                hasTiktokDiff ? (
+                  <p className="text-[10px] font-mono-num font-semibold text-orange-700 leading-snug">
+                    Scan TikTok: {formatRupiah(tiktokScanAmount)} (Selisih:{' '}
+                    {tiktokDiff > 0 ? '+' : '-'}
+                    {formatRupiah(Math.abs(tiktokDiff))})
+                  </p>
+                ) : (
+                  <p className="text-[10px] font-mono-num font-semibold text-emerald-700 leading-snug">
+                    ✓ Cocok dengan TikTok POS ({formatRupiah(tiktokGoNet)})
+                  </p>
+                )
+              ) : (
+                <p className="text-[10px] text-slate-500 leading-snug">
+                  {tiktokGoNet > 0
+                    ? 'Nilai TikTok Go dari POS tercatat.'
+                    : 'Scan laporan TikTok Go atau isi nominalnya.'}
+                </p>
+              )}
+              {(hasTiktokDiff || Boolean(paymentSummary.tiktokGoDiffNote?.trim())) &&
+                onUpdatePaymentNote && (
+                  <input
+                    type="text"
+                    aria-label="Catatan selisih TikTok Go"
+                    placeholder="Catatan selisih TikTok Go..."
+                    value={paymentSummary.tiktokGoDiffNote ?? ''}
+                    onChange={(e) => onUpdatePaymentNote('tiktokGoDiffNote', e.target.value)}
+                    className="w-full h-7 rounded-md border border-orange-200 bg-white px-2 text-[10px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-orange-400"
+                  />
+                )}
+            </PaymentChannelCard>
           </div>
 
           {/* Row 2: Grid 2 Columns — GoFood (left, below QR BCA) & Discount Bill (right, standalone) */}
           <div className="grid grid-cols-2 gap-3 items-stretch">
-            {/* Left Column: GoFood */}
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 flex flex-col justify-between gap-2 min-w-0">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
-                    GoFood
-                  </span>
-
-                  <div className="relative shrink-0" ref={gofoodDropdownRef}>
-                    <input
-                      ref={gofoodCamInputRef}
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files.length > 0) {
-                          void handleGofoodFiles(e.target.files);
-                        }
-                        e.target.value = '';
-                      }}
-                    />
-                    <input
-                      ref={gofoodGalleryInputRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files.length > 0) {
-                          void handleGofoodFiles(e.target.files);
-                        }
-                        e.target.value = '';
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBcaMenuOpen(false);
-                        setTiktokMenuOpen(false);
-                        setGofoodMenuOpen((prev) => !prev);
-                      }}
-                      disabled={isScanningGofood || isPreparingChannel.gofood}
-                      className="h-6 px-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-0.5 cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
-                    >
-                      {isScanningGofood || isPreparingChannel.gofood ? (
-                        <>
-                          <Loader2 className="w-2.5 h-2.5 animate-spin text-red-600 shrink-0" />
-                          <span>{isPreparingChannel.gofood ? 'Siapkan...' : 'Scan...'}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Camera className="w-2.5 h-2.5 text-red-600 shrink-0" />
-                          <span>Scan GoFood</span>
-                          <ChevronDown className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                        </>
-                      )}
-                    </button>
-
-                    {gofoodMenuOpen && !isScanningGofood && !isPreparingChannel.gofood && (
-                      <div className="absolute right-0 mt-1 w-36 rounded-xl bg-white border border-slate-200 shadow-lg p-1 z-50 space-y-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setGofoodMenuOpen(false);
-                            gofoodCamInputRef.current?.click();
-                          }}
-                          className="w-full h-8 px-2 rounded-lg hover:bg-slate-50 text-left text-[11px] font-semibold text-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        >
-                          <Camera className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                          <span>Kamera Bawaan</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setGofoodMenuOpen(false);
-                            gofoodGalleryInputRef.current?.click();
-                          }}
-                          className="w-full h-8 px-2 rounded-lg hover:bg-slate-50 text-left text-[11px] font-semibold text-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        >
-                          <ImagePlus className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                          <span>Pilih Galeri</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1 bg-white rounded-lg border border-slate-200 focus-within:border-slate-400 px-2 h-9">
-                  <span className="text-[11px] font-semibold text-slate-400 shrink-0">Rp</span>
-                  <SafeNumericInput
-                    ariaLabel="Nominal GoFood"
-                    value={gofood}
-                    formatDisplay={formatThousandsID}
-                    onChange={(n) => onUpdatePaymentField('gofood', n)}
-                    className="w-full min-w-0 text-xs sm:text-sm font-bold font-mono-num text-slate-900 bg-transparent focus:outline-none text-right"
-                  />
-                </div>
-
-                <MiniPhotoScanPreview
-                  compact={true}
-                  disabled={isScanningGofood || isPreparingChannel.gofood}
-                  photos={gofoodPhotos}
-                  onRotate={(id) => void handleRotateGofoodPhoto(id)}
-                  onRemove={handleRemoveGofoodPhoto}
-                  onScanAll={() =>
-                    void runGofoodScanTargets(
-                      gofoodPhotosRef.current.filter((p) => p.status !== 'done'),
-                    )
-                  }
-                  onRetryOne={(photo) => void runGofoodScanTargets([photo])}
-                />
-              </div>
-
-              <div className="pt-2 border-t border-slate-200/70 space-y-1">
-                {gofoodOcrSource && (
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className={`px-1.5 py-0.5 rounded-md text-[9px] font-bold tracking-tight inline-flex items-center gap-1 ${
-                        gofoodOcrSource === 'offline'
-                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                          : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                      }`}
-                    >
-                      {gofoodOcrSource === 'offline' ? '📴 Offline OCR' : '⚡ AI Online'}
-                    </span>
-                  </div>
-                )}
-                {gofoodScanError && (
-                  <p className="text-[10px] text-red-600 leading-tight">{gofoodScanError}</p>
-                )}
-                {gofoodScanNotice && (
-                  <p className="text-[10px] text-amber-700 leading-tight font-medium">
-                    {gofoodScanNotice}
-                  </p>
-                )}
-                {hasGofoodDiff ? (
-                  <p className="text-[10px] font-mono-num font-semibold text-orange-700 leading-snug">
-                    GoFood POS: {formatRupiah(posGofood)} (Selisih:{' '}
-                    {gofoodDiff > 0 ? '+' : '-'}
-                    {formatRupiah(Math.abs(gofoodDiff))})
-                  </p>
-                ) : posGofood > 0 ? (
-                  <p className="text-[10px] font-mono-num font-semibold text-emerald-700 leading-snug">
-                    ✓ Cocok dengan GoFood POS ({formatRupiah(posGofood)})
-                  </p>
-                ) : (
-                  <p className="text-[10px] text-slate-500 leading-snug">
-                    {gofood > 0
-                      ? 'Input GoFood siap dicocokkan dengan POS.'
-                      : 'Scan GoBiz / isi nominal GoFood.'}
-                  </p>
-                )}
-              </div>
-            </div>
+            <PaymentChannelCard
+              channel="gofood"
+              title="GoFood"
+              scanButtonLabel="Scan GoFood"
+              defaultPhotoLabel="Foto GoFood"
+              loadErrorMsg="Gagal memuat foto GoFood / GoBiz."
+              scanErrorMsg="Gagal membaca screenshot GoFood / GoBiz."
+              inputAriaLabel="Nominal GoFood"
+              value={gofood}
+              onChangeValue={(n) => onUpdatePaymentField('gofood', n)}
+              onScanSuccess={(totalDetected, lastSource) => {
+                if (totalDetected > 0) {
+                  onUpdatePaymentField('gofood', totalDetected);
+                  return;
+                }
+                if (gofood > 0) {
+                  return {
+                    notice: `Hasil Scan GoFood terbaca Rp 0 — nilai GoFood (${formatRupiah(gofood)}) dipertahankan.`,
+                  };
+                }
+                return {
+                  notice:
+                    lastSource === 'offline'
+                      ? 'Offline OCR tidak menemukan nominal GoFood yang valid (Rp 0).'
+                      : 'Nominal GoFood tidak terdeteksi (Rp 0) dari gambar.',
+                };
+              }}
+            >
+              {hasGofoodDiff ? (
+                <p className="text-[10px] font-mono-num font-semibold text-orange-700 leading-snug">
+                  GoFood POS: {formatRupiah(posGofood)} (Selisih:{' '}
+                  {gofoodDiff > 0 ? '+' : '-'}
+                  {formatRupiah(Math.abs(gofoodDiff))})
+                </p>
+              ) : posGofood > 0 ? (
+                <p className="text-[10px] font-mono-num font-semibold text-emerald-700 leading-snug">
+                  ✓ Cocok dengan GoFood POS ({formatRupiah(posGofood)})
+                </p>
+              ) : (
+                <p className="text-[10px] text-slate-500 leading-snug">
+                  {gofood > 0
+                    ? 'Input GoFood siap dicocokkan dengan POS.'
+                    : 'Scan GoBiz / isi nominal GoFood.'}
+                </p>
+              )}
+            </PaymentChannelCard>
 
             {/* Right Column: Standalone Discount Bill */}
             <div className="p-2.5 rounded-xl bg-orange-50/75 border border-orange-200/70 flex flex-col justify-between gap-2 min-w-0">
@@ -1766,436 +951,12 @@ export function LiveSummarySidebar({
         </section>
       </aside>
 
-      {/* Modal Pop-up Atur Harga Menu */}
-      {priceModalOpen && (() => {
-        const hiddenKeys = new Set(draftPrices.hiddenPriceKeys ?? []);
-        const besarRows = PAPER_BAG_CATEGORIES.map((key) => ({
-          rowKey: `besar:${key}`,
-          catKey: key,
-          label: `${CIMOL_CATEGORIES.find((c) => c.key === key)!.name} Besar`,
-        })).filter((r) => !hiddenKeys.has(r.rowKey));
-
-        const kecilRows = PAPER_BAG_CATEGORIES.map((key) => ({
-          rowKey: `kecil:${key}`,
-          catKey: key,
-          label: `${CIMOL_CATEGORIES.find((c) => c.key === key)!.name} Kecil`,
-        })).filter((r) => !hiddenKeys.has(r.rowKey));
-
-        const otherBuiltinRows = (
-          [
-            {
-              rowKey: 'kuah',
-              key: 'kuah' as const,
-              label: 'Kuah',
-              sublabel: `Referensi Paper Bowl (Kuah): ${formatRupiah(PAPER_BOWL_REFERENCE_PRICE)}`,
-            },
-            {
-              rowKey: 'mixBojotMozza',
-              key: 'mixBojotMozza' as const,
-              label: 'Mix Bojot Mozza',
-              sublabel: 'Berlaku untuk varian Mix mengandung Bojot',
-            },
-            {
-              rowKey: 'mixAyamBeef',
-              key: 'mixAyamBeef' as const,
-              label: 'Mix Ayam Beef',
-              sublabel: 'Berlaku untuk varian Mix non-Bojot',
-            },
-            {
-              rowKey: 'frozen',
-              key: 'frozen' as const,
-              label: 'Cimol Frozen',
-            },
-            {
-              rowKey: 'airMineral',
-              key: 'airMineral' as const,
-              label: 'Air Mineral 600 ML',
-            },
-          ] as Array<{
-            rowKey: string;
-            key: 'kuah' | 'mixBojotMozza' | 'mixAyamBeef' | 'frozen' | 'airMineral';
-            label: string;
-            sublabel?: string;
-          }>
-        ).filter((r) => !hiddenKeys.has(r.rowKey));
-
-        const customRows = draftPrices.customMenus ?? [];
-
-        const renderEditablePriceRow = (params: {
-          rowKey: string;
-          label: string;
-          sublabel?: string;
-          value: number;
-          onChangeValue: (nextVal: number) => void;
-        }) => {
-          const isConfirming = confirmDeleteKey === params.rowKey;
-          return (
-            <div key={params.rowKey} className="py-2">
-              <AnimatePresence mode="wait" initial={false}>
-                {isConfirming ? (
-                  <motion.div
-                    key="confirm-delete"
-                    initial={{opacity: 0, y: -4}}
-                    animate={{opacity: 1, y: 0}}
-                    exit={{opacity: 0, y: -4}}
-                    transition={{duration: 0.16, ease: 'easeOut'}}
-                    className="flex items-center justify-between gap-2 bg-red-50/90 border border-red-200 rounded-lg px-2.5 py-1.5"
-                  >
-                    <span className="text-xs font-semibold text-red-900">
-                      Yakin mau hapus?
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleConfirmDeletePriceRow(params.rowKey)}
-                        className="h-7 px-2.5 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
-                      >
-                        Ya
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteKey(null)}
-                        className="h-7 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
-                      >
-                        Batal
-                      </button>
-                    </div>
-                  </motion.div>
-                ) : (
-                  <motion.div
-                    key="normal-row"
-                    initial={{opacity: 0}}
-                    animate={{opacity: 1}}
-                    exit={{opacity: 0}}
-                    transition={{duration: 0.12}}
-                    className="flex items-center justify-between gap-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <span className="text-xs sm:text-sm font-semibold text-slate-800 block truncate">
-                        {params.label}
-                      </span>
-                      {params.sublabel && (
-                        <span className="text-[10px] text-slate-500 block leading-tight mt-0.5">
-                          {params.sublabel}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <div className="flex items-center gap-1 bg-white rounded-lg border border-slate-200 px-2 h-8 w-28">
-                        <span className="text-[11px] text-slate-400">Rp</span>
-                        <SafeNumericInput
-                          ariaLabel={`Harga ${params.label}`}
-                          value={params.value}
-                          formatDisplay={formatThousandsID}
-                          onChange={params.onChangeValue}
-                          className="w-full text-xs font-bold font-mono-num text-right text-slate-900 focus:outline-none"
-                        />
-                      </div>
-
-                      {isPriceEditMode && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAddMenuOpen(false);
-                            setConfirmDeleteKey(params.rowKey);
-                          }}
-                          aria-label={`Hapus ${params.label}`}
-                          title={`Hapus ${params.label}`}
-                          className="w-7 h-7 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 flex items-center justify-center cursor-pointer transition-colors shrink-0"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          );
-        };
-
-        return (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="modal-atur-harga-title"
-          >
-            <div className="w-full max-w-md max-h-[88vh] flex flex-col rounded-2xl bg-white shadow-xl overflow-hidden">
-              <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
-                <h3
-                  id="modal-atur-harga-title"
-                  className="text-base font-bold text-slate-900"
-                >
-                  Atur Harga Menu
-                </h3>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsPriceEditMode((prev) => !prev);
-                      setAddMenuOpen(false);
-                      setConfirmDeleteKey(null);
-                    }}
-                    className={`h-8 px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                      isPriceEditMode
-                        ? 'bg-red-50 text-red-700 border border-red-200'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                    }`}
-                  >
-                    {isPriceEditMode ? 'Selesai' : 'Edit'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={closePriceModal}
-                    aria-label="Tutup modal harga"
-                    className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="p-4 overflow-y-auto space-y-4">
-                {/* Inline Mode Edit Controls at the VERY TOP */}
-                <AnimatePresence initial={false}>
-                  {isPriceEditMode && (
-                    <motion.div
-                      key="edit-top-bar"
-                      initial={{opacity: 0, height: 0, y: -6}}
-                      animate={{opacity: 1, height: 'auto', y: 0}}
-                      exit={{opacity: 0, height: 0, y: -6}}
-                      transition={{duration: 0.18, ease: 'easeOut'}}
-                      className="overflow-hidden space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDeleteKey(null);
-                            setAddMenuOpen((prev) => !prev);
-                          }}
-                          className="flex-1 h-9 px-3 rounded-xl border border-dashed border-red-300 bg-red-50/70 hover:bg-red-50 text-red-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>+ Tambah Menu</span>
-                        </button>
-
-                        {(draftPrices.hiddenPriceKeys?.length ?? 0) > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraftPrices((prev) => ({
-                                ...prev,
-                                hiddenPriceKeys: [],
-                              }))
-                            }
-                            className="h-9 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
-                          >
-                            Tampilkan Semua
-                          </button>
-                        )}
-                      </div>
-
-                      <AnimatePresence initial={false}>
-                        {addMenuOpen && (
-                          <motion.div
-                            key="inline-add-menu-form"
-                            initial={{opacity: 0, height: 0, y: -6}}
-                            animate={{opacity: 1, height: 'auto', y: 0}}
-                            exit={{opacity: 0, height: 0, y: -6}}
-                            transition={{duration: 0.18, ease: 'easeOut'}}
-                            className="overflow-hidden"
-                          >
-                            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                <div>
-                                  <label
-                                    htmlFor="new-custom-menu-name"
-                                    className="text-[11px] font-semibold text-slate-600 block mb-1"
-                                  >
-                                    Nama Menu
-                                  </label>
-                                  <input
-                                    id="new-custom-menu-name"
-                                    type="text"
-                                    placeholder="Misal: Cimol Spesial"
-                                    value={newMenuName}
-                                    onChange={(e) => setNewMenuName(e.target.value)}
-                                    className="w-full h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:outline-none focus:border-red-500"
-                                  />
-                                </div>
-                                <div>
-                                  <label
-                                    htmlFor="new-custom-menu-price"
-                                    className="text-[11px] font-semibold text-slate-600 block mb-1"
-                                  >
-                                    Harga (Rp)
-                                  </label>
-                                  <div className="flex items-center gap-1 bg-white rounded-lg border border-slate-200 px-2.5 h-9 focus-within:border-red-500">
-                                    <span className="text-[11px] text-slate-400">Rp</span>
-                                    <input
-                                      id="new-custom-menu-price"
-                                      type="text"
-                                      inputMode="numeric"
-                                      pattern="[0-9]*"
-                                      placeholder="15000"
-                                      value={newMenuPrice}
-                                      onChange={(e) => {
-                                        const digits = e.target.value.replace(/[^0-9]/g, '');
-                                        setNewMenuPrice(
-                                          digits ? String(parseInt(digits, 10) || 0) : '',
-                                        );
-                                      }}
-                                      className="w-full text-xs font-bold font-mono-num text-right text-slate-900 focus:outline-none"
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-                              <div className="flex items-center justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setAddMenuOpen(false);
-                                    setNewMenuName('');
-                                    setNewMenuPrice('');
-                                  }}
-                                  className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
-                                >
-                                  Batal
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={handleAddCustomMenu}
-                                  disabled={!newMenuName.trim()}
-                                  className="h-8 px-3.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                                >
-                                  Tambah
-                                </button>
-                              </div>
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
-                {/* Porsi Besar (otomatis mengisi Kecil = setengahnya) */}
-                {besarRows.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Porsi Besar
-                      </p>
-                      <span className="text-[10px] text-slate-400">
-                        Otomatis atur Porsi Kecil = 50%
-                      </span>
-                    </div>
-                    <div className="divide-y divide-slate-100 rounded-xl bg-slate-50 px-3">
-                      {besarRows.map((row) =>
-                        renderEditablePriceRow({
-                          rowKey: row.rowKey,
-                          label: row.label,
-                          value: draftPrices[row.catKey].besar,
-                          onChangeValue: (nextBesar) =>
-                            setDraftPrices((prev) => ({
-                              ...prev,
-                              [row.catKey]: {
-                                besar: nextBesar,
-                                kecil: Math.round(nextBesar / 2),
-                              },
-                            })),
-                        }),
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Porsi Kecil */}
-                {kecilRows.length > 0 && (
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                      Porsi Kecil
-                    </p>
-                    <div className="divide-y divide-slate-100 rounded-xl bg-slate-50 px-3">
-                      {kecilRows.map((row) =>
-                        renderEditablePriceRow({
-                          rowKey: row.rowKey,
-                          label: row.label,
-                          value: draftPrices[row.catKey].kecil,
-                          onChangeValue: (nextKecil) =>
-                            setDraftPrices((prev) => ({
-                              ...prev,
-                              [row.catKey]: {...prev[row.catKey], kecil: nextKecil},
-                            })),
-                        }),
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Menu Lainnya & Varian Mix (Tanpa Bundling Ngeju Beef) */}
-                {(otherBuiltinRows.length > 0 || customRows.length > 0) && (
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                      Menu Lainnya &amp; Varian Mix
-                    </p>
-                    <div className="divide-y divide-slate-100 rounded-xl bg-slate-50 px-3">
-                      {otherBuiltinRows.map((row) =>
-                        renderEditablePriceRow({
-                          rowKey: row.rowKey,
-                          label: row.label,
-                          sublabel: row.sublabel,
-                          value: draftPrices[row.key],
-                          onChangeValue: (nextVal) =>
-                            setDraftPrices((prev) => ({
-                              ...prev,
-                              [row.key]: nextVal,
-                            })),
-                        }),
-                      )}
-                      {customRows.map((cItem) =>
-                        renderEditablePriceRow({
-                          rowKey: `custom:${cItem.id}`,
-                          label: cItem.name,
-                          sublabel: 'Menu Tambahan',
-                          value: cItem.price,
-                          onChangeValue: (nextVal) =>
-                            setDraftPrices((prev) => ({
-                              ...prev,
-                              customMenus: (prev.customMenus ?? []).map((entry) =>
-                                entry.id === cItem.id ? {...entry, price: nextVal} : entry,
-                              ),
-                            })),
-                        }),
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="px-4 py-3 border-t border-slate-100 grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={closePriceModal}
-                  className="h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSavePrices}
-                  className="h-10 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer"
-                >
-                  Simpan Harga
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      <PortionPriceModal
+        isOpen={priceModalOpen}
+        initialPrices={portionPrices}
+        onClose={() => setPriceModalOpen(false)}
+        onSave={onUpdatePortionPrices}
+      />
     </>
   );
 }
