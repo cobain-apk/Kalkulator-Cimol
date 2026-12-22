@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -3150,11 +3150,41 @@ export default function App() {
   };
 
   const navItems: {id: AppView; label: string; mobileLabel: string}[] = [
-    {id: 'old-stock', label: '1. Stock Lama', mobileLabel: 'Stock Lama'},
-    {id: 'sales', label: '2. Penjualan', mobileLabel: 'Penjualan'},
-    {id: 'available-stock', label: '3. Stock Tersedia', mobileLabel: 'Stock Tersisa'},
+    {id: 'old-stock', label: 'Stock Lama', mobileLabel: 'Stock Lama'},
+    {id: 'sales', label: 'Penjualan', mobileLabel: 'Penjualan'},
+    {id: 'available-stock', label: 'Stock Tersedia', mobileLabel: 'Stock Tersisa'},
     {id: 'history', label: 'Riwayat', mobileLabel: 'Riwayat'},
   ];
+
+  const activeNavTabTheme = {
+    bg: '#dc2626',
+    shadow: '0 4px 14px -3px rgba(220, 38, 38, 0.34)',
+  };
+
+  const navListRef = useRef<HTMLDivElement | null>(null);
+  const navButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [navIndicator, setNavIndicator] = useState<{left: number; width: number} | null>(null);
+
+  const measureActiveNavTab = useCallback(() => {
+    const btn = navButtonRefs.current[activeView];
+    if (!btn) return;
+    setNavIndicator({
+      left: btn.offsetLeft,
+      width: btn.offsetWidth,
+    });
+  }, [activeView]);
+
+  useLayoutEffect(() => {
+    measureActiveNavTab();
+  }, [measureActiveNavTab]);
+
+  useEffect(() => {
+    const el = navListRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => measureActiveNavTab());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measureActiveNavTab, activeView]);
 
   const latestRecord = records[0];
 
@@ -3281,11 +3311,11 @@ export default function App() {
   return (
     <div
       ref={topRef}
-      className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] pb-28 sm:pb-24 lg:pb-12"
+      className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] pb-32 sm:pb-28 lg:pb-12"
     >
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200/70 no-print">
-        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 h-12 md:h-14 flex items-center justify-between gap-3">
+      {/* Clean Unboxed Top Bar */}
+      <header className="bg-white/90 border-b border-slate-200/70 no-print">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-12 md:h-13 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => setActiveView('old-stock')}
@@ -3293,26 +3323,6 @@ export default function App() {
           >
             Hitung Cimol
           </button>
-
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-            {navItems.map((item) => {
-              const isActive = activeView === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveView(item.id)}
-                  className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                    isActive
-                      ? 'text-red-600 border-red-600 font-semibold'
-                      : 'text-slate-600 border-transparent hover:text-slate-900'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -3337,7 +3347,7 @@ export default function App() {
                 setPhotoCountError(null);
               }}
               aria-pressed={ocrMode === 'online'}
-              className={`inline-flex items-center gap-1 h-7 px-1.5 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:bg-slate-50 active:scale-95 ${
+              className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:bg-slate-100/80 active:scale-95 ${
                 ocrMode === 'online' ? 'text-emerald-700' : 'text-amber-700'
               }`}
               title={
@@ -3394,39 +3404,77 @@ export default function App() {
 
       <PWAInstallButton />
 
-      {/* Mobile Step Switcher */}
-      <nav
-        aria-label="Navigasi tab utama"
-        className="md:hidden bg-white border-b border-slate-200/70 px-2.5 py-1.5 no-print"
-      >
-        <div className="flex items-center justify-between gap-1">
-          {navItems.map((item) => {
-            const isActive = activeView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveView(item.id)}
-                className={`h-8 px-2 rounded-lg text-[11px] leading-none whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
-                  isActive
-                    ? 'bg-red-50/80 border-red-200/80 text-red-700 font-semibold'
-                    : 'bg-transparent border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50 font-medium'
-                }`}
+      {/* Separated Centered Shaded Tab Switcher with Single-Color Smooth Glide */}
+      <div className="sticky top-2.5 z-30 px-2.5 sm:px-6 pt-3 pb-1 pointer-events-none no-print">
+        <nav
+          aria-label="Navigasi tab utama"
+          className="pointer-events-auto relative overflow-hidden max-w-lg sm:max-w-xl mx-auto rounded-2xl border border-slate-200/90 bg-gradient-to-b from-white via-white to-slate-100/95 backdrop-blur-md p-1.5 sm:p-2 shadow-[0_10px_26px_-6px_rgba(15,23,42,0.12),0_3px_8px_-2px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.95)]"
+        >
+          {/* Subtle Ambient Top Shader */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-9 bg-[radial-gradient(ellipse_at_top,rgba(220,38,38,0.05),transparent_72%)]"
+          />
+
+          <div
+            ref={navListRef}
+            className="relative flex items-center justify-between gap-1 sm:gap-2"
+          >
+            {navIndicator && activeView !== 'stock-opname' && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-xl overflow-hidden transition-[transform,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                style={{
+                  transform: `translateX(${navIndicator.left}px)`,
+                  width: `${navIndicator.width}px`,
+                  backgroundColor: activeNavTabTheme.bg,
+                  boxShadow: activeNavTabTheme.shadow,
+                }}
               >
-                {item.mobileLabel}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+                <span className="absolute inset-0 bg-gradient-to-b from-white/18 to-black/10" />
+              </span>
+            )}
+
+            {navItems.map((item) => {
+              const isActive = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => {
+                    navButtonRefs.current[item.id] = el;
+                  }}
+                  type="button"
+                  onClick={() => setActiveView(item.id)}
+                  style={
+                    isActive && !navIndicator
+                      ? {
+                          backgroundColor: activeNavTabTheme.bg,
+                          boxShadow: activeNavTabTheme.shadow,
+                        }
+                      : undefined
+                  }
+                  className={`relative z-10 h-10 sm:h-11 px-2.5 sm:px-5 rounded-xl text-xs sm:text-sm leading-none whitespace-nowrap shrink-0 flex items-center justify-center cursor-pointer transition-colors duration-300 motion-reduce:transition-none ${
+                    isActive
+                      ? 'text-white font-bold'
+                      : 'text-slate-600 hover:text-slate-900 font-medium'
+                  }`}
+                >
+                  <span className="sm:hidden">{item.mobileLabel}</span>
+                  <span className="hidden sm:inline">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </div>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6">
-        <div className="mb-4 flex items-center justify-between gap-2 no-print">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-3 sm:pt-6">
+        <div className="sr-only md:not-sr-only md:mb-4 md:flex md:items-center md:justify-between md:gap-2 no-print">
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">
-            {activeView === 'old-stock' && '1. Stock Lama'}
-            {activeView === 'sales' && '2. Penjualan'}
-            {activeView === 'available-stock' && '3. Stock Tersedia'}
+            {activeView === 'old-stock' && 'Stock Lama'}
+            {activeView === 'sales' && 'Penjualan'}
+            {activeView === 'available-stock' && 'Stock Tersedia'}
             {activeView === 'history' && 'Arsip & Riwayat Stok'}
           </h1>
         </div>
@@ -3446,19 +3494,19 @@ export default function App() {
           /* TAB 1: INPUT STOCK LAMA (Clean full-width card, NO Ringkasan Langsung / Ringkasan Keuangan) */
           <div className="max-w-3xl mx-auto">
             <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-100">
-                <div className="flex items-center gap-2">
-                  <Package className="w-5 h-5 text-red-600 shrink-0" />
-                  <h2 className="text-base font-bold text-slate-900">
-                    Stok Awal Sebelum Jualan
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Package className="w-4 h-4 sm:w-5 sm:h-5 text-red-600 shrink-0" />
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                    Stok Awal
                   </h2>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => setReturModalOpen(true)}
-                    className={`h-9 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                       hasAnyReturStock(returStock)
                         ? 'border-red-200 bg-red-50 hover:bg-red-100 text-red-700'
                         : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
@@ -3478,10 +3526,13 @@ export default function App() {
                           latestRecord.kuahPackaging,
                         )
                       }
-                      className="h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <History className="w-3.5 h-3.5" />
-                      <span>
+                      <span className="sm:hidden">
+                        Sisa Terakhir ({sumCimolVariantStock(latestRecord.availableStock)})
+                      </span>
+                      <span className="hidden sm:inline">
                         Pakai Sisa Terakhir ({sumCimolVariantStock(latestRecord.availableStock)})
                       </span>
                     </button>
@@ -3753,7 +3804,7 @@ export default function App() {
                       </span>
                     </div>
 
-                    <div className="space-y-2.5">
+                    <div className="divide-y divide-slate-100">
                       {CIMOL_CATEGORIES.filter(
                         (cat) => cat.key !== 'frozen' && cat.key !== 'airMineral',
                       ).map((category) => {
@@ -3819,13 +3870,14 @@ export default function App() {
                         value={effectivePaperBagUsed}
                         thumbnailSize="xs"
                         thumbnailRounded="xl"
-                        cardMode={true}
+                        cardMode={false}
                         onChange={handlePaperBagUsedChange}
-                        contextLine={`Lama: ${paperBagOld} • Pakai: ${effectivePaperBagUsed}${
+                        contextLine={`Stok ${paperBagOld} · Sisa ${effectivePaperBagAvailable}`}
+                        extraLine={
                           salesRecon.paperBagAuto > 0
-                            ? ` (${salesRecon.regPortions} reg + ${salesRecon.mixPortions} mix)`
-                            : ''
-                        } • Sisa: ${effectivePaperBagAvailable}`}
+                            ? `Otomatis ${salesRecon.paperBagAuto} (${salesRecon.regPortions} reg + ${salesRecon.mixPortions} mix)`
+                            : undefined
+                        }
                         actionButton={paperBagActionButton}
                       />
                     </div>
@@ -3938,13 +3990,13 @@ export default function App() {
                         Stock Tersedia Sekarang
                       </h2>
 
-                      <div className="flex items-center gap-1.5 relative">
+                      <div className="flex flex-wrap items-center gap-1.5 relative">
                         <button
                           type="button"
                           onClick={handleFillExpectedAvailable}
-                          className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                         >
-                          <RefreshCw className="w-3 h-3" />
+                          <RefreshCw className="w-3.5 h-3.5" />
                           <span>Hitung Ulang (Lama − Jual)</span>
                         </button>
 
@@ -3961,20 +4013,20 @@ export default function App() {
                               setPhotoCountMenuOpen((prev) => !prev);
                             }}
                             disabled={isPhysicalPhotoBusy}
-                            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-800 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
+                            className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
                           >
                             {isPhysicalPhotoBusy ? (
                               <>
-                                <Loader2 className="w-3 h-3 animate-spin text-red-600" />
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-red-600" />
                                 <span>
                                   {isPreparingPhysicalPhotos ? 'Menyiapkan foto...' : 'Membaca foto...'}
                                 </span>
                               </>
                             ) : (
                               <>
-                                <Camera className="w-3 h-3 text-red-600" />
+                                <Camera className="w-3.5 h-3.5 text-red-600" />
                                 <span>Hitung dari Foto</span>
-                                <ChevronDown className="w-3 h-3 text-slate-400" />
+                                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                               </>
                             )}
                           </button>
@@ -4035,7 +4087,7 @@ export default function App() {
                       </div>
                     )}
 
-                    <div className="space-y-2.5">
+                    <div className="divide-y divide-slate-100">
                       {CIMOL_CATEGORIES.filter((category) => category.key !== 'kuah').map((category) => {
                         const oldVal = oldStock[category.key];
                         const soldVal = sales[category.key];
@@ -4080,12 +4132,12 @@ export default function App() {
                       })}
 
                       {/* Kemasan: Paper Bag & Paper Bowl (Kuah) */}
-                      <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                        <p className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+                      <div className="pt-3 space-y-1">
+                        <p className="text-xs font-semibold text-slate-500 flex items-center gap-1.5 pb-1">
                           <ShoppingBag className="w-3.5 h-3.5 text-slate-500" />
                           <span>Kemasan</span>
                         </p>
-                        <div className="space-y-2.5">
+                        <div className="divide-y divide-slate-100">
                           {/* Kemasan: Paper Bag Available */}
                           {(() => {
                             const pbExpected = paperBagOld - effectivePaperBagUsed;
@@ -4254,67 +4306,85 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Sticky Bottom Bar */}
+      {/* Mobile Sticky Bottom Bar (Sleek single-row summary + refined CTA buttons) */}
       {activeView !== 'history' && (
-        <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200/80 shadow-[0_-2px_12px_rgba(15,23,42,0.05)] px-3.5 py-2 no-print">
+        <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-8px_24px_-6px_rgba(15,23,42,0.08)] px-3.5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] no-print">
           {activeView === 'old-stock' && (
-            <div className="max-w-xl mx-auto space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-[11px] font-mono-num text-slate-700 px-0.5">
-                <span className="font-bold text-slate-900 truncate">
-                  Stok Lama — Cimol: {sumCimolVariantStock(oldStock)} | Frozen: {oldStock.frozen}
+            <div className="max-w-xl mx-auto space-y-2">
+              <div className="flex items-center justify-between gap-2 px-1 text-xs tabular-nums">
+                <span className="text-slate-500 truncate">
+                  Stok{' '}
+                  <strong className="font-bold text-slate-900">
+                    {sumCimolVariantStock(oldStock)}
+                  </strong>{' '}
+                  Cimol
+                  {oldStock.frozen > 0 && (
+                    <>
+                      <span className="text-slate-300 mx-1">·</span>
+                      <strong className="font-semibold text-slate-700">{oldStock.frozen}</strong> Fz
+                    </>
+                  )}
                 </span>
-                <span className="font-bold text-slate-900 shrink-0">
-                  Bag: {paperBagOld} | Bowl: {kuahPackaging.paperBowl.old}
+                <span className="text-slate-500 shrink-0">
+                  Bag <strong className="font-bold text-slate-900">{paperBagOld}</strong>
+                  <span className="text-slate-300 mx-1">·</span>
+                  Bowl{' '}
+                  <strong className="font-bold text-slate-900">
+                    {kuahPackaging.paperBowl.old}
+                  </strong>
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveView('sales')}
-                className="w-full h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="w-full h-11 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shadow-[0_4px_12px_-2px_rgba(220,38,38,0.3)] active:scale-[0.99] transition-all"
               >
-                <span>Lanjut: Penjualan</span>
+                <span>Lanjut ke Penjualan</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           )}
 
           {activeView === 'sales' && (
-            <div className="max-w-xl mx-auto space-y-1.5">
-              <div className="space-y-0.5 text-[11px] font-mono-num px-0.5">
-                <div className="flex items-center justify-between gap-2 text-slate-700">
-                  <span className="font-bold text-slate-900 truncate">
-                    <span className="text-red-700 font-sans mr-1">Pakai:</span>
-                    {salesRecon.totalCimolStock} stok ({salesRecon.totalCimolPortions} porsi) | Fz: {sales.frozen}
-                  </span>
-                  <span className="font-bold text-slate-900 shrink-0">
-                    Bag: {effectivePaperBagUsed} | Bowl: {kuahPackaging.paperBowl.used}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
-                  <span className="font-semibold text-slate-600 truncate">
-                    <span className="text-emerald-700 font-sans mr-1">Sisa:</span>
-                    Cimol: {sumCimolVariantStock(effectiveAvailableStock)} | Fz: {effectiveAvailableStock.frozen}
-                  </span>
-                  <span className="font-semibold text-slate-600 shrink-0">
-                    Bag: {effectivePaperBagAvailable} | Bowl: {kuahPackaging.paperBowl.available}
-                  </span>
-                </div>
+            <div className="max-w-xl mx-auto space-y-2">
+              <div className="flex items-center justify-between gap-2 px-1 text-xs tabular-nums">
+                <span className="text-slate-500 truncate">
+                  Terjual{' '}
+                  <strong className="font-bold text-slate-900">
+                    {salesRecon.totalCimolStock} stok
+                  </strong>{' '}
+                  <span className="text-slate-400">({salesRecon.totalCimolPortions} porsi)</span>
+                  {sales.frozen > 0 && (
+                    <>
+                      <span className="text-slate-300 mx-1">·</span>
+                      <strong className="font-semibold text-slate-700">{sales.frozen}</strong> Fz
+                    </>
+                  )}
+                </span>
+                <span className="text-slate-500 shrink-0">
+                  Bag <strong className="font-bold text-slate-900">{effectivePaperBagUsed}</strong>
+                  <span className="text-slate-300 mx-1">·</span>
+                  Bowl{' '}
+                  <strong className="font-bold text-slate-900">
+                    {kuahPackaging.paperBowl.used}
+                  </strong>
+                </span>
               </div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setActiveView('old-stock')}
-                  className="h-10 px-3 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  className="h-11 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <ArrowLeft className="w-4 h-4" />
                   <span>Lama</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveView('available-stock')}
-                  className="flex-1 h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="flex-1 h-11 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shadow-[0_4px_12px_-2px_rgba(220,38,38,0.3)] active:scale-[0.99] transition-all"
                 >
-                  <span>Lanjut: Stock Tersisa</span>
+                  <span>Lanjut Stock Tersisa</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
@@ -4322,43 +4392,52 @@ export default function App() {
           )}
 
           {activeView === 'available-stock' && (
-            <div className="max-w-xl mx-auto space-y-1.5">
-              <div className="space-y-0.5 text-[11px] font-mono-num px-0.5">
-                <div className="flex items-center justify-between gap-2 text-slate-700">
-                  <span className="font-bold text-slate-900 truncate">
-                    <span className="text-emerald-700 font-sans mr-1">Sisa:</span>
-                    Cimol: {sumCimolVariantStock(effectiveAvailableStock)} | Frozen: {effectiveAvailableStock.frozen}
-                  </span>
-                  <span className="font-bold text-slate-900 shrink-0">
-                    Bag: {effectivePaperBagAvailable} | Bowl: {kuahPackaging.paperBowl.available}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
-                  <span className="font-semibold text-slate-600 truncate">
-                    <span className="text-red-700 font-sans mr-1">Pakai:</span>
-                    {salesRecon.totalCimolStock} stok ({salesRecon.totalCimolPortions} porsi) | Fz: {sales.frozen}
-                  </span>
-                  <span className="font-semibold text-slate-600 shrink-0">
-                    Bag: {effectivePaperBagUsed} | Bowl: {kuahPackaging.paperBowl.used}
-                  </span>
-                </div>
+            <div className="max-w-xl mx-auto space-y-2">
+              <div className="flex items-center justify-between gap-2 px-1 text-xs tabular-nums">
+                <span className="text-slate-500 truncate">
+                  Sisa{' '}
+                  <strong className="font-bold text-emerald-700">
+                    {sumCimolVariantStock(effectiveAvailableStock)}
+                  </strong>{' '}
+                  Cimol
+                  {effectiveAvailableStock.frozen > 0 && (
+                    <>
+                      <span className="text-slate-300 mx-1">·</span>
+                      <strong className="font-semibold text-slate-700">
+                        {effectiveAvailableStock.frozen}
+                      </strong>{' '}
+                      Fz
+                    </>
+                  )}
+                </span>
+                <span className="text-slate-500 shrink-0">
+                  Bag{' '}
+                  <strong className="font-bold text-slate-900">
+                    {effectivePaperBagAvailable}
+                  </strong>
+                  <span className="text-slate-300 mx-1">·</span>
+                  Bowl{' '}
+                  <strong className="font-bold text-slate-900">
+                    {kuahPackaging.paperBowl.available}
+                  </strong>
+                </span>
               </div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setActiveView('sales')}
-                  className="h-10 px-3 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  className="h-11 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <ArrowLeft className="w-4 h-4" />
                   <span>Penjualan</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleSaveAndOpenStockOpname}
-                  className="flex-1 h-10 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="flex-1 h-11 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shadow-[0_4px_12px_-2px_rgba(220,38,38,0.3)] active:scale-[0.99] transition-all"
                 >
-                  <span>Simpan</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span>Simpan &amp; Cek SO</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
             </div>

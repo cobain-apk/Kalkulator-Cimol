@@ -2381,7 +2381,7 @@ export function SalesPhotoOcrPanel({
 
       {/* Uploaded thumbnails (if any) */}
       {photos.length > 0 && (
-        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {photos.map((photo, index) => {
             const isPdf = Boolean(photo.isPdf || photo.mimeType === 'application/pdf');
             return (
@@ -2395,12 +2395,12 @@ export function SalesPhotoOcrPanel({
               >
                 <div className="relative aspect-[4/3] bg-slate-100">
                   {isPdf ? (
-                    <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-red-50/70 text-red-700 text-center gap-1">
+                    <div className="w-full h-full flex flex-col items-center justify-center p-2.5 bg-red-50/70 text-red-700 text-center gap-1.5">
                       <FileText className="w-6 h-6 shrink-0" />
-                      <span className="text-[10px] font-semibold text-slate-800 line-clamp-2 break-all px-1 leading-tight">
+                      <span className="text-[11px] font-semibold text-slate-800 line-clamp-2 break-all px-1 leading-tight">
                         {photo.fileName || photo.label || `Z-Report_${index + 1}.pdf`}
                       </span>
-                      <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-bold tracking-wide">
+                      <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold tracking-wide">
                         PDF
                       </span>
                     </div>
@@ -2411,46 +2411,56 @@ export function SalesPhotoOcrPanel({
                       className="w-full h-full object-cover"
                     />
                   )}
-                  {!isPdf && (
-                    <div className="absolute top-1 left-1 flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => void handleRotatePhoto(photo.id)}
-                        disabled={isBusy}
-                        title={`Putar Foto ${index + 1} 90°`}
-                        aria-label={`Putar Foto ${index + 1} 90°`}
-                        className="w-6 h-6 rounded-md bg-slate-900/75 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer disabled:opacity-50"
-                      >
-                        <RotateCw className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openQuickCropModal(photo.id)}
-                        disabled={isBusy}
-                        title={`Potong Foto ${index + 1}`}
-                        aria-label={`Potong Foto ${index + 1}`}
-                        className="w-6 h-6 rounded-md bg-slate-900/75 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer disabled:opacity-50"
-                      >
-                        <Crop className="w-3.5 h-3.5" />
-                      </button>
+                  {photo.status === 'analyzing' && (
+                    <div className="absolute inset-0 bg-slate-950/50 flex items-center justify-center">
+                      <Loader2 className="w-5 h-5 text-white animate-spin" />
                     </div>
                   )}
+                </div>
+
+                {/* Action controls separated cleanly from the photo preview */}
+                <div className="px-2 py-1.5 bg-white border-t border-slate-200/70 flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1">
+                    {!isPdf && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleRotatePhoto(photo.id)}
+                          disabled={isBusy}
+                          title={`Putar Foto ${index + 1} 90°`}
+                          aria-label={`Putar Foto ${index + 1} 90°`}
+                          className="h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 flex items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          <RotateCw className="w-3.5 h-3.5" />
+                          <span className="hidden xs:inline">Putar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openQuickCropModal(photo.id)}
+                          disabled={isBusy}
+                          title={`Potong Foto ${index + 1}`}
+                          aria-label={`Potong Foto ${index + 1}`}
+                          className="h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 flex items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          <Crop className="w-3.5 h-3.5" />
+                          <span className="hidden xs:inline">Potong</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => handleRemovePhoto(photo.id)}
                     disabled={isBusy}
                     aria-label={`Hapus ${isPdf ? 'PDF' : 'Foto'} ${index + 1}`}
-                    className="absolute top-1 right-1 w-6 h-6 rounded-md bg-slate-900/75 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer disabled:opacity-50"
+                    title={`Hapus ${isPdf ? 'PDF' : 'Foto'} ${index + 1}`}
+                    className="h-8 w-8 rounded-lg border border-red-200/80 bg-red-50 hover:bg-red-100 text-red-600 flex items-center justify-center cursor-pointer disabled:opacity-50 shrink-0"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
-                  {photo.status === 'analyzing' && (
-                    <div className="absolute inset-0 bg-slate-950/50 flex items-center justify-center">
-                      <Loader2 className="w-4 h-4 text-white animate-spin" />
-                    </div>
-                  )}
                 </div>
-                <div className="px-2 py-1 flex items-center justify-between text-[10px]">
+
+                <div className="px-2.5 py-1.5 flex items-center justify-between text-[11px] border-t border-slate-100">
                   <span className="font-semibold text-slate-700 font-mono-num">
                     {isPdf ? `PDF ${index + 1}` : `Foto ${index + 1}`}
                   </span>
@@ -2462,7 +2472,7 @@ export function SalesPhotoOcrPanel({
                         (photo.blurCheck.isBlurry ||
                           photo.blurCheck.isLowResolution ||
                           photo.blurCheck.isLowContrast)
-                          ? 'px-1 py-0.5 rounded bg-amber-100 text-amber-900'
+                          ? 'px-1.5 py-0.5 rounded bg-amber-100 text-amber-900'
                           : 'text-amber-700'
                       }`}
                     >
@@ -2476,7 +2486,7 @@ export function SalesPhotoOcrPanel({
                   {photo.status === 'analyzing' && <span className="text-slate-500">Membaca...</span>}
                   {photo.status === 'done' && (
                     <span
-                      className={`px-1 py-0.5 rounded font-semibold ${
+                      className={`px-1.5 py-0.5 rounded font-semibold ${
                         photo.ocrSource === 'offline'
                           ? 'bg-amber-100 text-amber-800'
                           : 'bg-emerald-100 text-emerald-800'
@@ -2528,7 +2538,7 @@ export function SalesPhotoOcrPanel({
                 <p className="font-bold">
                   Pre-check Ketajaman Foto ({blurryPhotos.length} foto perlu diperhatikan):
                 </p>
-                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-900">
+                <ul className="list-disc pl-4 space-y-0.5 text-xs text-amber-900">
                   {blurryPhotos.map(({photo, idx}) => (
                     <li key={photo.id}>
                       <strong>Foto {idx}</strong>:{' '}
@@ -2537,7 +2547,7 @@ export function SalesPhotoOcrPanel({
                     </li>
                   ))}
                 </ul>
-                <p className="text-[10.5px] text-amber-800">
+                <p className="text-xs text-amber-800">
                   Disarankan foto ulang lebih stabil, lurus, dan terang sebelum upload OCR agar item &amp; modifier bundling terbaca akurat.
                 </p>
               </div>
@@ -2575,8 +2585,8 @@ export function SalesPhotoOcrPanel({
                 </>
               )}
           </button>
-          <p className="mt-1.5 text-[11px] text-slate-500 flex items-center justify-center gap-1 text-center leading-tight">
-            <Info className="w-3 h-3 shrink-0 text-slate-400" />
+          <p className="mt-1.5 text-xs text-slate-500 flex items-center justify-center gap-1.5 text-center leading-tight">
+            <Info className="w-3.5 h-3.5 shrink-0 text-slate-400" />
             <span>Pastikan foto struk lurus dan terang sebelum dipindai.</span>
           </p>
         </div>
@@ -2665,7 +2675,7 @@ export function SalesPhotoOcrPanel({
               )}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 pl-6">
+          <div className="flex flex-wrap items-center gap-2">
             {photos.some((p) => !isPhotoScannedValid(p)) && (
               <button
                 type="button"
@@ -2675,7 +2685,7 @@ export function SalesPhotoOcrPanel({
                     ocrMode === 'offline' ? {forceLocalOnce: true} : undefined,
                   )
                 }
-                className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="h-9 px-3 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-xs font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <RefreshCw className="w-3.5 h-3.5 text-amber-700" />
                 <span>Scan Ulang</span>
@@ -2685,7 +2695,7 @@ export function SalesPhotoOcrPanel({
               <button
                 type="button"
                 onClick={() => openQuickCropModal()}
-                className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="h-9 px-3 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-xs font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Crop className="w-3.5 h-3.5 text-amber-700" />
                 <span>Potong Bagian Struk</span>
@@ -2700,7 +2710,7 @@ export function SalesPhotoOcrPanel({
                     {forceLocalOnce: true},
                   )
                 }
-                className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="h-9 px-3 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-xs font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <ScanLine className="w-3.5 h-3.5 text-amber-700" />
                 <span>Coba OCR Lokal (Tesseract)</span>
@@ -2717,7 +2727,7 @@ export function SalesPhotoOcrPanel({
                   syncReceiptText(nextText);
                   showSyncToast('✓ Teks Draft diterapkan secara manual');
                 }}
-                className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="h-9 px-3 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-xs font-semibold text-amber-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Check className="w-3.5 h-3.5 text-amber-700" />
                 <span>Terapkan Draft Manual</span>
@@ -2726,7 +2736,7 @@ export function SalesPhotoOcrPanel({
             <button
               type="button"
               onClick={() => setDraftScan(null)}
-              className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              className="h-9 px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
               <X className="w-3.5 h-3.5 text-slate-500" />
               <span>Tutup Draft</span>
@@ -2747,7 +2757,7 @@ export function SalesPhotoOcrPanel({
         return (
           <div
             role="alert"
-            className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 space-y-2 text-xs leading-snug"
+            className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 space-y-2.5 text-xs leading-snug"
           >
             <div className="flex items-start gap-2">
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-600" />
@@ -2758,7 +2768,7 @@ export function SalesPhotoOcrPanel({
                     'Sebagian foto gagal dibaca. Potong bagian struk atau tekan "Scan Ulang".'}
                 </p>
                 {activeFailDiag && (
-                  <div className="rounded-lg bg-white/80 border border-red-200/80 px-2 py-1 text-[10.5px] font-mono-num text-red-900 space-y-0.5">
+                  <div className="rounded-lg bg-white/80 border border-red-200/80 px-2.5 py-1.5 text-xs font-mono-num text-red-900 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       {activeFailDiag.model && (
                         <span>
@@ -2773,7 +2783,7 @@ export function SalesPhotoOcrPanel({
                       )}
                     </div>
                     {attemptSummary && (
-                      <p className="text-[10px] text-red-800 break-words">
+                      <p className="text-[11px] text-red-800 break-words">
                         Attempt gagal: {attemptSummary}
                       </p>
                     )}
@@ -2781,12 +2791,12 @@ export function SalesPhotoOcrPanel({
                 )}
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 pl-6">
+            <div className="flex flex-wrap items-center gap-2">
               {photos.some((p) => !p.isPdf && p.mimeType !== 'application/pdf' && !isPhotoScannedValid(p)) && (
                 <button
                   type="button"
                   onClick={() => openQuickCropModal()}
-                  className="h-7 px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="h-9 px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Crop className="w-3.5 h-3.5" />
                   <span>Potong Bagian Struk &amp; Scan Ulang</span>
@@ -2801,7 +2811,7 @@ export function SalesPhotoOcrPanel({
                       ocrMode === 'offline' ? {forceLocalOnce: true} : undefined,
                     )
                   }
-                  className="h-7 px-2.5 rounded-lg bg-white hover:bg-red-100 border border-red-300 text-[11px] font-semibold text-red-900 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="h-9 px-3 rounded-lg bg-white hover:bg-red-100 border border-red-300 text-xs font-semibold text-red-900 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <RefreshCw className="w-3.5 h-3.5 text-red-700" />
                   <span>Scan Ulang</span>
@@ -2816,7 +2826,7 @@ export function SalesPhotoOcrPanel({
                       {forceLocalOnce: true},
                     )
                   }
-                  className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-900 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="h-9 px-3 rounded-lg bg-white hover:bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-900 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <ScanLine className="w-3.5 h-3.5 text-amber-700" />
                   <span>Coba OCR Lokal (Tesseract)</span>
@@ -2826,7 +2836,7 @@ export function SalesPhotoOcrPanel({
                 <button
                   type="button"
                   onClick={handleClearPhotos}
-                  className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="h-9 px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Trash2 className="w-3.5 h-3.5 text-slate-500" />
                   <span>Reset</span>
@@ -2854,16 +2864,16 @@ export function SalesPhotoOcrPanel({
         return (
           <div className="rounded-xl bg-amber-50/60 border border-amber-200/80 overflow-hidden">
             <div className="px-3 py-2 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-amber-900">
+              <span className="text-xs font-semibold text-amber-900">
                 Terdeteksi {totalDetectedStrips} potongan kertas struk
               </span>
               <button
                 type="button"
                 onClick={() => setShowStripPreview((prev) => !prev)}
                 aria-expanded={showStripPreview}
-                className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-200 text-[11px] font-semibold text-amber-900 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                className="h-8 px-3 rounded-lg bg-white hover:bg-amber-100 border border-amber-200 text-xs font-semibold text-amber-900 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Eye className="w-3 h-3" />
+                <Eye className="w-3.5 h-3.5" />
                 <span>{showStripPreview ? 'Tutup Preview' : 'Preview Potongan'}</span>
               </button>
             </div>
@@ -3406,7 +3416,7 @@ export function SalesPhotoOcrPanel({
                   <div
                     role={hasAnyWarning ? 'alert' : 'status'}
                     aria-live="polite"
-                    className={`rounded-xl p-3 text-[11px] space-y-2 border ${
+                    className={`rounded-xl p-3.5 text-xs space-y-2.5 border ${
                       hasAnyWarning
                         ? hasMoneyOrStockError
                           ? 'bg-red-50/70 border-red-200 text-slate-900'
@@ -3417,7 +3427,7 @@ export function SalesPhotoOcrPanel({
                     {/* 1. Header status tebal paling atas */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-black/5">
                       <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold tracking-tight text-white shadow-xs ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold tracking-tight text-white shadow-xs ${
                           hasAnyWarning
                             ? hasMoneyOrStockError
                               ? 'bg-red-600'
@@ -3456,12 +3466,12 @@ export function SalesPhotoOcrPanel({
 
                     {/* 2. Item + Pembayaran (termasuk Discount Bill & Settlement Cash) */}
                     {(hasItemBlock || hasPaymentRow) && (
-                      <div className="space-y-2 font-mono-num">
+                      <div className="space-y-2.5 font-mono-num">
                         {hasItemBlock && (
-                          <div className="space-y-0.5">
+                          <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
-                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-sans font-bold shrink-0 ${
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-sans font-bold shrink-0 ${
                                   hasItemSalesMismatch || hasQtyMismatch
                                     ? 'bg-red-100 text-red-800 border border-red-200'
                                     : 'bg-emerald-100 text-emerald-800 border border-emerald-200/80'
@@ -3478,12 +3488,12 @@ export function SalesPhotoOcrPanel({
                                     : 'Item Cocok'}
                                 </span>
                               </span>
-                              <span className="text-[11px] font-bold text-slate-900">
+                              <span className="text-xs font-bold text-slate-900">
                                 {formatRupiah(itemSalesReceipt)}
                               </span>
                             </div>
                             <p
-                              className={`text-[10.5px] leading-snug ${
+                              className={`text-xs leading-snug ${
                                 hasItemSalesMismatch || hasQtyMismatch
                                   ? 'text-red-700 font-semibold'
                                   : 'text-slate-600'
@@ -3501,12 +3511,12 @@ export function SalesPhotoOcrPanel({
                         )}
 
                         {hasPaymentRow && (
-                          <div className="space-y-0.5">
+                          <div className="space-y-1">
                             {paymentParts.length > 0 && (
                               <>
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span
-                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-sans font-bold shrink-0 ${
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-sans font-bold shrink-0 ${
                                       paymentMatchStatus === false
                                         ? 'bg-red-100 text-red-800 border border-red-200'
                                         : paymentMatchStatus === true
@@ -3527,14 +3537,14 @@ export function SalesPhotoOcrPanel({
                                           : 'Pembayaran'}
                                     </span>
                                   </span>
-                                  <span className="text-[11px] font-bold text-slate-900">
+                                  <span className="text-xs font-bold text-slate-900">
                                     {formatRupiah(
                                       payTargetOmset > 0 ? payTargetOmset : payTotalSum,
                                     )}
                                   </span>
                                 </div>
                                 <p
-                                  className={`text-[10.5px] leading-snug ${
+                                  className={`text-xs leading-snug ${
                                     paymentMatchStatus === false
                                       ? 'text-red-700 font-semibold'
                                       : 'text-slate-600'
@@ -3548,7 +3558,7 @@ export function SalesPhotoOcrPanel({
                               </>
                             )}
                             {payDiscountBill > 0 && (
-                              <p className="text-[10.5px] text-slate-600 leading-snug">
+                              <p className="text-xs text-slate-600 leading-snug">
                                 Discount Bill:{' '}
                                 {itemSalesReceipt > 0 &&
                                 payTargetOmset > 0 &&
@@ -3561,7 +3571,7 @@ export function SalesPhotoOcrPanel({
                               </p>
                             )}
                             {(payCashOut > 0 || payCashIn > 0) && (
-                              <p className="text-[10.5px] text-slate-600 leading-snug">
+                              <p className="text-xs text-slate-600 leading-snug">
                                 Settlement Cash: CASH {formatRupiah(payCash)}
                                 {payCashOut > 0
                                   ? ` - Cash Out ${formatRupiah(payCashOut)}${
@@ -3585,10 +3595,10 @@ export function SalesPhotoOcrPanel({
                         liveSummary.paperBagAuto > 0 || liveSummary.effectivePaperBagUsed > 0;
                       const hasPaperBowlLine = liveSummary.paperBowlAuto > 0;
                       return (
-                        <div className="pt-2 border-t border-black/5 space-y-0.5 font-mono-num leading-snug">
+                        <div className="pt-2.5 border-t border-black/5 space-y-1 font-mono-num leading-snug">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-sans font-bold shrink-0 ${
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-sans font-bold shrink-0 ${
                                 hasStockPackagingMismatch
                                   ? 'bg-red-100 text-red-800 border border-red-200'
                                   : 'bg-emerald-100 text-emerald-800 border border-emerald-200/80'
@@ -3606,7 +3616,7 @@ export function SalesPhotoOcrPanel({
                               </span>
                             </span>
                             {liveSummary.totalCimolStock > 0 && (
-                              <span className="text-[11px] font-bold text-slate-900">
+                              <span className="text-xs font-bold text-slate-900">
                                 {liveSummary.totalCimolStock} stok / {liveSummary.totalCimolPortions}{' '}
                                 porsi
                               </span>
@@ -3614,7 +3624,7 @@ export function SalesPhotoOcrPanel({
                           </div>
                           {liveSummary.totalCimolStock > 0 && (
                             <p
-                              className={`text-[10.5px] ${
+                              className={`text-xs ${
                                 hasInternalStockDiff
                                   ? 'text-red-700 font-semibold'
                                   : 'text-slate-600'
@@ -3639,7 +3649,7 @@ export function SalesPhotoOcrPanel({
                           )}
                           {(hasPaperBagLine || hasPaperBowlLine) && (
                             <p
-                              className={`text-[10.5px] ${
+                              className={`text-xs ${
                                 hasBagManualMismatch
                                   ? 'text-red-700 font-semibold'
                                   : 'text-slate-600'
@@ -3687,7 +3697,7 @@ export function SalesPhotoOcrPanel({
                     hasBagManualMismatch ||
                     hasDiagnosticWarning ||
                     showMergedIssues) && (
-                    <div className="pt-1.5 border-t border-amber-200/80 space-y-1 text-[10.5px] font-sans text-amber-950">
+                    <div className="pt-2 border-t border-amber-200/80 space-y-1.5 text-xs font-sans text-amber-950">
                       {hasInternalStockDiff && liveSummary && (
                         <p className="font-semibold font-mono-num text-amber-900">
                           Selisih internal kategori vs total Pakai:{' '}
@@ -3712,7 +3722,7 @@ export function SalesPhotoOcrPanel({
                         <div className="space-y-0.5">
                           <div className="flex flex-wrap items-center justify-between gap-1">
                             <span className="font-bold">BLUR_WARNING / Kualitas OCR:</span>
-                            <span className="text-[10px] font-mono-num text-amber-800">
+                            <span className="text-[11px] font-mono-num text-amber-800">
                               {[
                                 nonDraftDiag?.model,
                                 nonDraftDiag?.finishReason,

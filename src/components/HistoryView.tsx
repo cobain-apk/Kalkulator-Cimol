@@ -533,19 +533,19 @@ export function HistoryView({
                     <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
                       {rec.outletName?.trim() ? `${rec.label} · ${rec.outletName}` : rec.label}
                     </h3>
-                    <p className="text-[11px] font-mono-num text-slate-500 mt-0.5">
+                    <p className="text-xs font-mono-num text-slate-500 mt-0.5">
                       {soDateDisplay}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {varianceItems.length === 0 ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold shrink-0">
                         ✓ Pas (0)
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 text-red-700 text-[11px] font-bold shrink-0">
-                        <AlertTriangle className="w-3 h-3" />
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-50 text-red-700 text-xs font-bold shrink-0">
+                        <AlertTriangle className="w-3.5 h-3.5" />
                         <span>Selisih</span>
                       </span>
                     )}
@@ -559,28 +559,28 @@ export function HistoryView({
                         })
                       }
                       aria-label={`Hapus catatan tanggal ${soDateDisplay}`}
-                      className="h-7 w-7 rounded-lg bg-red-50 hover:bg-red-100 text-red-500 hover:text-red-600 inline-flex items-center justify-center cursor-pointer transition-colors no-print"
+                      className="h-8 w-8 rounded-lg bg-red-50 hover:bg-red-100 text-red-500 hover:text-red-600 inline-flex items-center justify-center cursor-pointer transition-colors no-print"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
 
                 {/* 2 Highlighted Metrics: Omset Bersih & Cash */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="rounded-xl bg-slate-50 px-3 py-2">
-                    <span className="text-[11px] text-slate-500 block">Omset Bersih</span>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-xl bg-slate-50 px-3 py-2.5">
+                    <span className="text-xs text-slate-500 block">Omset Bersih</span>
                     <span className="text-sm sm:text-base font-extrabold text-slate-900 font-mono-num">
                       {formatRupiah(metrics.netOmset)}
                     </span>
                   </div>
                   <div
-                    className={`rounded-xl px-3 py-2 ${
+                    className={`rounded-xl px-3 py-2.5 ${
                       metrics.expectedCash < 0 ? 'bg-red-50' : 'bg-emerald-50'
                     }`}
                   >
                     <span
-                      className={`text-[11px] block ${
+                      className={`text-xs block ${
                         metrics.expectedCash < 0 ? 'text-red-800' : 'text-emerald-800'
                       }`}
                     >
@@ -597,74 +597,81 @@ export function HistoryView({
                 </div>
 
                 {hasAnyReturStock(rec.returStock) && (
-                  <div className="rounded-xl bg-red-50/80 border border-red-200/70 px-3 py-1.5 text-[11px] font-mono-num text-red-800">
+                  <div className="rounded-xl bg-red-50/80 border border-red-200/70 px-3 py-2 text-xs font-mono-num text-red-800">
                     <strong className="font-bold">Retur:</strong>{' '}
                     {formatReturSummaryText(rec.returStock)}
                   </div>
                 )}
 
-                {/* Action Row: Single non-wrapping row */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-print">
-                  <button
-                    type="button"
-                    onClick={() => toggleExpanded(rec.id)}
-                    className="h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>{isExpanded ? 'Tutup' : 'Detail'}</span>
-                  </button>
+                {/* Compact Action Rows: 3 secondary boxes on top, 2 primary buttons below */}
+                <div className="space-y-1.5 no-print">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onLoadFullSession(rec)}
+                      className="h-8 sm:h-9 px-1.5 sm:px-2 rounded-lg border border-slate-200/80 bg-slate-50 hover:bg-slate-100 text-[10px] sm:text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                    >
+                      <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
+                      <span className="truncate">Muat Sesi Ini</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onLoadFullSession(rec)}
-                    className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>Muat Sesi</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUseAsOldStock(
+                          rec.availableStock,
+                          rec.paperBag?.available ?? 0,
+                          rec.kuahPackaging,
+                        )
+                      }
+                      className="h-8 sm:h-9 px-1.5 sm:px-2 rounded-lg border border-slate-200/80 bg-slate-50 hover:bg-slate-100 text-[10px] sm:text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                    >
+                      <ArrowUpRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
+                      <span className="truncate">Pakai Sisa Stok</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUseAsOldStock(
-                        rec.availableStock,
-                        rec.paperBag?.available ?? 0,
-                        rec.kuahPackaging,
-                      )
-                    }
-                    className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <ArrowUpRight className="w-3 h-3" />
-                    <span>Pakai Sisa</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleCopyRecord(rec);
+                      }}
+                      className={`h-8 sm:h-9 px-1.5 sm:px-2 rounded-lg border text-[10px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0 ${
+                        copiedId === rec.id
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-slate-200/80 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {copiedId === rec.id ? (
+                        <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Copy className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {copiedId === rec.id ? 'Tersalin!' : 'Salin Backup'}
+                      </span>
+                    </button>
+                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyRecord(rec)}
-                    className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                      copiedId === rec.id
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
-                    }`}
-                  >
-                    {copiedId === rec.id ? (
-                      <Check className="w-3 h-3 text-emerald-600" />
-                    ) : (
-                      <Copy className="w-3 h-3" />
-                    )}
-                    <span>{copiedId === rec.id ? 'Tersalin' : 'Salin Backup'}</span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenStockOpname(rec.id)}
+                      className="h-8 sm:h-9 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] sm:text-xs font-bold text-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                      <span className="truncate">Stock Opname / JPG</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleExpanded(rec.id)}
+                      className="h-8 sm:h-9 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                    >
+                      <Eye className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{isExpanded ? 'Tutup' : 'Detail'}</span>
+                    </button>
+                  </div>
                 </div>
-
-                {/* Direct Full-Width Stock Opname Button */}
-                <button
-                  type="button"
-                  onClick={() => onOpenStockOpname(rec.id)}
-                  className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors no-print active:scale-[0.99]"
-                >
-                  <Printer className="w-3.5 h-3.5 text-slate-700" />
-                  <span>Buka Form Print / Edit SO</span>
-                </button>
 
                 {/* Expanded Detail */}
                 {isExpanded && (

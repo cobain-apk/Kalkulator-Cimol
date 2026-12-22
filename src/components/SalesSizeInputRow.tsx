@@ -119,15 +119,15 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
   // KUAH (Collapsed by default, 1-line summary + Edit button)
   if (isKuahCategory && kuahVariants && onChangeKuahVariants) {
     return (
-      <div className="rounded-xl border border-slate-200/80 bg-white p-3 space-y-2">
-        <div className="flex items-center justify-between gap-2">
+      <div className="py-3 first:pt-1 last:pb-1 space-y-2">
+        <div className="flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <CategoryThumbnail category={category} size="xs" rounded="xl" />
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-slate-900 leading-tight break-words">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-[14.5px] font-bold text-slate-900 leading-snug break-words">
                 {category.key === 'kuah' ? 'Cimol Kuah' : category.name}{' '}
-                <span className="font-mono-num font-semibold text-slate-700">
-                  • Total: {kuahTotal}
+                <span className="font-mono-num font-semibold text-slate-600 text-xs">
+                  • {kuahTotal}
                 </span>
                 {kuahSubSummary && (
                   <span className="text-xs font-normal text-slate-500 ml-1">
@@ -136,10 +136,13 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
                 )}
               </p>
               {hasStockTracking && (
-                <p className="text-[11px] font-mono-num text-slate-500">
-                  Lama: {oldStockValue} • Pakai: {totalSoldUnits} • Sisa: {remaining}
-                  {shortage > 0 && (
-                    <span className="text-red-600 font-semibold"> • Selisih: -{shortage}</span>
+                <p className="text-xs text-slate-500 leading-snug tabular-nums">
+                  <span>Stok {oldStockValue}</span>
+                  <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
+                  {shortage > 0 ? (
+                    <span className="text-red-600 font-semibold">Kurang {shortage}</span>
+                  ) : (
+                    <span className="font-medium text-slate-700">Sisa {remaining}</span>
                   )}
                 </p>
               )}
@@ -150,22 +153,22 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
             type="button"
             onClick={() => setShowVariants((prev) => !prev)}
             aria-expanded={showVariants}
-            className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 cursor-pointer shrink-0"
+            className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer shrink-0"
           >
             {showVariants ? 'Tutup' : 'Edit'}
           </button>
         </div>
 
         {showVariants && (
-          <div className="rounded-xl bg-slate-50 p-2.5 space-y-2 animate-fade-up">
+          <div className="rounded-xl bg-slate-50/90 px-3 py-1 divide-y divide-slate-200/60 animate-fade-up">
             {KUAH_VARIANT_OPTIONS.map((opt) => {
               const count = kuahVariants[opt.key] ?? 0;
               return (
                 <div
                   key={opt.key}
-                  className="bg-white rounded-lg px-3 py-2 flex items-center justify-between gap-2 shadow-2xs"
+                  className="py-2 flex items-center justify-between gap-2"
                 >
-                  <span className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                  <span className="text-sm font-medium text-slate-800 truncate">
                     {opt.name}
                   </span>
                   <div className="flex items-center h-9 rounded-lg border border-slate-200 bg-white overflow-hidden shrink-0">
@@ -205,24 +208,24 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
   // CIMOL MIX (Collapsed by default, 1-line summary + Edit button)
   if (isMixCategory && mixSales && onChangeMixSales) {
     return (
-      <div className="rounded-xl border border-slate-200/80 bg-white p-3 space-y-2">
-        <div className="flex items-center justify-between gap-2">
+      <div className="py-3 first:pt-1 last:pb-1 space-y-2">
+        <div className="flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <CategoryThumbnail category={category} size="xs" rounded="xl" />
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-slate-900 leading-tight break-words">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-[14.5px] font-bold text-slate-900 leading-snug break-words">
                 {category.name}{' '}
-                <span className="font-mono-num font-semibold text-slate-700">
-                  • Total: {mixPortions} porsi / {mixUnits} stok
+                <span className="font-mono-num font-semibold text-slate-600 text-xs">
+                  • {mixPortions} porsi / {mixUnits} stok
                 </span>
               </p>
               {mixSubSummary && (
-                <p className="text-[11px] font-mono-num text-slate-500 truncate">
+                <p className="text-xs font-mono-num text-slate-500 truncate">
                   {mixSubSummary}
                 </p>
               )}
               {mixContribSummary && (
-                <p className="text-[11px] font-mono-num text-emerald-700 font-semibold truncate">
+                <p className="text-xs font-mono-num text-emerald-700 font-medium truncate">
                   Tambahan stok: {mixContribSummary}
                 </p>
               )}
@@ -233,22 +236,22 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
             type="button"
             onClick={() => setShowVariants((prev) => !prev)}
             aria-expanded={showVariants}
-            className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 cursor-pointer shrink-0"
+            className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer shrink-0"
           >
             {showVariants ? 'Tutup' : 'Edit'}
           </button>
         </div>
 
         {showVariants && (
-          <div className="rounded-xl bg-slate-50 p-2.5 space-y-2 animate-fade-up">
+          <div className="rounded-xl bg-slate-50/90 px-3 py-1 divide-y divide-slate-200/60 animate-fade-up">
             {MIX_VARIANT_OPTIONS.map((opt) => {
               const count = mixSales[opt.key] ?? 0;
               return (
                 <div
                   key={opt.key}
-                  className="bg-white rounded-lg px-3 py-2 flex items-center justify-between gap-2 shadow-2xs"
+                  className="py-2 flex items-center justify-between gap-2"
                 >
-                  <span className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                  <span className="text-sm font-medium text-slate-800 truncate">
                     {opt.name}
                   </span>
                   <div className="flex items-center h-9 rounded-lg border border-slate-200 bg-white overflow-hidden shrink-0">
@@ -288,45 +291,50 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
   // FLAT COUNT CATEGORIES (Cimol Frozen, Air Mineral 600 ML)
   if (isFlatCountCategory && onFlatChange) {
     return (
-      <div className="rounded-xl border border-slate-200/80 bg-white p-3 flex items-center justify-between gap-2.5">
+      <div className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <CategoryThumbnail category={category} size="xs" rounded="xl" />
-          <div className="min-w-0">
-            <h3 className="text-sm font-bold text-slate-900 leading-tight break-words">{category.name}</h3>
+          <div className="min-w-0 space-y-0.5">
+            <h3 className="text-[14.5px] font-bold text-slate-900 leading-snug break-words">
+              {category.name}
+            </h3>
             {hasStockTracking && (
-              <p className="text-[11px] font-mono-num text-slate-500">
-                Lama: {oldStockValue} • Pakai: {totalSoldUnits} • Sisa: {remaining}
-                {shortage > 0 && (
-                  <span className="text-red-600 font-semibold"> • Selisih: -{shortage}</span>
+              <p className="text-xs text-slate-500 leading-snug tabular-nums">
+                <span>Stok {oldStockValue}</span>
+                <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
+                {shortage > 0 ? (
+                  <span className="text-red-600 font-semibold">Kurang {shortage}</span>
+                ) : (
+                  <span className="font-medium text-slate-700">Sisa {remaining}</span>
                 )}
               </p>
             )}
           </div>
         </div>
 
-        <div className="flex items-center h-9 rounded-lg border border-slate-200 bg-white overflow-hidden shrink-0">
+        <div className="flex items-center h-10 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0">
           <button
             type="button"
             onClick={() => onFlatChange(Math.max(0, flatCount - 1))}
             disabled={flatCount <= 0}
             aria-label={`Kurangi ${category.name}`}
-            className="w-9 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed"
+            className="w-9 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed"
           >
-            <Minus className="w-3.5 h-3.5" />
+            <Minus className="w-4 h-4" />
           </button>
           <SafeNumericInput
             ariaLabel={`Jumlah ${category.name}`}
             value={flatCount}
             onChange={onFlatChange}
-            className="w-12 h-9 text-center text-sm font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
+            className="w-11 h-10 text-center text-sm font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
           />
           <button
             type="button"
             onClick={() => onFlatChange(flatCount + 1)}
             aria-label={`Tambah ${category.name}`}
-            className="w-9 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer"
+            className="w-9 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -341,129 +349,140 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
   if (sizeVal.kecil > 0) sizeParts.push(`${sizeVal.kecil}K`);
   const regPortionLabel =
     regPortions > 0
-      ? `${regPortions} porsi (${sizeParts.join('+')}) = ${baseSoldUnits} reg`
+      ? extraMixUnits > 0 || extraKuahUnits > 0
+        ? `${regPortions} porsi (${sizeParts.join('+')}) = ${baseSoldUnits} reg`
+        : `${regPortions} porsi (${sizeParts.join('+')})`
       : '';
   const extraParts: string[] = [];
   if (extraMixUnits > 0) extraParts.push(`Mix +${extraMixUnits}`);
   if (extraKuahUnits > 0) extraParts.push(`Kuah +${extraKuahUnits}`);
-  const detailLine = [regPortionLabel, ...extraParts].filter(Boolean).join(' • ');
+  const detailLine = [regPortionLabel, ...extraParts].filter(Boolean).join(' · ');
 
   return (
-    <div className="rounded-xl border border-slate-200/80 bg-white p-3 space-y-2.5">
+    <div className="py-3 first:pt-1 last:pb-1 space-y-2.5">
       <div className="flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <CategoryThumbnail category={category} size="xs" rounded="xl" />
-          <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-bold text-slate-900 leading-tight break-words">{category.name}</h3>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <h3 className="text-[14.5px] font-bold text-slate-900 leading-snug break-words">
+              {category.name}
+            </h3>
             {hasStockTracking && (
-              <p className="text-[11px] font-mono-num text-slate-500 truncate">
-                Lama: {oldStockValue} • Pakai: {totalSoldUnits} • Sisa: {remaining}
-                {shortage > 0 && (
-                  <span className="text-red-600 font-semibold"> • Selisih: -{shortage}</span>
+              <p className="text-xs text-slate-500 leading-snug truncate tabular-nums">
+                <span>Stok {oldStockValue}</span>
+                <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
+                {shortage > 0 ? (
+                  <span className="text-red-600 font-semibold">Kurang {shortage}</span>
+                ) : (
+                  <span className="font-medium text-slate-700">Sisa {remaining}</span>
                 )}
               </p>
             )}
             {detailLine && (
-              <p className="text-[11px] font-mono-num text-slate-500 truncate">
+              <p className="text-xs text-slate-500 leading-snug truncate tabular-nums">
                 {detailLine}
               </p>
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="text-lg font-extrabold text-slate-900 font-mono-num leading-none min-w-[2ch] text-right">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <span
+            className={`text-lg font-extrabold font-mono-num leading-none min-w-[2ch] text-right ${
+              totalSoldUnits > 0 ? 'text-slate-900' : 'text-slate-300'
+            }`}
+          >
             {totalSoldUnits}
           </span>
           <button
             type="button"
             onClick={() => setShowVariants((prev) => !prev)}
             aria-expanded={showVariants}
-            className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+            className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer whitespace-nowrap shrink-0"
           >
-            {showVariants ? 'Tutup' : 'Edit Porsi'}
+            {showVariants ? 'Tutup' : 'Edit'}
           </button>
         </div>
       </div>
 
-      {/* Besar (x2) & Kecil (x1) — tersembunyi default sampai Edit Porsi diklik */}
+      {/* Besar (x2) & Kecil (x1) — tersembunyi default sampai Edit diklik */}
       {showVariants && (
-        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 animate-fade-up">
-        {/* Besar */}
-        <div className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg bg-slate-50">
-          <div className="min-w-0">
-            <span className="text-[11px] font-semibold text-slate-800 block leading-tight whitespace-nowrap">
-              Besar <span className="text-slate-400 font-normal">×{BESAR_WEIGHT}</span>
-            </span>
-            <span className="text-[10px] font-mono-num text-slate-500 block leading-tight mt-0.5">
-              ={sizeVal.besar * BESAR_WEIGHT}
-            </span>
+        <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-slate-50/90 p-2.5 animate-fade-up">
+          {/* Besar */}
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <div className="flex items-baseline justify-between gap-1 px-0.5">
+              <span className="text-xs font-semibold text-slate-800 whitespace-nowrap">
+                Besar <span className="text-slate-400 font-normal">×{BESAR_WEIGHT}</span>
+              </span>
+              <span className="text-[11px] font-mono-num text-slate-500">
+                ={sizeVal.besar * BESAR_WEIGHT}
+              </span>
+            </div>
+
+            <div className="flex items-center h-9 rounded-lg border border-slate-200 bg-white overflow-hidden">
+              <button
+                type="button"
+                onClick={() => onChange({...sizeVal, besar: Math.max(0, sizeVal.besar - 1)})}
+                disabled={sizeVal.besar <= 0}
+                aria-label={`Kurangi ${category.name} Besar`}
+                className="w-9 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed shrink-0"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <SafeNumericInput
+                ariaLabel={`Jumlah ${category.name} Besar`}
+                value={sizeVal.besar}
+                onChange={(nextBesar) => onChange({...sizeVal, besar: nextBesar})}
+                className="flex-1 min-w-0 h-9 text-center text-sm font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
+              />
+              <button
+                type="button"
+                onClick={() => onChange({...sizeVal, besar: sizeVal.besar + 1})}
+                aria-label={`Tambah ${category.name} Besar`}
+                className="w-9 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center h-8 rounded-lg border border-slate-200 bg-white overflow-hidden shrink-0">
-            <button
-              type="button"
-              onClick={() => onChange({...sizeVal, besar: Math.max(0, sizeVal.besar - 1)})}
-              disabled={sizeVal.besar <= 0}
-              aria-label={`Kurangi ${category.name} Besar`}
-              className="w-7 h-8 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed"
-            >
-              <Minus className="w-3 h-3" />
-            </button>
-            <SafeNumericInput
-              ariaLabel={`Jumlah ${category.name} Besar`}
-              value={sizeVal.besar}
-              onChange={(nextBesar) => onChange({...sizeVal, besar: nextBesar})}
-              className="w-8 h-8 text-center text-xs sm:text-sm font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
-            />
-            <button
-              type="button"
-              onClick={() => onChange({...sizeVal, besar: sizeVal.besar + 1})}
-              aria-label={`Tambah ${category.name} Besar`}
-              className="w-7 h-8 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
+          {/* Kecil */}
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <div className="flex items-baseline justify-between gap-1 px-0.5">
+              <span className="text-xs font-semibold text-slate-800 whitespace-nowrap">
+                Kecil <span className="text-slate-400 font-normal">×{KECIL_WEIGHT}</span>
+              </span>
+              <span className="text-[11px] font-mono-num text-slate-500">
+                ={sizeVal.kecil * KECIL_WEIGHT}
+              </span>
+            </div>
 
-        {/* Kecil */}
-        <div className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg bg-slate-50">
-          <div className="min-w-0">
-            <span className="text-[11px] font-semibold text-slate-800 block leading-tight whitespace-nowrap">
-              Kecil <span className="text-slate-400 font-normal">×{KECIL_WEIGHT}</span>
-            </span>
-            <span className="text-[10px] font-mono-num text-slate-500 block leading-tight mt-0.5">
-              ={sizeVal.kecil * KECIL_WEIGHT}
-            </span>
+            <div className="flex items-center h-9 rounded-lg border border-slate-200 bg-white overflow-hidden">
+              <button
+                type="button"
+                onClick={() => onChange({...sizeVal, kecil: Math.max(0, sizeVal.kecil - 1)})}
+                disabled={sizeVal.kecil <= 0}
+                aria-label={`Kurangi ${category.name} Kecil`}
+                className="w-9 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed shrink-0"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <SafeNumericInput
+                ariaLabel={`Jumlah ${category.name} Kecil`}
+                value={sizeVal.kecil}
+                onChange={(nextKecil) => onChange({...sizeVal, kecil: nextKecil})}
+                className="flex-1 min-w-0 h-9 text-center text-sm font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
+              />
+              <button
+                type="button"
+                onClick={() => onChange({...sizeVal, kecil: sizeVal.kecil + 1})}
+                aria-label={`Tambah ${category.name} Kecil`}
+                className="w-9 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
-
-          <div className="flex items-center h-8 rounded-lg border border-slate-200 bg-white overflow-hidden shrink-0">
-            <button
-              type="button"
-              onClick={() => onChange({...sizeVal, kecil: Math.max(0, sizeVal.kecil - 1)})}
-              disabled={sizeVal.kecil <= 0}
-              aria-label={`Kurangi ${category.name} Kecil`}
-              className="w-7 h-8 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed"
-            >
-              <Minus className="w-3 h-3" />
-            </button>
-            <SafeNumericInput
-              ariaLabel={`Jumlah ${category.name} Kecil`}
-              value={sizeVal.kecil}
-              onChange={(nextKecil) => onChange({...sizeVal, kecil: nextKecil})}
-              className="w-8 h-8 text-center text-xs sm:text-sm font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
-            />
-            <button
-              type="button"
-              onClick={() => onChange({...sizeVal, kecil: sizeVal.kecil + 1})}
-              aria-label={`Tambah ${category.name} Kecil`}
-              className="w-7 h-8 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
         </div>
       )}
     </div>

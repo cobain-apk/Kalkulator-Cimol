@@ -158,6 +158,7 @@ export function LiveSummarySidebar({
   const [newMenuName, setNewMenuName] = useState('');
   const [newMenuPrice, setNewMenuPrice] = useState('');
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [mobileTableOpen, setMobileTableOpen] = useState(false);
 
   const [bcaMenuOpen, setBcaMenuOpen] = useState(false);
   const [bcaPhotos, setBcaPhotos] = useState<PhotoScanItem[]>([]);
@@ -1594,6 +1595,23 @@ export function LiveSummarySidebar({
 
         {/* 3. TABEL ITEM RINGKAS + FOOTNOTE MIX + STATUS SELISIH */}
         <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 lg:hidden">
+            <span className="text-xs font-bold text-slate-800">Rincian Tabel Stok</span>
+            <button
+              type="button"
+              onClick={() => setMobileTableOpen((prev) => !prev)}
+              aria-expanded={mobileTableOpen}
+              className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span>{mobileTableOpen ? 'Tutup Tabel' : 'Lihat Tabel'}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                  mobileTableOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+          </div>
+          <div className={mobileTableOpen ? 'block' : 'hidden lg:block'}>
           <table className="w-full table-fixed text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-slate-500">
@@ -1706,7 +1724,7 @@ export function LiveSummarySidebar({
 
           {/* 1-line Mix footnote right below packaging rows */}
           {hasAnyMixSales(mixSales) && mixSales && (
-            <p className="text-[11px] font-mono-num text-slate-600 px-1 leading-snug">
+            <p className="text-xs font-mono-num text-slate-600 px-1 pt-2 leading-snug">
               Mix Terjual: <strong>{calcMixPortions(mixSales)} porsi</strong> (
               {calcMixUnits(mixSales)} stok)
               {formatMixVariantsSummary(mixSales)
@@ -1714,6 +1732,7 @@ export function LiveSummarySidebar({
                 : ''}
             </p>
           )}
+          </div>
 
           {/* Status Selisih */}
           {varianceItems.length === 0 ? (

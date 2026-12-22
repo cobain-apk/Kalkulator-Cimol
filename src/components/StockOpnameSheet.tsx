@@ -1,5 +1,5 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {AlertTriangle, Info, X} from 'lucide-react';
+import {AlertTriangle, ArrowLeft, Download, Info, Save, X} from 'lucide-react';
 import {
   formatSoBranchName,
   isLegacySeededOutletOrPetugas,
@@ -662,6 +662,8 @@ export function StockOpnameSheet({
     <div
       ref={outerRef}
       className={`min-h-screen w-full overflow-x-hidden bg-[#f1f4f9] text-[#172033] font-[Arial,Helvetica,sans-serif] ${
+        isCapturingJpg ? '' : 'pb-20 md:pb-6'
+      } ${
         isPrintTarget ? 'print-only-active' : ''
       }`}
     >
@@ -1091,6 +1093,38 @@ export function StockOpnameSheet({
           </div>
         </div>
       </div>
+
+      {/* Screen-only Mobile Bottom Action Bar (strictly outside captureRef so 9:20 JPG canvas stays 100% untouched) */}
+      {!isCapturingJpg && (
+        <div className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] font-sans no-print">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCloseBannerBack}
+              className="h-11 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Kembali</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveExplicit}
+              className="h-11 px-3.5 rounded-xl border border-[#bfd3f8] bg-[#eef4ff] hover:bg-[#e1ecff] text-[#1249bd] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Save className="w-4 h-4" />
+              <span>Simpan</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPrintModal(true)}
+              className="flex-1 h-11 px-3.5 rounded-xl bg-[#1249bd] hover:bg-[#0f3fa8] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-[0.99] transition-transform"
+            >
+              <Download className="w-4 h-4" />
+              <span>Unduh / Share JPG</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {showUnsavedModal && (
         <div
