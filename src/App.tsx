@@ -3149,11 +3149,11 @@ export default function App() {
     exitStockOpnameCleanly();
   };
 
-  const navItems: {id: AppView; label: string}[] = [
-    {id: 'old-stock', label: '1. Stock Lama'},
-    {id: 'sales', label: '2. Penjualan'},
-    {id: 'available-stock', label: '3. Stock Tersedia'},
-    {id: 'history', label: 'Riwayat'},
+  const navItems: {id: AppView; label: string; mobileLabel: string}[] = [
+    {id: 'old-stock', label: '1. Stock Lama', mobileLabel: 'Stock Lama'},
+    {id: 'sales', label: '2. Penjualan', mobileLabel: 'Penjualan'},
+    {id: 'available-stock', label: '3. Stock Tersedia', mobileLabel: 'Stock Tersisa'},
+    {id: 'history', label: 'Riwayat', mobileLabel: 'Riwayat'},
   ];
 
   const latestRecord = records[0];
@@ -3285,11 +3285,11 @@ export default function App() {
     >
       {/* Top Bar */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200/70 no-print">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 h-12 md:h-14 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => setActiveView('old-stock')}
-            className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            className="text-base sm:text-xl font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
           >
             Hitung Cimol
           </button>
@@ -3337,10 +3337,8 @@ export default function App() {
                 setPhotoCountError(null);
               }}
               aria-pressed={ocrMode === 'online'}
-              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-[11px] font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors active:scale-95 ${
-                ocrMode === 'online'
-                  ? 'bg-emerald-50/90 border-emerald-200 text-emerald-700 hover:bg-emerald-100/80'
-                  : 'bg-amber-50 border-amber-200/90 text-amber-800 hover:bg-amber-100/80'
+              className={`inline-flex items-center gap-1 h-7 px-1.5 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:bg-slate-50 active:scale-95 ${
+                ocrMode === 'online' ? 'text-emerald-700' : 'text-amber-700'
               }`}
               title={
                 ocrMode === 'offline'
@@ -3351,7 +3349,7 @@ export default function App() {
               }
             >
               <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   ocrMode === 'online' ? 'bg-emerald-500' : 'bg-amber-500'
                 }`}
               />
@@ -3362,13 +3360,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setInlineResetConfirm(true)}
-                className="h-9 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Reset
               </button>
             ) : (
-              <div className="inline-flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-xl px-2 py-1">
-                <span className="text-[11px] font-bold text-slate-700 pl-1 whitespace-nowrap">
+              <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-0.5">
+                <span className="text-[11px] font-semibold text-slate-700 pl-1 whitespace-nowrap">
                   Yakin?
                 </span>
                 <button
@@ -3377,14 +3375,14 @@ export default function App() {
                     handleResetAll(false);
                     setInlineResetConfirm(false);
                   }}
-                  className="h-7 px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                  className="h-6 px-2 rounded-md bg-red-600 hover:bg-red-700 text-white text-[10.5px] font-bold cursor-pointer whitespace-nowrap"
                 >
                   Ya
                 </button>
                 <button
                   type="button"
                   onClick={() => setInlineResetConfirm(false)}
-                  className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                  className="h-6 px-2 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
                 >
                   Batal
                 </button>
@@ -3397,8 +3395,11 @@ export default function App() {
       <PWAInstallButton />
 
       {/* Mobile Step Switcher */}
-      <div className="md:hidden bg-white border-b border-slate-200/80 px-3 py-2 no-print">
-        <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl">
+      <nav
+        aria-label="Navigasi tab utama"
+        className="md:hidden bg-white border-b border-slate-200/70 px-2.5 py-1.5 no-print"
+      >
+        <div className="flex items-center justify-between gap-1">
           {navItems.map((item) => {
             const isActive = activeView === item.id;
             return (
@@ -3406,18 +3407,18 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveView(item.id)}
-                className={`h-9 px-1.5 rounded-lg text-[11px] font-medium transition-colors truncate cursor-pointer ${
+                className={`h-8 px-2 rounded-lg text-[11px] leading-none whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
                   isActive
-                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-red-50/80 border-red-200/80 text-red-700 font-semibold'
+                    : 'bg-transparent border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50 font-medium'
                 }`}
               >
-                {item.label}
+                {item.mobileLabel}
               </button>
             );
           })}
         </div>
-      </div>
+      </nav>
 
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6">
