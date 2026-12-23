@@ -46,6 +46,25 @@ export const PAPER_BAG_CATEGORIES: Array<'bojot' | 'mozza' | 'ayam' | 'beef'> = 
 
 export const READY_CIMOL_KEYS: CimolCategoryKey[] = ['bojot', 'mozza', 'ayam', 'beef', 'kuah'];
 
+export const FLAT_UNIT_CATEGORY_KEYS: ReadonlyArray<'frozen' | 'airMineral'> = [
+  'frozen',
+  'airMineral',
+];
+
+export const PAPER_BAG_EXCLUDED_KEYS: ReadonlyArray<CimolCategoryKey> = [
+  'kuah',
+  'frozen',
+  'airMineral',
+];
+
+export const OCR_SUBTOTAL_TOLERANCE_RP = 1000;
+
+export function isFlatUnitCategory(
+  key: string | undefined,
+): key is 'frozen' | 'airMineral' {
+  return key === 'frozen' || key === 'airMineral';
+}
+
 export const PAPER_BAG_META: ItemDisplayMeta = {
   key: 'paperBag',
   name: 'Paper Bag',
@@ -65,6 +84,15 @@ export const KUAH_PACKAGING_ITEMS: Array<ItemDisplayMeta & {key: KuahPackagingKe
 ];
 
 export const KUAH_PACKAGING_KEYS: KuahPackagingKey[] = KUAH_PACKAGING_ITEMS.map((i) => i.key);
+
+export const ALL_KUAH_PACKAGING_KEYS: KuahPackagingKey[] = [
+  'paperBowl',
+  'bumbuKaldu',
+  'bumbuKejuPedas',
+  'chiliOil',
+  'pilusCikur',
+  'sendok',
+];
 
 export const EMPTY_KUAH_PACKAGING_RECORD: Record<KuahPackagingKey, number> = {
   paperBowl: 0,
@@ -100,7 +128,7 @@ export function normalizeKuahPackagingStocks(
 ): KuahPackagingStocks {
   const base = createEmptyKuahPackagingStocks();
   if (!raw || typeof raw !== 'object') return base;
-  for (const key of KUAH_PACKAGING_KEYS) {
+  for (const key of ALL_KUAH_PACKAGING_KEYS) {
     const entry = raw[key];
     if (entry && typeof entry === 'object') {
       const baseOld = Math.max(
@@ -501,6 +529,34 @@ export function calcTotalOmsetFromBreakdown(
   sum += Math.max(0, Math.round(breakdown.frozen ?? 0)) * (portionPrices.frozen ?? 0);
   sum += Math.max(0, Math.round(breakdown.airMineral ?? 0)) * (portionPrices.airMineral ?? 0);
   return sum;
+}
+
+/**
+ * Rough omset estimate for Stock Opname backups where dry cimol stock totals
+ * already include the cimol bases used by Kuah portions. Adds only the Paper Bowl
+ * surcharge for overlapped Kuah units instead of double-counting the full Kuah price.
+ */
+export function calcSoRoughOmsetFromBreakdown(
+  breakdown: SalesByCategory,
+  kuahVariants: KuahVariantsCount | undefined,
+  mixSales: Partial<MixSalesCount> | undefined,
+  portionPrices: PortionPrices,
+): number {
+  const fullOmset = calcTotalOmsetFromBreakdown(breakdown, kuahVariants, mixSales, portionPrices);
+  const kuahVariantSum = kuahVariants ? sumKuahVariants(kuahVariants) : 0;
+  if (kuahVariantSum > 0) return fullOmset;
+  const kuahCount = normalizeKuahCount(breakdown.kuah);
+  if (kuahCount <= 0) return fullOmset;
+  const dryStock = PAPER_BAG_CATEGORIES.reduce(
+    (sum, key) => sum + Math.max(0, calcSizeUnits(breakdown[key])),
+    0,
+  );
+  const overlappedKuah = Math.min(kuahCount, dryStock);
+  if (overlappedKuah <= 0) return fullOmset;
+  const kuahPrice = portionPrices.kuah ?? DEFAULT_PORTION_PRICES.kuah;
+  const bowlSurcharge = Math.min(kuahPrice, PAPER_BOWL_REFERENCE_PRICE);
+  const doubleCountedBase = Math.max(0, kuahPrice - bowlSurcharge);
+  return Math.max(0, fullOmset - overlappedKuah * doubleCountedBase);
 }
 
 export function calcAutoTotalCash(

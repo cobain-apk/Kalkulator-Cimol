@@ -626,6 +626,236 @@ test('Deteksi multi-strip horizontal (+90°/+270°), ukuran kanvas landscape 144
   assert.equal(parsed260283.detectedPayments.cashValidationDiff, 0);
 });
 
+test('Audit OCR SO offline Alun-alun Bekasi 2026-12-22: 3/3 header & 12/12 baris tepat termasuk 14->4/1, u->4, ug->48, dan sisa 1-12', async () => {
+  const {
+    parseStockOpnameHeaderText,
+    parseStockOpnameTableFromOcrText,
+    validateAndRepairSoCols,
+  } = await import('../src/utils/stockOpnameOfflineOcr');
+
+  const header = parseStockOpnameHeaderText(
+    [
+      'Kalkulator Stock Opname',
+      'Nama Outlet',
+      'Alun-alun Bekasi',
+      'Tanggal SO Petugas SO',
+      '22/12/2026 (m] Achmad Hidayat Jasir',
+    ].join('\n'),
+  );
+  assert.deepEqual(header, {
+    outletName: 'Alun-alun Bekasi',
+    soDate: '2026-12-22',
+    petugasSo: 'Achmad Hidayat Jasir',
+  });
+
+  const rows = parseStockOpnameTableFromOcrText(
+    [
+      '1 Cimol Bojot 37 0 37 0 0 0 Hapus',
+      '2 Cimol Keju (Mozza) 25 1 39 0 0 0 Hapus',
+      '3 Cimol Ayam 6 0 6 0 0 0 Hapus',
+      '4 Cimol Beef u 0 u 0 0 0 Hapus',
+      '5 Cimol Frozen 0 0 0 0 0 0 Hapus',
+      '6 Air Mineral 600 mL 0 0 0 0 0 0 Hapus',
+      '7 Paper Bag 183 0 ug 135 135 0 Hapus',
+      '8 Bumbu Kaldu 20 0 6 u 1 0 Hapus',
+      '9 Bumbu Keju Pedas 20 0 6 u 1 0 Hapus',
+      '10 Chili oil 20 0 6 u u 0 Hapus',
+      '11 Pilus Cikur 20 0 6 u 1 0 Hapus',
+      '12 Sendok 20 0 6 u 1 0 Hapus',
+    ].join('\n'),
+  );
+
+  const expected: Array<[string, number, number, number, number]> = [
+    ['Cimol Bojot', 37, 0, 37, 0],
+    ['Cimol Keju (Mozza)', 25, 14, 39, 0],
+    ['Cimol Ayam', 6, 0, 6, 0],
+    ['Cimol Beef', 4, 0, 4, 0],
+    ['Cimol Frozen', 0, 0, 0, 0],
+    ['Air Mineral 600 mL', 0, 0, 0, 0],
+    ['Paper Bag', 183, 0, 48, 135],
+    ['Bumbu Kaldu', 20, 0, 6, 14],
+    ['Bumbu Keju Pedas', 20, 0, 6, 14],
+    ['Chili Oil', 20, 0, 6, 14],
+    ['Pilus Cikur', 20, 0, 6, 14],
+    ['Sendok', 20, 0, 6, 14],
+  ];
+  assert.equal(rows.length, 12);
+  for (const [name, sisa, dc, jual, fisik] of expected) {
+    const hit = rows.find((r) => (r.name ?? '').toLowerCase() === name.toLowerCase());
+    assert.ok(hit, `Baris hilang: ${name}`);
+    assert.equal(hit.stockSisaKemarin, sisa, `${name} sisa`);
+    assert.equal(hit.stockDcHariIni, dc, `${name} dc`);
+    assert.equal(hit.penjualan, jual, `${name} jual`);
+    assert.equal(hit.stockFisik, fisik, `${name} fisik`);
+  }
+
+  // Pass 3A case: 20 | 0 | 6 | 4 | 4 | 0 harus pulih menjadi 20 | 0 | 6 | 14 | 14 | 0 (bukan penjualan 16!)
+  const repairedExtra = validateAndRepairSoCols({
+    sisaKemarin: 20,
+    dcHariIni: 0,
+    penjualan: 6,
+    stockSeharusnya: 4,
+    stockFisik: 4,
+    selisihQty: 0,
+    hasExplicitSisa: true,
+    hasExplicitDc: true,
+    hasExplicitPenjualan: true,
+    hasExplicitSeharusnya: true,
+    hasExplicitFisik: true,
+    hasExplicitSelisih: true,
+  });
+  assert.deepEqual(
+    [
+      repairedExtra.sisaKemarin,
+      repairedExtra.dcHariIni,
+      repairedExtra.penjualan,
+      repairedExtra.stockSeharusnya,
+      repairedExtra.stockFisik,
+      repairedExtra.selisihQty,
+    ],
+    [20, 0, 6, 14, 14, 0],
+  );
+});
+
+test('Perkuahan SO (Bumbu Kaldu..Sendok): enforceImportedSoPayloadMath anti-korupsi 6->16 & konsensus sinkron ke Paper Bowl/Kuah', async () => {
+  const {enforceImportedSoPayloadMath, buildRecordFromImportedSoImage} = await import(
+    '../src/constants/stockOpname'
+  );
+
+  const repairedPayload = enforceImportedSoPayloadMath({
+    outletName: 'Alun-alun Bekasi',
+    soDate: '2026-12-22',
+    petugasSo: 'Achmad Hidayat Jasir',
+    rows: [
+      {no: 1, name: 'Cimol Bojot', stockSisaKemarin: 37, stockDcHariIni: 0, penjualan: 37, stockSeharusnya: 0, stockFisik: 0, selisihQty: 0},
+      {no: 2, name: 'Cimol Keju (Mozza)', stockSisaKemarin: 25, stockDcHariIni: 14, penjualan: 39, stockSeharusnya: 0, stockFisik: 0, selisihQty: 0},
+      {no: 3, name: 'Cimol Ayam', stockSisaKemarin: 6, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 0, stockFisik: 0, selisihQty: 0},
+      {no: 4, name: 'Cimol Beef', stockSisaKemarin: 4, stockDcHariIni: 0, penjualan: 4, stockSeharusnya: 0, stockFisik: 0, selisihQty: 0},
+      {no: 5, name: 'Cimol Frozen', stockSisaKemarin: 0, stockDcHariIni: 0, penjualan: 0, stockSeharusnya: 0, stockFisik: 0, selisihQty: 0},
+      {no: 6, name: 'Air Mineral 600 mL', stockSisaKemarin: 0, stockDcHariIni: 0, penjualan: 0, stockSeharusnya: 0, stockFisik: 0, selisihQty: 0},
+      {no: 7, name: 'Paper Bag', stockSisaKemarin: 183, stockDcHariIni: 0, penjualan: 48, stockSeharusnya: 135, stockFisik: 135, selisihQty: 0},
+      {no: 8, name: 'Bumbu Kaldu', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 4, stockFisik: 4, selisihQty: 0},
+      {no: 9, name: 'Bumbu Keju Pedas', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 1, stockFisik: 4, selisihQty: 0},
+      {no: 10, name: 'Chili Oil', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 4, stockFisik: 1, selisihQty: 0},
+      {no: 11, name: 'Pilus Cikur', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 4, stockFisik: 4, selisihQty: 0},
+      {no: 12, name: 'Sendok', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 4, stockFisik: 4, selisihQty: 0},
+    ],
+  });
+
+  for (const extraName of ['Bumbu Kaldu', 'Bumbu Keju Pedas', 'Chili Oil', 'Pilus Cikur', 'Sendok']) {
+    const row = repairedPayload.rows.find((r) => r.name === extraName);
+    assert.ok(row, `Baris hilang: ${extraName}`);
+    assert.deepEqual(
+      [row.stockSisaKemarin, row.stockDcHariIni, row.penjualan, row.stockSeharusnya, row.stockFisik, row.selisihQty],
+      [20, 0, 6, 14, 14, 0],
+      `${extraName} harus tetap 20|0|6|14|14|0 (bukan 6->16)`,
+    );
+  }
+
+  // Konsensus perkuahan: jika 1 dari 5 baris meleset (20|0|5|15), Paper Bowl (Kuah) & sales.kuah tetap pakai mayoritas (20|0|6|14)
+  const recordWithNoise = buildRecordFromImportedSoImage({
+    outletName: 'Alun-alun Bekasi',
+    soDate: '2026-12-22',
+    petugasSo: 'Achmad Hidayat Jasir',
+    rows: [
+      {no: 8, name: 'Bumbu Kaldu', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 5, stockSeharusnya: 15, stockFisik: 15, selisihQty: 0},
+      {no: 9, name: 'Bumbu Keju Pedas', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 14, stockFisik: 14, selisihQty: 0},
+      {no: 10, name: 'Chili Oil', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 14, stockFisik: 14, selisihQty: 0},
+      {no: 11, name: 'Pilus Cikur', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 14, stockFisik: 14, selisihQty: 0},
+      {no: 12, name: 'Sendok', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 14, stockFisik: 14, selisihQty: 0},
+    ],
+  });
+
+  assert.ok(recordWithNoise.kuahPackaging);
+  assert.ok(recordWithNoise.salesBreakdown);
+  assert.deepEqual(recordWithNoise.kuahPackaging.bumbuKaldu, {old: 20, baseOld: 20, addedNew: 0, used: 5, available: 15});
+  assert.deepEqual(recordWithNoise.kuahPackaging.bumbuKejuPedas, {old: 20, baseOld: 20, addedNew: 0, used: 6, available: 14});
+  assert.deepEqual(recordWithNoise.kuahPackaging.chiliOil, {old: 20, baseOld: 20, addedNew: 0, used: 6, available: 14});
+  assert.deepEqual(recordWithNoise.kuahPackaging.pilusCikur, {old: 20, baseOld: 20, addedNew: 0, used: 6, available: 14});
+  assert.deepEqual(recordWithNoise.kuahPackaging.sendok, {old: 20, baseOld: 20, addedNew: 0, used: 6, available: 14});
+  assert.deepEqual(recordWithNoise.kuahPackaging.paperBowl, {old: 20, baseOld: 20, addedNew: 0, used: 6, available: 14});
+  assert.equal(recordWithNoise.sales.kuah, 6);
+  assert.equal(recordWithNoise.salesBreakdown.kuah, 6);
+  assert.equal(recordWithNoise.availableStock.kuah, 14);
+  assert.equal(recordWithNoise.oldStock.kuah, 20);
+
+  // normalizeKuahPackagingStocks tidak boleh menghapus 5 item perkuahan menjadi 0
+  const {normalizeKuahPackagingStocks} = await import('../src/constants/categories');
+  const normKp = normalizeKuahPackagingStocks(recordWithNoise.kuahPackaging);
+  assert.deepEqual(normKp.bumbuKaldu, {old: 20, baseOld: 20, addedNew: 0, used: 5, available: 15});
+  assert.deepEqual(normKp.bumbuKejuPedas, {old: 20, baseOld: 20, addedNew: 0, used: 6, available: 14});
+  assert.deepEqual(normKp.chiliOil, {old: 20, baseOld: 20, addedNew: 0, used: 6, available: 14});
+  assert.deepEqual(normKp.pilusCikur, {old: 20, baseOld: 20, addedNew: 0, used: 6, available: 14});
+  assert.deepEqual(normKp.sendok, {old: 20, baseOld: 20, addedNew: 0, used: 6, available: 14});
+  assert.deepEqual(normKp.paperBowl, {old: 20, baseOld: 20, addedNew: 0, used: 6, available: 14});
+
+  // syncRecordWithSoData menyinkronkan edit baris perkuahan kembali ke paperBowl & kuah
+  const {syncRecordWithSoData} = await import('../src/constants/stockOpname');
+  const synced = syncRecordWithSoData(recordWithNoise, {
+    outletName: 'Alun-alun Bekasi',
+    soDate: '2026-12-22',
+    petugasSo: 'Achmad Hidayat Jasir',
+    soRows: [
+      {id: 'extra-bumbuKaldu', name: 'Bumbu Kaldu', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 8, stockFisik: 12},
+      {id: 'extra-bumbuKejuPedas', name: 'Bumbu Keju Pedas', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 8, stockFisik: 12},
+      {id: 'extra-chiliOil', name: 'Chili Oil', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 8, stockFisik: 12},
+      {id: 'extra-pilusCikur', name: 'Pilus Cikur', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 8, stockFisik: 12},
+      {id: 'extra-sendok', name: 'Sendok', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 8, stockFisik: 12},
+    ],
+  });
+  assert.ok(synced.kuahPackaging);
+  assert.deepEqual(synced.kuahPackaging.paperBowl, {old: 20, baseOld: 20, addedNew: 0, used: 8, available: 12});
+  assert.equal(synced.sales.kuah, 8);
+  assert.equal(synced.availableStock.kuah, 12);
+
+  // 5-kolom tanpa selisih (20 0 6 14 14) tidak boleh bergeser menjadi seharusnya=6 fisik=14
+  const {parseStockOpnameTableFromOcrText} = await import('../src/utils/stockOpnameOfflineOcr');
+  const fiveColRows = parseStockOpnameTableFromOcrText(
+    '8 Bumbu Kaldu 20 0 6 14 14 Hapus',
+  );
+  const kaldu5 = fiveColRows.find((r) => r.name === 'Bumbu Kaldu');
+  assert.ok(kaldu5);
+  assert.deepEqual(
+    [kaldu5.stockSisaKemarin, kaldu5.stockDcHariIni, kaldu5.penjualan, kaldu5.stockSeharusnya, kaldu5.stockFisik, kaldu5.selisihQty],
+    [20, 0, 6, 14, 14, 0],
+  );
+
+  // Kasus nyata: 14 terbaca 5 (20 | 0 | 6 | 5 | 5 | 0) harus pulih ke 20 | 0 | 6 | 14 | 14 | 0 (bukan sisa Paper Bowl 5!)
+  const {validateAndRepairSoCols} = await import('../src/utils/stockOpnameOfflineOcr');
+  const fixed5 = validateAndRepairSoCols({
+    sisaKemarin: 20,
+    dcHariIni: 0,
+    penjualan: 6,
+    stockSeharusnya: 5,
+    stockFisik: 5,
+    selisihQty: 0,
+    hasExplicitSisa: true,
+    hasExplicitDc: true,
+    hasExplicitPenjualan: true,
+    hasExplicitSeharusnya: true,
+    hasExplicitFisik: true,
+    hasExplicitSelisih: true,
+  });
+  assert.deepEqual(
+    [fixed5.sisaKemarin, fixed5.dcHariIni, fixed5.penjualan, fixed5.stockSeharusnya, fixed5.stockFisik, fixed5.selisihQty],
+    [20, 0, 6, 14, 14, 0],
+  );
+
+  const enforced5 = enforceImportedSoPayloadMath({
+    soDate: '2026-12-22',
+    rows: [
+      {no: 8, name: 'Bumbu Kaldu', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 5, stockFisik: 5, selisihQty: 0},
+      {no: 9, name: 'Bumbu Keju Pedas', stockSisaKemarin: 20, stockDcHariIni: 0, penjualan: 6, stockSeharusnya: 5, stockFisik: null, selisihQty: 0},
+    ],
+  });
+  for (const r of enforced5.rows) {
+    assert.deepEqual(
+      [r.stockSisaKemarin, r.stockDcHariIni, r.penjualan, r.stockSeharusnya, r.stockFisik, r.selisihQty],
+      [20, 0, 6, 14, 14, 0],
+    );
+  }
+});
+
 
 
 

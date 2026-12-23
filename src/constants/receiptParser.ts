@@ -4,8 +4,8 @@ import {
   DEFAULT_PORTION_PRICES,
   EMPTY_KUAH_VARIANTS,
   EMPTY_MIX_SALES,
-  KUAH_PACKAGING_KEYS,
   MIX_VARIANT_OPTIONS,
+  PAPER_BOWL_REFERENCE_PRICE,
   breakdownWithKuahToTotals,
   calcPaperBagFromSales,
   classifyMixVariantFromName,
@@ -1894,7 +1894,6 @@ function buildImpactText(
   size: 'besar' | 'kecil' | 'normal',
   qty: number,
   name: string,
-  kuahVariant?: KuahVariantKey,
   mixVariant?: MixVariantKey,
   modifierSourceText?: string,
 ): string {
@@ -2838,12 +2837,18 @@ function parseStockOpnameFromBlocks(soBlocks: string[]): ParsedStockOpnameData {
     }
   }
 
+  const dryStockTotal =
+    (sales.bojot ?? 0) + (sales.mozza ?? 0) + (sales.ayam ?? 0) + (sales.beef ?? 0);
+  const kuahCount = sales.kuah ?? 0;
+  const overlappedKuah = Math.min(kuahCount, dryStockTotal);
+  const extraKuah = Math.max(0, kuahCount - overlappedKuah);
   const estimatedRoughOmset =
     (sales.bojot ?? 0) * DEFAULT_PORTION_PRICES.bojot.kecil +
     (sales.mozza ?? 0) * DEFAULT_PORTION_PRICES.mozza.kecil +
     (sales.ayam ?? 0) * DEFAULT_PORTION_PRICES.ayam.kecil +
     (sales.beef ?? 0) * DEFAULT_PORTION_PRICES.beef.kecil +
-    (sales.kuah ?? 0) * DEFAULT_PORTION_PRICES.kuah +
+    overlappedKuah * Math.min(DEFAULT_PORTION_PRICES.kuah, PAPER_BOWL_REFERENCE_PRICE) +
+    extraKuah * DEFAULT_PORTION_PRICES.kuah +
     (sales.frozen ?? 0) * DEFAULT_PORTION_PRICES.frozen +
     (sales.airMineral ?? 0) * DEFAULT_PORTION_PRICES.airMineral;
 
@@ -3445,7 +3450,6 @@ export function parseReceiptFromText(text: string): ParsedReceiptTextResult {
         info.size,
         qty,
         displayName,
-        info.kuahVariant,
         info.mixVariant,
         modifierSource,
       ),

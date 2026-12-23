@@ -1,14 +1,9 @@
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Camera,
   Check,
-  ChevronDown,
   History,
-  ImagePlus,
-  Loader2,
   Package,
   RefreshCw,
   RotateCcw,
@@ -26,13 +21,14 @@ import {
   EMPTY_PAYMENT_SUMMARY,
   EMPTY_SALES_BREAKDOWN,
   EMPTY_STOCK,
+  ALL_KUAH_PACKAGING_KEYS,
   KUAH_PACKAGING_ITEMS,
-  KUAH_PACKAGING_KEYS,
   MIX_META,
   PAPER_BAG_META,
   breakdownWithKuahToTotals,
   calcPaperBagFromSales,
   calcSizeUnits,
+  calcSoRoughOmsetFromBreakdown,
   calcTotalOmsetFromBreakdown,
   classifyMixVariantFromName,
   computePaymentMetrics,
@@ -44,7 +40,7 @@ import {
   hasAnyDetectedPayment,
   hasAnyMixSales,
   hasAnyReturStock,
-  normalizeKuahCount,
+  isFlatUnitCategory,
   normalizeKuahPackagingStocks,
   normalizeKuahVariants,
   normalizeMixSales,
@@ -60,28 +56,13 @@ import {
 import {
   extractOutletNameFromText,
   extractReceiptDateFromText,
-  extractReceiptHeaderMeta,
   formatSoBranchName,
   parseReceiptFromText,
 } from './utils/receiptParser';
 import {
-  isSalesOcrAlreadyPrepared,
-  prepareSalesOcrImage,
-  processSalesOcrSequentially,
-  rotateSalesOcrImage90,
-} from './utils/salesOcrCanvas';
-import {
   resetPhotoScanItemsForModeSwitch,
   type OcrMode as HybridOcrSource,
 } from './ocr/ocrContract';
-import {
-  executeProxyFetch,
-  formatOcrServerError,
-  getMissingGeminiProxyErrorMessage,
-  isOnlineGeminiEndpointAvailable,
-  resolveApiUrl,
-} from './utils/apiConfig';
-import {getApiKeysPayload} from './utils/apiKeys';
 import type {
   ActiveSessionBackupData,
   AppView,
@@ -331,7 +312,7 @@ export default function App() {
     Record<KuahPackagingKey, number>
   >(() => {
     const out = {...EMPTY_KUAH_PACKAGING_RECORD};
-    for (const key of KUAH_PACKAGING_KEYS) {
+    for (const key of ALL_KUAH_PACKAGING_KEYS) {
       out[key] = Math.max(0, Math.round(initialDraft.kuahPackagingBaseOld?.[key] ?? 0));
     }
     return out;
@@ -340,7 +321,7 @@ export default function App() {
     Record<KuahPackagingKey, number>
   >(() => {
     const out = {...EMPTY_KUAH_PACKAGING_RECORD};
-    for (const key of KUAH_PACKAGING_KEYS) {
+    for (const key of ALL_KUAH_PACKAGING_KEYS) {
       out[key] = Math.max(0, Math.round(initialDraft.kuahPackagingAddedNew?.[key] ?? 0));
     }
     return out;
@@ -355,7 +336,7 @@ export default function App() {
     Record<KuahPackagingKey, number>
   >(() => {
     const out = {...EMPTY_KUAH_PACKAGING_RECORD};
-    for (const key of KUAH_PACKAGING_KEYS) {
+    for (const key of ALL_KUAH_PACKAGING_KEYS) {
       const draftBase = Math.max(0, Math.round(initialDraft.kuahPackagingBaseOld?.[key] ?? 0));
       const draftAdded = Math.max(0, Math.round(initialDraft.kuahPackagingAddedNew?.[key] ?? 0));
       const oldVal = draftBase + draftAdded;
@@ -445,8 +426,11 @@ export default function App() {
   );
 
   const calculatedOmset = useMemo(
-    () => calcTotalOmsetFromBreakdown(salesBreakdown, kuahVariants, mixSales, portionPrices),
-    [salesBreakdown, kuahVariants, mixSales, portionPrices],
+    () =>
+      paymentSummary.fromSoRoughEstimate && !ocrText.trim()
+        ? calcSoRoughOmsetFromBreakdown(salesBreakdown, kuahVariants, mixSales, portionPrices)
+        : calcTotalOmsetFromBreakdown(salesBreakdown, kuahVariants, mixSales, portionPrices),
+    [salesBreakdown, kuahVariants, mixSales, portionPrices, paymentSummary.fromSoRoughEstimate, ocrText],
   );
   const paymentMetrics = useMemo(
     () => computePaymentMetrics(paymentSummary, calculatedOmset),
@@ -711,7 +695,7 @@ export default function App() {
       const used = Math.max(0, sales.kuah);
       let changed = false;
       const next = {...prev};
-      for (const key of KUAH_PACKAGING_KEYS) {
+      for (const key of ALL_KUAH_PACKAGING_KEYS) {
         if (!manualKuahPackagingAvailable[key]) {
           const computed = Math.max(
             0,
@@ -1160,7 +1144,7 @@ export default function App() {
             next.kuah = (next.kuah ?? 0) + item.qty;
             addedKuahByVariant[item.kuahVariant] += item.qty;
           }
-        } else if (item.category === 'frozen' || item.category === 'airMineral') {
+        } else if (isFlatUnitCategory(item.category)) {
           next[item.category] = (next[item.category] ?? 0) + item.qty;
         }
       }
@@ -1415,7 +1399,6 @@ export default function App() {
       bundlingBreakdown: sanitizedDetectedBreakdown.bundlingBreakdown,
     };
     const nextMixSales = normalizeMixSales(parsed.mixSales);
-    const nextSales = breakdownWithKuahToTotals(nextBreakdown, incomingKv, nextMixSales);
 
     const hasItemData = parsed.subItems.length > 0 || Boolean(soData?.detected);
     if (hasItemData || allowResetOnEmpty) {
@@ -1698,7 +1681,7 @@ export default function App() {
 
   const kuahBaseHandlers = useMemo(() => {
     const map = {} as Record<KuahPackagingKey, (val: number) => void>;
-    for (const key of KUAH_PACKAGING_KEYS) {
+    for (const key of ALL_KUAH_PACKAGING_KEYS) {
       map[key] = (val: number) => {
         sessionEditedSinceLinkRef.current = true;
         setKuahPackagingBaseOld((prev) => ({...prev, [key]: Math.max(0, val)}));
@@ -1709,7 +1692,7 @@ export default function App() {
 
   const kuahAddedHandlers = useMemo(() => {
     const map = {} as Record<KuahPackagingKey, (val: number) => void>;
-    for (const key of KUAH_PACKAGING_KEYS) {
+    for (const key of ALL_KUAH_PACKAGING_KEYS) {
       map[key] = (val: number) => {
         sessionEditedSinceLinkRef.current = true;
         setKuahPackagingAddedNew((prev) => ({...prev, [key]: Math.max(0, val)}));
@@ -1746,7 +1729,7 @@ export default function App() {
 
   const kuahAvailHandlers = useMemo(() => {
     const map = {} as Record<KuahPackagingKey, (val: number) => void>;
-    for (const key of KUAH_PACKAGING_KEYS) {
+    for (const key of ALL_KUAH_PACKAGING_KEYS) {
       map[key] = (val: number) => {
         sessionEditedSinceLinkRef.current = true;
         setManualKuahPackagingAvailable((prev) => ({...prev, [key]: true}));
@@ -1806,7 +1789,7 @@ export default function App() {
     setPaperBagAvailable(Math.max(0, paperBagOld - effectivePaperBagUsed));
     setManualKuahPackagingAvailable({...EMPTY_KUAH_PACKAGING_FLAGS});
     const nextKpAvail = {...EMPTY_KUAH_PACKAGING_RECORD};
-    for (const key of KUAH_PACKAGING_KEYS) {
+    for (const key of ALL_KUAH_PACKAGING_KEYS) {
       nextKpAvail[key] = Math.max(
         0,
         kuahPackagingBaseOld[key] + kuahPackagingAddedNew[key] - sales.kuah,
@@ -1840,7 +1823,7 @@ export default function App() {
 
     const normKp = normalizeKuahPackagingStocks(kpStocks);
     const nextKpOld = {...EMPTY_KUAH_PACKAGING_RECORD};
-    for (const key of KUAH_PACKAGING_KEYS) {
+    for (const key of ALL_KUAH_PACKAGING_KEYS) {
       nextKpOld[key] = normKp[key].available;
     }
     setKuahPackagingBaseOld(nextKpOld);
@@ -1940,7 +1923,7 @@ export default function App() {
     const kpAdded = {...EMPTY_KUAH_PACKAGING_RECORD};
     const kpAvail = {...EMPTY_KUAH_PACKAGING_RECORD};
     const kpFlags = {...EMPTY_KUAH_PACKAGING_FLAGS};
-    for (const key of KUAH_PACKAGING_KEYS) {
+    for (const key of ALL_KUAH_PACKAGING_KEYS) {
       kpBase[key] = normKp[key].baseOld ?? normKp[key].old;
       kpAdded[key] = normKp[key].addedNew ?? 0;
       kpAvail[key] = normKp[key].available;
@@ -1954,6 +1937,14 @@ export default function App() {
     const nextLoadedOcr = rec.ocrText ?? '';
     ocrTextRef.current = nextLoadedOcr;
     setOcrText(nextLoadedOcr);
+    if (!nextLoadedOcr.trim()) {
+      setOcrRecon({
+        receiptQty: null,
+        parsedItemsOmset: 0,
+        itemSalesReceipt: 0,
+        subItems: [],
+      });
+    }
     setSalesPhotos([]);
     setReceiptDate(rec.soDate ?? null);
     setStockOpnameDate(rec.soDate ?? null);
@@ -2082,6 +2073,12 @@ export default function App() {
           if (processedRecords.length === 0 || !processedRecords[0].ocrText?.trim()) {
             ocrTextRef.current = '';
             setOcrText('');
+            setOcrRecon({
+              receiptQty: null,
+              parsedItemsOmset: 0,
+              itemSalesReceipt: 0,
+              subItems: [],
+            });
           }
         }
 
@@ -2101,7 +2098,7 @@ export default function App() {
           const kpAdded = {...EMPTY_KUAH_PACKAGING_RECORD};
           const kpAvail = {...EMPTY_KUAH_PACKAGING_RECORD};
           const kpFlags = {...EMPTY_KUAH_PACKAGING_FLAGS};
-          for (const key of KUAH_PACKAGING_KEYS) {
+          for (const key of ALL_KUAH_PACKAGING_KEYS) {
             kpBase[key] = normKp[key].baseOld ?? normKp[key].old;
             kpAdded[key] = normKp[key].addedNew ?? 0;
             kpAvail[key] = normKp[key].available;
@@ -2326,7 +2323,7 @@ export default function App() {
       setPaperBagAddedNew(0);
       setPaperBagAvailable(effectivePaperBagAvailable);
       const nextKpCarry = {...EMPTY_KUAH_PACKAGING_RECORD};
-      for (const key of KUAH_PACKAGING_KEYS) {
+      for (const key of ALL_KUAH_PACKAGING_KEYS) {
         nextKpCarry[key] = kuahPackaging[key].available;
       }
       setKuahPackagingBaseOld(nextKpCarry);
@@ -3114,8 +3111,24 @@ export default function App() {
                       ((calculatedOmset > 0 && calculatedOmset !== ocrRecon.itemSalesReceipt) ||
                         (ocrRecon.parsedItemsOmset > 0 &&
                           ocrRecon.parsedItemsOmset !== ocrRecon.itemSalesReceipt));
+                    const hasReceiptPaymentChannels =
+                      paymentMetrics.qrBca > 0 ||
+                      paymentMetrics.tiktokGoNet > 0 ||
+                      paymentMetrics.gofood > 0 ||
+                      (paymentSummary.cashOut ?? 0) > 0 ||
+                      (paymentSummary.cashIn ?? 0) > 0;
+                    const isFromSoRoughEstimate = Boolean(
+                      !ocrText.trim() &&
+                        (paymentSummary.fromSoRoughEstimate ||
+                          (/^SO\b/i.test(sessionNote.trim()) &&
+                            !paymentSummary.fromOcr &&
+                            !hasReceiptPaymentChannels &&
+                            (salesRecon.totalAllPortions > 0 || manualPaperBagUsed))),
+                    );
                     const bagManualMismatch =
-                      manualPaperBagUsed && effectivePaperBagUsed !== salesRecon.paperBagAuto;
+                      !isFromSoRoughEstimate &&
+                      manualPaperBagUsed &&
+                      effectivePaperBagUsed !== salesRecon.paperBagAuto;
                     const ocrIssues =
                       itemSalesMismatch || qtyMismatch || ocrText.trim()
                         ? detectTruncatedOrMissingOcrItems(
@@ -3139,6 +3152,7 @@ export default function App() {
                             x.kind === 'unparsed_line')),
                     );
                     const hasPaymentMethods =
+                      !isFromSoRoughEstimate &&
                       paymentMetrics.netOmset > 0 &&
                       (paymentMetrics.qrBca > 0 ||
                         paymentMetrics.tiktokGoNet > 0 ||
@@ -3206,6 +3220,7 @@ export default function App() {
                           qtyMismatch,
                           itemSalesMismatch,
                           bagManualMismatch,
+                          isFromSoRoughEstimate,
                           hasExplicitKuahOrBowlKeyword,
                           actionIssues,
                           hasPaymentMethods,
@@ -3247,9 +3262,7 @@ export default function App() {
                     </div>
 
                     <div className="divide-y divide-slate-100">
-                      {CIMOL_CATEGORIES.filter(
-                        (cat) => cat.key !== 'frozen' && cat.key !== 'airMineral',
-                      ).map((category) => {
+                      {CIMOL_CATEGORIES.filter((cat) => !isFlatUnitCategory(cat.key)).map((category) => {
                         if (category.key === 'kuah') {
                           return (
                             <SalesSizeInputRow
@@ -3298,9 +3311,8 @@ export default function App() {
                         <span>Produk Tambahan &amp; Kemasan</span>
                       </p>
                       <div className="divide-y divide-slate-100">
-                        {CIMOL_CATEGORIES.filter(
-                          (cat) => cat.key === 'frozen' || cat.key === 'airMineral',
-                        ).map((category) => (
+                        {CIMOL_CATEGORIES.filter((cat) => isFlatUnitCategory(cat.key)).map(
+                          (category) => (
                           <SalesSizeInputRow
                             key={category.key}
                             category={category}

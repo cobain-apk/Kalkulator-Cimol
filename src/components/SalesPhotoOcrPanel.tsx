@@ -28,7 +28,6 @@ import {
   formatRupiah,
   hasAnyDetectedPayment,
   parseSalesReceiptWithRules,
-  sanitizeParsedReceiptResult,
   sumKuahVariants,
   type OcrIssueItem,
 } from '../constants/categories';
@@ -125,6 +124,7 @@ export interface LiveSalesValidationSummary {
   qtyMismatch: boolean;
   itemSalesMismatch: boolean;
   bagManualMismatch: boolean;
+  isFromSoRoughEstimate?: boolean;
   hasExplicitKuahOrBowlKeyword: boolean;
   actionIssues: OcrIssueItem[];
   hasPaymentMethods: boolean;
@@ -3154,6 +3154,7 @@ export function SalesPhotoOcrPanel({
                 liveSummary.qtyMismatch ||
                 liveSummary.itemSalesMismatch ||
                 liveSummary.bagManualMismatch ||
+                liveSummary.isFromSoRoughEstimate ||
                 liveSummary.actionIssues.length > 0 ||
                 liveSummary.hasPaymentMethods),
           );
@@ -3385,10 +3386,6 @@ export function SalesPhotoOcrPanel({
                   hasInternalStockDiff ||
                   hasQtyMismatch ||
                   hasBagManualMismatch;
-                const isItemLineMatch =
-                  (itemSalesReceipt > 0 || effectiveReceiptQty !== null) &&
-                  !hasItemSalesMismatch &&
-                  !hasQtyMismatch;
                 const hasItemBlock = itemSalesReceipt > 0;
                 const hasPaymentRow =
                   paymentParts.length > 0 ||
@@ -3404,24 +3401,28 @@ export function SalesPhotoOcrPanel({
                   paymentParts.length > 0 ? 'Pembayaran' : null,
                   hasStockPackagingBlock ? 'Stok & Kemasan' : null,
                 ].filter(Boolean) as string[];
-                const headerLabel = hasAnyWarning
-                  ? 'Perlu Cek'
-                  : headerParts.length >= 2
-                    ? `SEMUA COCOK — ${
-                        headerParts.length === 3
-                          ? `${headerParts[0]}, ${headerParts[1]} & ${headerParts[2]}`
-                          : headerParts.join(' & ')
-                      }`
-                    : headerParts.length === 1
-                      ? `SEMUA COCOK — ${headerParts[0]}`
-                      : `Cocok — ${effectivePortions} porsi`;
+                const isSoBackupOnly = Boolean(liveSummary?.isFromSoRoughEstimate);
+                const showWarningStyle = hasAnyWarning || isSoBackupOnly;
+                const headerLabel = isSoBackupOnly
+                  ? 'Perlu Cek — Hanya Backup Stock Opname'
+                  : hasAnyWarning
+                    ? 'Perlu Cek'
+                    : headerParts.length >= 2
+                      ? `SEMUA COCOK — ${
+                          headerParts.length === 3
+                            ? `${headerParts[0]}, ${headerParts[1]} & ${headerParts[2]}`
+                            : headerParts.join(' & ')
+                        }`
+                      : headerParts.length === 1
+                        ? `SEMUA COCOK — ${headerParts[0]}`
+                        : `Cocok — ${effectivePortions} porsi`;
 
                 return (
                   <div
-                    role={hasAnyWarning ? 'alert' : 'status'}
+                    role={showWarningStyle ? 'alert' : 'status'}
                     aria-live="polite"
                     className={`rounded-2xl p-3.5 sm:p-4 text-xs space-y-2.5 border ${
-                      hasAnyWarning
+                      showWarningStyle
                         ? hasMoneyOrStockError
                           ? 'bg-red-50/75 border-red-200 text-slate-900'
                           : 'bg-amber-50/85 border-amber-200 text-slate-900'
@@ -3433,20 +3434,20 @@ export function SalesPhotoOcrPanel({
                       <div className="flex items-center gap-2 min-w-0">
                         <span
                           className={`w-6 h-6 rounded-lg inline-flex items-center justify-center text-white shrink-0 ${
-                            hasAnyWarning
+                            showWarningStyle
                               ? hasMoneyOrStockError
                                 ? 'bg-red-600'
                                 : 'bg-amber-500'
                               : 'bg-emerald-600'
                           }`}
                         >
-                          {hasAnyWarning ? (
+                          {showWarningStyle ? (
                             <AlertTriangle className="w-3.5 h-3.5" />
                           ) : (
                             <Check className="w-3.5 h-3.5 stroke-[2.75]" />
                           )}
                         </span>
-                        <span className="text-xs sm:text-[13px] font-extrabold tracking-tight text-slate-900 truncate">
+                        <span className="text-xs sm:text-[13px] font-extrabold tracking-tight text-slate-900 leading-snug">
                           {headerLabel}
                         </span>
                       </div>
@@ -3603,10 +3604,12 @@ export function SalesPhotoOcrPanel({
                                 className={`inline-flex items-center gap-1.5 font-bold ${
                                   hasStockPackagingMismatch
                                     ? 'text-red-700'
-                                    : 'text-emerald-800'
+                                    : isSoBackupOnly
+                                      ? 'text-amber-800'
+                                      : 'text-emerald-800'
                                 }`}
                               >
-                                {hasStockPackagingMismatch ? (
+                                {hasStockPackagingMismatch || isSoBackupOnly ? (
                                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                                 ) : (
                                   <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
@@ -3614,7 +3617,9 @@ export function SalesPhotoOcrPanel({
                                 <span>
                                   {hasStockPackagingMismatch
                                     ? 'Stok & Kemasan Selisih'
-                                    : 'Stok & Kemasan Cocok'}
+                                    : isSoBackupOnly
+                                      ? 'Menunggu Struk (Backup SO)'
+                                      : 'Stok & Kemasan Cocok'}
                                 </span>
                               </span>
                               {liveSummary.totalCimolStock > 0 && (
@@ -3659,13 +3664,16 @@ export function SalesPhotoOcrPanel({
                                     >
                                       {liveSummary.effectivePaperBagUsed}
                                     </span>
-                                    {liveSummary.paperBagAuto > 0
-                                      ? ` (${liveSummary.regPortions} reg + ${liveSummary.mixPortions} mix${
-                                          hasBagManualMismatch
-                                            ? ` ≠ otomatis ${liveSummary.paperBagAuto}`
-                                            : ''
-                                        })`
-                                      : ''}
+                                    {liveSummary.isFromSoRoughEstimate &&
+                                    liveSummary.paperBagAuto !== liveSummary.effectivePaperBagUsed
+                                      ? ' (dari SO · menunggu rincian struk)'
+                                      : liveSummary.paperBagAuto > 0
+                                        ? ` (${liveSummary.regPortions} reg + ${liveSummary.mixPortions} mix${
+                                            hasBagManualMismatch
+                                              ? ` ≠ otomatis ${liveSummary.paperBagAuto}`
+                                              : ''
+                                          })`
+                                        : ''}
                                   </span>
                                 )}
                                 {hasPaperBowlLine && (
@@ -3683,13 +3691,19 @@ export function SalesPhotoOcrPanel({
                       })()}
                     </div>
 
-                    {/* Selisih & Peringatan (internal, qty, Paper Bag manual, BLUR_WARNING, [CEK STRUK]) */}
-                    {(hasInternalStockDiff ||
+                    {/* Selisih & Peringatan (backup SO, internal, qty, Paper Bag manual, BLUR_WARNING, [CEK STRUK]) */}
+                    {(isSoBackupOnly ||
+                      hasInternalStockDiff ||
                       hasQtyMismatch ||
                       hasBagManualMismatch ||
                       hasDiagnosticWarning ||
                       showMergedIssues) && (
                       <div className="pt-2 border-t border-amber-200/80 space-y-1.5 text-xs font-sans text-amber-950">
+                        {isSoBackupOnly && (
+                          <p className="font-semibold text-amber-900 leading-snug">
+                            Hanya Backup Stock Opname — menunggu struk penjualan untuk memastikan rincian Besar/Kecil, Mix, Kuah, dan pembayaran.
+                          </p>
+                        )}
                         {hasInternalStockDiff && liveSummary && (
                           <p className="font-semibold font-mono-num text-amber-900">
                             Selisih internal kategori vs total Pakai:{' '}

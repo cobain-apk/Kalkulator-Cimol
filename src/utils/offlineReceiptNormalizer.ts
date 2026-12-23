@@ -1,3 +1,5 @@
+import {OCR_SUBTOTAL_TOLERANCE_RP} from '../constants/categories';
+
 const OFFLINE_FOOTER_MARKER_REGEX =
   /^(?:\[?\s*-*\s*m[o0]d[i1]f[i1]er\b|\[?\s*-*\s*summary(?:\s*sales)?\s*-*\s*\]?$|\[?\s*-*\s*method\s*of\s*payment\b|\[?\s*-*\s*payment\s*(?:method|summary)\b|\[?\s*-*\s*cash\s*in\s*(?:&|\/|-|\s)*cash\s*out\b|\[?\s*-*\s*jenis\s+pemesanan\b|\[?\s*-*\s*order\s+type\b|\[?\s*-*\s*void(?:\s+(?:bill|item|order))?\b|topp?ing\s+untuk\s+porsi\b)/i;
 
@@ -212,7 +214,7 @@ function repairOfflineNumericTokens(rawLine: string): string {
           if (
             approxQty >= 1 &&
             approxQty <= 50 &&
-            Math.abs(approxQty * unitPrice - subtotal) <= 1000
+            Math.abs(approxQty * unitPrice - subtotal) <= OCR_SUBTOTAL_TOLERANCE_RP
           ) {
             const fixedSubtotal = approxQty * unitPrice;
             return `${formatOfflineIdNumber(unitPrice)} ${approxQty} ${formatOfflineIdNumber(fixedSubtotal)}`;

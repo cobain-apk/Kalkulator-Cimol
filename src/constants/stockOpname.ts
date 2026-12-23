@@ -1,10 +1,12 @@
 import {
+  ALL_KUAH_PACKAGING_KEYS,
   DEFAULT_PORTION_PRICES,
   EMPTY_KUAH_VARIANTS,
   EMPTY_PAYMENT_SUMMARY,
   EMPTY_STOCK,
-  calcTotalOmsetFromBreakdown,
+  calcSoRoughOmsetFromBreakdown,
   createEmptyKuahPackagingStocks,
+  isFlatUnitCategory,
   normalizePortionPrices,
   portionPricesToLegacyStock,
 } from './categories';
@@ -40,14 +42,55 @@ export const PERMANENT_SO_EXTRA_ITEMS: Array<{key: KuahPackagingKey; name: strin
   {key: 'sendok', name: 'Sendok'},
 ];
 
-const ALL_KUAH_PACKAGING_KEYS: KuahPackagingKey[] = [
-  'paperBowl',
-  'bumbuKaldu',
-  'bumbuKejuPedas',
-  'chiliOil',
-  'pilusCikur',
-  'sendok',
-];
+function hasNonZeroPackaging(entry?: PaperBagStock | null): boolean {
+  return Boolean(
+    entry &&
+      ((entry.baseOld ?? 0) > 0 ||
+        (entry.addedNew ?? 0) > 0 ||
+        entry.old > 0 ||
+        entry.used > 0 ||
+        entry.available > 0),
+  );
+}
+
+function pickConsensusPackagingEntry(entries: PaperBagStock[]): PaperBagStock | null {
+  if (entries.length === 0) return null;
+  const counts = new Map<
+    string,
+    {count: number; balanced: boolean; entry: PaperBagStock}
+  >();
+  for (const c of entries) {
+    const baseVal = c.baseOld ?? Math.max(0, c.old - (c.addedNew ?? 0));
+    const addVal = c.addedNew ?? 0;
+    const totalOld = baseVal + addVal;
+    const sig = `${baseVal}|${addVal}|${c.used}|${c.available}`;
+    const balanced = totalOld - c.used === c.available;
+    const cur = counts.get(sig);
+    if (cur) cur.count++;
+    else counts.set(sig, {count: 1, balanced, entry: c});
+  }
+  let best: {count: number; balanced: boolean; entry: PaperBagStock} | null = null;
+  for (const item of counts.values()) {
+    if (
+      !best ||
+      (item.balanced && !best.balanced) ||
+      (item.balanced === best.balanced && item.count > best.count)
+    ) {
+      best = item;
+    }
+  }
+  if (!best) return null;
+  const src = best.entry;
+  const baseOld = src.baseOld ?? Math.max(0, src.old - (src.addedNew ?? 0));
+  const addedNew = src.addedNew ?? 0;
+  return {
+    old: baseOld + addedNew,
+    baseOld,
+    addedNew,
+    used: src.used,
+    available: src.available,
+  };
+}
 
 const EXTRA_SO_NAME_TO_KEY = new Map<string, KuahPackagingKey>([
   ['paper bowl (kuah)', 'paperBowl'],
@@ -462,6 +505,11 @@ export function syncRecordWithSoData(
     ? cloneKuahPackagingAllKeys(rec.kuahPackaging)
     : undefined;
   const hasExplicitKuahRow = updates.soRows.some((r) => r.categoryKey === 'kuah');
+  const hasExplicitPaperBowlRow = updates.soRows.some(
+    (r) =>
+      r.categoryKey === 'paperBowl' ||
+      EXTRA_SO_NAME_TO_KEY.get(r.name.trim().toLowerCase()) === 'paperBowl',
+  );
 
   for (const row of updates.soRows) {
     const sisaKemarin = toSafeNonNegInt(row.stockSisaKemarin);
@@ -526,6 +574,21 @@ export function syncRecordWithSoData(
     nextOld[k] = sisaKemarin + dcHariIni;
     nextSales[k] = penjualan;
     nextAvail[k] = fisik;
+  }
+
+  if (nextKuahPackaging && !hasExplicitPaperBowlRow && !hasExplicitKuahRow) {
+    const extraCandidates = PERMANENT_SO_EXTRA_ITEMS.map((extra) => nextKuahPackaging[extra.key]).filter(
+      (entry) => hasNonZeroPackaging(entry),
+    );
+    const consensus = pickConsensusPackagingEntry(extraCandidates);
+    if (consensus) {
+      nextKuahPackaging.paperBowl = consensus;
+      nextBaseOld.kuah = consensus.baseOld ?? Math.max(0, consensus.old - (consensus.addedNew ?? 0));
+      nextAddedNew.kuah = consensus.addedNew ?? 0;
+      nextOld.kuah = consensus.old;
+      nextSales.kuah = consensus.used;
+      nextAvail.kuah = consensus.available;
+    }
   }
 
   return {
@@ -741,6 +804,33 @@ export function enforceImportedSoRowMath(
     (stockFisik === null || stockFisik === effectiveSeharusnya || selisihQty === 0);
 
   if (!isEquationBalanced) {
+    // Cegah false-repair pada baris perkuahan/font bulat (mis. 14 terbaca 4, 1, atau 5 di Seharusnya & Fisik):
+    // jika sisa + dc - penjualan >= 10 dan Seharusnya tidak mungkin dihasilkan dengan dc >= 0
+    // (atau merupakan substring terpotong) sementara selisih 0/null, pulihkan Seharusnya & Fisik.
+    const impliedDcCheck =
+      effectiveSeharusnya !== null && penjualan !== null && sisaKemarin !== null
+        ? penjualan + effectiveSeharusnya - sisaKemarin
+        : null;
+    if (
+      expectedFromEquation !== null &&
+      expectedFromEquation >= 10 &&
+      sisaKemarin !== null &&
+      penjualan !== null &&
+      (selisihQty === 0 || selisihQty === null) &&
+      effectiveSeharusnya !== null &&
+      (isTruncatedSoDigit(effectiveSeharusnya, expectedFromEquation) ||
+        (effectiveSeharusnya < 10 &&
+          impliedDcCheck !== null &&
+          impliedDcCheck < 0)) &&
+      (stockFisik === null ||
+        stockFisik === expectedFromEquation ||
+        stockFisik === effectiveSeharusnya ||
+        isTruncatedSoDigit(stockFisik, expectedFromEquation))
+    ) {
+      effectiveSeharusnya = expectedFromEquation;
+      stockFisik = expectedFromEquation;
+    }
+
     if (
       penjualan === null &&
       effectiveSeharusnya !== null &&
@@ -996,7 +1086,7 @@ export function buildRecordFromImportedSoImage(
         target.key === 'beef'
       ) {
         salesBreakdown[target.key] = {besar: 0, kecil: soldNum};
-      } else if (target.key === 'frozen' || target.key === 'airMineral') {
+      } else if (isFlatUnitCategory(target.key)) {
         salesBreakdown[target.key] = soldNum;
       } else if (target.key === 'kuah') {
         salesBreakdown.kuah = soldNum;
@@ -1086,16 +1176,6 @@ export function buildRecordFromImportedSoImage(
     );
   }
 
-  const hasPackagingData = (entry?: PaperBagStock | null): boolean =>
-    Boolean(
-      entry &&
-        ((entry.baseOld ?? 0) > 0 ||
-          (entry.addedNew ?? 0) > 0 ||
-          entry.old > 0 ||
-          entry.used > 0 ||
-          entry.available > 0),
-    );
-
   const hasExplicitKuahCore = parsedSoRows.some((r) => r.categoryKey === 'kuah');
   const kuahCoreHasData =
     baseOldStock.kuah > 0 ||
@@ -1105,8 +1185,8 @@ export function buildRecordFromImportedSoImage(
     availableStock.kuah > 0;
 
   // Jika baris Paper Bowl (Kuah) tidak tercantum eksplisit pada tabel SO,
-  // ambil dari baris Kuah inti atau item kemasan/bumbu Kuah yang terisi angka (mis. Bumbu Kaldu..Sendok).
-  if (!extraPopulated.has('paperBowl') || !hasPackagingData(kuahPackaging.paperBowl)) {
+  // ambil dari baris Kuah inti atau konsensus item perkuahan (Bumbu Kaldu..Sendok).
+  if (!extraPopulated.has('paperBowl') || !hasNonZeroPackaging(kuahPackaging.paperBowl)) {
     if (hasExplicitKuahCore && kuahCoreHasData) {
       kuahPackaging.paperBowl = {
         old: oldStock.kuah,
@@ -1117,25 +1197,19 @@ export function buildRecordFromImportedSoImage(
       };
       extraPopulated.add('paperBowl');
     } else {
-      for (const extra of PERMANENT_SO_EXTRA_ITEMS) {
-        if (extraPopulated.has(extra.key) && hasPackagingData(kuahPackaging[extra.key])) {
-          const src = kuahPackaging[extra.key];
-          kuahPackaging.paperBowl = {
-            old: src.old,
-            baseOld: src.baseOld ?? Math.max(0, src.old - (src.addedNew ?? 0)),
-            addedNew: src.addedNew ?? 0,
-            used: src.used,
-            available: src.available,
-          };
-          extraPopulated.add('paperBowl');
-          break;
-        }
+      const candidates = PERMANENT_SO_EXTRA_ITEMS.filter(
+        (extra) => extraPopulated.has(extra.key) && hasNonZeroPackaging(kuahPackaging[extra.key]),
+      ).map((extra) => kuahPackaging[extra.key]);
+      const consensus = pickConsensusPackagingEntry(candidates);
+      if (consensus) {
+        kuahPackaging.paperBowl = consensus;
+        extraPopulated.add('paperBowl');
       }
     }
   }
 
   // Sinkronkan kuahPackaging.paperBowl <-> sales.kuah & salesBreakdown.kuah saat memiliki angka
-  if (hasPackagingData(kuahPackaging.paperBowl)) {
+  if (hasNonZeroPackaging(kuahPackaging.paperBowl)) {
     const pbEntry = kuahPackaging.paperBowl;
     const pbBase = pbEntry.baseOld ?? Math.max(0, pbEntry.old - (pbEntry.addedNew ?? 0));
     const pbAdded = pbEntry.addedNew ?? 0;
@@ -1156,7 +1230,7 @@ export function buildRecordFromImportedSoImage(
   const kuahVariants = {...EMPTY_KUAH_VARIANTS};
 
   const portionPrices = normalizePortionPrices(activePrices, DEFAULT_PORTION_PRICES);
-  const estimatedOmset = calcTotalOmsetFromBreakdown(
+  const estimatedOmset = calcSoRoughOmsetFromBreakdown(
     salesBreakdown,
     kuahVariants,
     undefined,

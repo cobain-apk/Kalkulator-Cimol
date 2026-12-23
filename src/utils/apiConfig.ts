@@ -718,6 +718,17 @@ export function extractTextFromGeminiProxyResponse(
   };
 }
 
+function inferProxyErrorStatus(errorMessage: string): number {
+  const msg = String(errorMessage || '');
+  if (/Endpoint tidak dikenal/i.test(msg)) return 404;
+  if (/^NO_IMAGE$|gambar tidak ditemukan|no image/i.test(msg)) return 400;
+  if (/GEMINI_API_KEY\s+belum\s+(?:diatur|dikonfigurasi)/i.test(msg)) return 503;
+  if (/tidak\s+terbaca|hasil\s+kosong/i.test(msg)) return 422;
+  if (/RESOURCE_EXHAUSTED|quota|limit/i.test(msg)) return 429;
+  if (/API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)) return 403;
+  return 502;
+}
+
 async function normalizeProxyHttpResponse(
   res: Response,
   targetUrl: string,
@@ -763,7 +774,7 @@ async function normalizeProxyHttpResponse(
             const status =
               typeof parsed.status === 'number' && parsed.status >= 400
                 ? parsed.status
-                : 502;
+                : inferProxyErrorStatus(err);
             return new Response(
               JSON.stringify({
                 ...parsed,

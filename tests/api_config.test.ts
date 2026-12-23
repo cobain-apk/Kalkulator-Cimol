@@ -9,7 +9,6 @@ import {
   executeProxyFetch,
   extractTextFromGeminiProxyResponse,
   formatOcrServerError,
-  getMissingGeminiProxyErrorMessage,
   installApiFetchRewrite,
   isAppsScriptExecUrl,
   isCloudEndpointUnavailableError,
@@ -708,7 +707,7 @@ test('SW precache ringan tanpa 6 core Tesseract sekaligus, caching on-demand tet
   assert.match(soSource, /adaptivePixelRatio = isLowMemoryMobile \? 1\.5 : 2;/);
 });
 
-test('Code.gs: validasi sintaks, multi-foto /api/ocr-sales dengan fallback key & diagnostik lengkap, serta /api/count-physical-stock', async () => {
+test('Code.gs: validasi sintaks, multi-foto /api/ocr-sales dengan fallback key, fixTypos_, missingMod, dan endpoint ditolak', async () => {
   const vm = await import('node:vm');
   const codeGsSource = fs.readFileSync(path.resolve(process.cwd(), 'Code.gs'), 'utf8');
 
@@ -771,9 +770,17 @@ test('Code.gs: validasi sintaks, multi-foto /api/ocr-sales dengan fallback key &
   const health = JSON.parse(doGet().getContent());
   assert.equal(health.ok, true);
   assert.equal(health.geminiConfigured, true);
+  assert.equal(health.hasApiKey, true);
+  assert.deepEqual(health.models, [
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-4-hydrogen',
+    'gemini-helium',
+  ]);
   assert.ok(health.supportedEndpoints.includes('/api/ocr-sales'));
+  assert.ok(health.supportedEndpoints.includes('/api/ocr-sales-fast'));
 
-  // 2. Multi-foto /api/ocr-sales: attempt 1 (key client) kena 429, fallback ke key script property sukses dengan diagnostik lengkap
+  // 2. Multi-foto /api/ocr-sales: attempt 1 (key client) kena 429, fallback ke key script property sukses dengan fixTypos_ & NOISE_RX
   fetchCallUrls = [];
   fetchPayloads = [];
   mockFetchQueue = [
@@ -788,7 +795,8 @@ test('Code.gs: validasi sintaks, multi-foto /api/ocr-sales dengan fallback key &
               parts: [
                 {
                   text: JSON.stringify({
-                    rawText: '[Foto 1]\nReportNo : 26-0283\nITEM SALES 569.000\nOMSET 564.000',
+                    rawText:
+                      '[Foto 1]\nRINGKASAN\nReportNo : 26-0283\nDouble N\ngeju\nCIMOL MO77A PORSJ KECII\nMIX BOJO\nT BEEF\nITEM SALES 569 000\nOMSET 564 000',
                     needsReview: true,
                     blurWarnings: ['Sudut kanan bawah agak tipis'],
                     reviewItems: ['[CEK STRUK] Pastikan nominal GROSS SALES 564.000'],
@@ -817,8 +825,13 @@ test('Code.gs: validasi sintaks, multi-foto /api/ocr-sales dengan fallback key &
     }).getContent(),
   );
   assert.equal(multiOut.ok, true);
-  assert.equal(multiOut.status, 200);
+  assert.equal('status' in multiOut, false);
   assert.match(multiOut.rawText, /ReportNo : 26-0283/);
+  assert.match(multiOut.rawText, /Double Ngeju/);
+  assert.match(multiOut.rawText, /CIMOL MOZZA PORSI KECIL/);
+  assert.match(multiOut.rawText, /MIX BOJOT BEEF/);
+  assert.match(multiOut.rawText, /ITEM SALES 569\.000/);
+  assert.doesNotMatch(multiOut.rawText, /^RINGKASAN$/m);
   assert.equal(multiOut.needsReview, true);
   assert.equal(multiOut.truncated, false);
   assert.deepEqual(multiOut.blurWarnings, ['Sudut kanan bawah agak tipis']);
@@ -827,7 +840,7 @@ test('Code.gs: validasi sintaks, multi-foto /api/ocr-sales dengan fallback key &
   assert.match(fetchCallUrls[0], /key=client-key-A/);
   assert.match(fetchCallUrls[1], /key=prop-key-1/);
 
-  // 3. MAX_TOKENS truncated -> status 422 dengan partial rawText & truncated: true
+  // 3. MAX_TOKENS truncated -> ok: true, truncated: true, needsReview: true
   mockFetchQueue = [
     {
       code: 200,
@@ -860,7 +873,45 @@ test('Code.gs: validasi sintaks, multi-foto /api/ocr-sales dengan fallback key &
   assert.equal(truncOut.needsReview, true);
   assert.match(truncOut.rawText, /CIMOL BOJOT PORSI BESAR/);
 
-  // 4. Endpoint di luar Sales OCR (misal /api/count-physical-stock yang sekarang berjalan offline) mengembalikan error 404 yang bersih
+  // 4. Shift Report Settlement tanpa blok MODIFIER -> missingMod memicu truncated: true & needsReview: true
+  mockFetchQueue = [
+    {
+      code: 200,
+      body: JSON.stringify({
+        candidates: [
+          {
+            finishReason: 'STOP',
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    rawText: 'Shift Report Settlement\nCategory:Cimol Bojot\nCIMOL BOJOT PORSI BESAR 17.000 2 34.000',
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    },
+  ];
+  const missingModOut = JSON.parse(
+    doPost({
+      postData: {
+        contents: JSON.stringify({
+          endpoint: '/api/ocr-sales-fast',
+          imageBase64: 'AAAAAAAAAAAAAAAAAAAA',
+          mimeType: 'image/jpeg',
+        }),
+      },
+    }).getContent(),
+  );
+  assert.equal(missingModOut.ok, true);
+  assert.equal(missingModOut.truncated, true);
+  assert.equal(missingModOut.needsReview, true);
+  assert.ok(missingModOut.blurWarnings.some((w: string) => /MODIFIER/i.test(w)));
+
+  // 5. Endpoint di luar Sales OCR mengembalikan ok: false tanpa status field (dan apiConfig.ts menyimpulkannya sebagai 404)
   const unknownOut = JSON.parse(
     doPost({
       postData: {
@@ -873,8 +924,21 @@ test('Code.gs: validasi sintaks, multi-foto /api/ocr-sales dengan fallback key &
     }).getContent(),
   );
   assert.equal(unknownOut.ok, false);
-  assert.equal(unknownOut.status, 404);
+  assert.equal('status' in unknownOut, false);
   assert.match(unknownOut.error, /Endpoint tidak dikenal/);
+
+  const proxyUrl = 'https://script.google.com/macros/s/TEST/exec';
+  const res404 = await executeProxyFetch(
+    proxyUrl,
+    '/api/count-physical-stock',
+    {},
+    async () =>
+      new Response(JSON.stringify(unknownOut), {
+        status: 200,
+        headers: {'Content-Type': 'application/json'},
+      }),
+  );
+  assert.equal(res404.status, 404);
 });
 
 

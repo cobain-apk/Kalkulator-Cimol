@@ -22,6 +22,7 @@ import {
   KUAH_PACKAGING_ITEMS,
   calcMixPortions,
   calcMixUnits,
+  calcSoRoughOmsetFromBreakdown,
   calcTotalOmsetFromBreakdown,
   computePaymentMetrics,
   formatDateTimeID,
@@ -198,7 +199,7 @@ export function HistoryView({
         fileName: file.name || 'stock-opname.jpg',
         mimeType: file.type || 'image/jpeg',
       });
-      setSelectedSoImage(prepared.file);
+      setSelectedSoImage(file);
       const previewUrl = URL.createObjectURL(prepared.blob);
       setSoImagePreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
@@ -369,30 +370,35 @@ export function HistoryView({
           rec.portionPrices ?? rec.prices,
           activeSessionData.prices,
         );
-        const calcOmset = calcTotalOmsetFromBreakdown(
-          rec.salesBreakdown ?? {
-            bojot: {besar: 0, kecil: rec.sales.bojot ?? 0},
-            mozza: {besar: 0, kecil: rec.sales.mozza ?? 0},
-            ayam: {besar: 0, kecil: rec.sales.ayam ?? 0},
-            beef: {besar: 0, kecil: rec.sales.beef ?? 0},
-            kuah: rec.sales.kuah ?? 0,
-            frozen: rec.sales.frozen ?? 0,
-            airMineral: rec.sales.airMineral ?? 0,
-          },
-          rec.kuahVariants,
-          rec.mixSales,
-          pPrices,
+        const isSoEstimateRec = Boolean(
+          rec.paymentSummary?.fromSoRoughEstimate && !rec.ocrText?.trim(),
         );
+        const recBreakdown = rec.salesBreakdown ?? {
+          bojot: {besar: 0, kecil: rec.sales.bojot ?? 0},
+          mozza: {besar: 0, kecil: rec.sales.mozza ?? 0},
+          ayam: {besar: 0, kecil: rec.sales.ayam ?? 0},
+          beef: {besar: 0, kecil: rec.sales.beef ?? 0},
+          kuah: rec.sales.kuah ?? 0,
+          frozen: rec.sales.frozen ?? 0,
+          airMineral: rec.sales.airMineral ?? 0,
+        };
+        const calcOmset = isSoEstimateRec
+          ? calcSoRoughOmsetFromBreakdown(recBreakdown, rec.kuahVariants, rec.mixSales, pPrices)
+          : calcTotalOmsetFromBreakdown(recBreakdown, rec.kuahVariants, rec.mixSales, pPrices);
+        const effectiveTotalOmset = isSoEstimateRec ? calcOmset : rec.totalOmset;
         const metrics = computePaymentMetrics(
           rec.paymentSummary
             ? {
                 ...rec.paymentSummary,
                 manualTotalOmset:
-                  rec.totalOmset !== undefined ? true : rec.paymentSummary.manualTotalOmset,
-                customTotalOmset: rec.totalOmset ?? rec.paymentSummary.customTotalOmset,
+                  effectiveTotalOmset !== undefined
+                    ? true
+                    : rec.paymentSummary.manualTotalOmset,
+                customTotalOmset:
+                  effectiveTotalOmset ?? rec.paymentSummary.customTotalOmset,
               }
             : undefined,
-          rec.totalOmset ?? calcOmset,
+          effectiveTotalOmset ?? calcOmset,
         );
         const varianceItems = getVarianceItems(
           rec.oldStock,

@@ -24,6 +24,7 @@ import {
   getVarianceItems,
   hasAnyMixSales,
   hasAnyReturStock,
+  isFlatUnitCategory,
   normalizeKuahPackagingStocks,
   normalizeKuahVariants,
   normalizeMixSales,
@@ -31,10 +32,8 @@ import {
   normalizeReturStock,
   portionPricesToLegacyStock,
   resolveSettlementPriorityDate,
-  sanitizeParsedReceiptResult,
   sumKuahVariants,
 } from './categories';
-import {parseReceiptFromText} from './receiptParser';
 import {
   buildDefaultSoRows,
   ensurePermanent12SoRows,
@@ -124,7 +123,7 @@ export function formatWaReportText(params: {
     const awal = oldStock[cat.key] ?? 0;
     const jual = sales[cat.key] ?? 0;
     const sisa = availableStock[cat.key] ?? 0;
-    if (cat.key === 'frozen' || cat.key === 'airMineral') {
+    if (isFlatUnitCategory(cat.key)) {
       lines.push(`${cat.name}: Awal ${awal} | Jual ${jual} | Sisa ${sisa}`);
     } else {
       const bd = salesBreakdown[cat.key];
@@ -317,7 +316,7 @@ export function buildTxtBackup(
         lines.push(
           `${cat.name}: Lama ${lama} | Baru ${baru} | Jual ${kv.bojot}/${kv.mozza}/${kv.ayam}/${kv.beef} | Sisa ${sisa}`,
         );
-      } else if (cat.key === 'frozen' || cat.key === 'airMineral') {
+      } else if (isFlatUnitCategory(cat.key)) {
         lines.push(
           `${cat.name}: Lama ${lama} | Baru ${baru} | Jual ${active.salesBreakdown[cat.key]} | Sisa ${sisa}`,
         );
@@ -418,7 +417,7 @@ export function buildTxtBackup(
         lines.push(
           `Item ${cat.name}: Lama ${base} | Baru ${added} | Jual ${sold} (${kv.bojot}/${kv.mozza}/${kv.ayam}/${kv.beef}) | Sisa ${avail}`,
         );
-      } else if (cat.key === 'frozen' || cat.key === 'airMineral') {
+      } else if (isFlatUnitCategory(cat.key)) {
         const sold = rec.sales[cat.key] ?? 0;
         lines.push(`Item ${cat.name}: Lama ${base} | Baru ${added} | Jual ${sold} | Sisa ${avail}`);
       } else {
@@ -763,7 +762,7 @@ export function parseTxtBackup(rawText: string): ParsedTxtBackupResult {
             activeKuah.beef = kvParts[2] ?? 0;
           }
           activeBd.kuah = sumKuahVariants(activeKuah);
-        } else if (matched.key === 'frozen' || matched.key === 'airMineral') {
+        } else if (isFlatUnitCategory(matched.key)) {
           activeBd[matched.key] = parsePlainInt(jualRaw);
         } else {
           const bk = /(\d+)B\/(\d+)K/i.exec(jualRaw);
@@ -879,7 +878,7 @@ export function parseTxtBackup(rawText: string): ParsedTxtBackupResult {
               curKuah = {bojot: 0, mozza: curSales.kuah, ayam: 0, beef: 0};
             }
             curBd.kuah = sumKuahVariants(curKuah);
-          } else if (matched.key === 'frozen' || matched.key === 'airMineral') {
+          } else if (isFlatUnitCategory(matched.key)) {
             curBd[matched.key] = curSales[matched.key];
           } else {
             const bk = /\((\d+)B\/(\d+)K\)/i.exec(jualRaw);
@@ -3238,20 +3237,6 @@ export function buildSessionBackupText(
 
   return lines.join('\n');
 }
-
-const ORDERED_8_KEY_BY_NAME: Array<{
-  match: RegExp;
-  key: CimolCategoryKey | 'paperBag' | 'paperBowl';
-}> = [
-  {match: /^cimol\s*bojot$/i, key: 'bojot'},
-  {match: /^cimol\s*(?:keju\s*\(mozza\)|mozza)$/i, key: 'mozza'},
-  {match: /^cimol\s*ayam$/i, key: 'ayam'},
-  {match: /^cimol\s*beef$/i, key: 'beef'},
-  {match: /^cimol\s*frozen$/i, key: 'frozen'},
-  {match: /^air\s*mineral/i, key: 'airMineral'},
-  {match: /^paper\s*bag$/i, key: 'paperBag'},
-  {match: /^paper\s*bowl(?:\s*\(kuah\))?$/i, key: 'paperBowl'},
-];
 
 function hydrateParsedBackupObject(parsedRaw: unknown): CalculationRecord | null {
   if (Array.isArray(parsedRaw) && (parsedRaw[0] === 2 || parsedRaw[0] === 3)) {

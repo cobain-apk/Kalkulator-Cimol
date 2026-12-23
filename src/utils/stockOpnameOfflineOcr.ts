@@ -8,11 +8,7 @@ import type {
   ImportedSoImagePayload,
   ImportedSoImageRowInput,
 } from '../constants/stockOpname';
-import {
-  computeSmartOcrDimensions,
-  loadImageFromSrc,
-} from '../ocr/onlineAiOcr';
-import {prepareSalesOcrImage} from './salesOcrCanvas';
+import {loadImageFromFile} from '../ocr/onlineAiOcr';
 
 export interface OcrBboxWord {
   text: string;
@@ -348,7 +344,9 @@ export function parseStockOpnameHeaderText(headerText: string): {
 
   const normalizePetugasOcrName = (val: string): string =>
     val
+      .replace(/^(?:[\(\[\{]\s*[a-zA-Z0-9]{1,2}\s*[\)\]\}]\s*)+/, '')
       .replace(/^(?:[vV~•|[\]()_]+\s*)+/, '')
+      .replace(/^(?:[mM][\]\)]?\s+)+(?=[A-Z][a-z]{2,})/, '')
       .replace(/\bHidayat\s+Jas(?:\b|$)/gi, 'Hidayat Jasir')
       .replace(/\s+/g, ' ')
       .trim();
@@ -481,6 +479,9 @@ function cleanNumericToken(token: string): number | null {
 
   if (/^[uUчɥ]$/.test(s)) {
     return hasMinus ? -4 : 4;
+  }
+  if (/^[uUчɥ][gGbB]$/.test(s)) {
+    return hasMinus ? -48 : 48;
   }
 
   if (/^[0-9OoQlI|.,]+$/.test(s) || (/^[0-9OoQlI|uUчɥ.,]+$/.test(s) && /\d/.test(s))) {
@@ -620,6 +621,33 @@ export function validateAndRepairSoCols(raw: ExtractedSoCols): ExtractedSoCols {
       String(ocrFisik).length > String(effectiveSeharusnya).length)
   ) {
     effectiveSeharusnya = ocrFisik;
+  }
+
+  // Cegah false-repair pada baris font bulat (mis. 14 terbaca 4, 1, atau 5 di kolom Seharusnya & Fisik):
+  // jika hasil persamaan input (sisa + dc - penjualan >= 10) tidak mungkin menghasilkan effectiveSeharusnya
+  // dengan dc >= 0 (atau mengandung sebagai substring terpotong) sementara selisihQty == 0/null,
+  // pulihkan Seharusnya & Fisik ke rawCalcSeharusnya alih-alih mengubah penjualan.
+  const impliedDcFromEffective =
+    effectiveSeharusnya !== null
+      ? penjualan + effectiveSeharusnya - sisaKemarin
+      : null;
+  if (
+    rawCalcSeharusnya >= 10 &&
+    Boolean(raw.hasExplicitSisa) &&
+    Boolean(raw.hasExplicitPenjualan) &&
+    (ocrSelisih === 0 || ocrSelisih === null) &&
+    effectiveSeharusnya !== null &&
+    (isTruncatedSubstring(effectiveSeharusnya, rawCalcSeharusnya) ||
+      (effectiveSeharusnya < 10 &&
+        impliedDcFromEffective !== null &&
+        impliedDcFromEffective < 0)) &&
+    (ocrFisik === null ||
+      ocrFisik === rawCalcSeharusnya ||
+      ocrFisik === effectiveSeharusnya ||
+      isTruncatedSubstring(ocrFisik, rawCalcSeharusnya))
+  ) {
+    effectiveSeharusnya = rawCalcSeharusnya;
+    ocrFisik = rawCalcSeharusnya;
   }
 
   // Khusus Bojot jika sisaKemarin == 17 dan penjualan == 17
@@ -865,8 +893,8 @@ function extractColsFromNumbers(nums: number[]): ExtractedSoCols {
     const sisaKemarin = Math.max(0, nums[0]);
     const dcHariIni = Math.max(0, nums[1]);
     const penjualan = Math.max(0, nums[2]);
-    const stockSeharusnya = third;
-    const stockFisik = fourth;
+    const stockSeharusnya = Math.max(0, nums[3]);
+    const stockFisik = Math.max(0, nums[4]);
     return validateAndRepairSoCols({
       sisaKemarin,
       dcHariIni,
@@ -1630,7 +1658,6 @@ export function parseStockOpnameTableFromOcrText(tableText: string): ImportedSoI
     const match = matchSoItemInText(rawLine);
     if (!match) continue;
 
-    // Prevent lower "Bumbu Keju" or extra rows from overwriting Cimol Keju (Mozza)
     if (match.rule.name === 'Cimol Keju (Mozza)' && matchedItemCols.has('Cimol Keju (Mozza)')) {
       continue;
     }
@@ -1645,7 +1672,8 @@ export function parseStockOpnameTableFromOcrText(tableText: string): ImportedSoI
       .replace(/\b[uUчɥ]\b/g, '4');
 
     const nums: number[] = [];
-    for (const tok of rightPart.split(/\s+/).filter(Boolean)) {
+    const tokens = rightPart.split(/\s+/).filter(Boolean);
+    for (const tok of tokens) {
       const val = cleanNumericToken(tok);
       if (val !== null) nums.push(val);
     }
@@ -1726,8 +1754,8 @@ function buildOrderedImportedRows(
 export async function scanStockOpnameImageOffline(
   file: File,
 ): Promise<ImportedSoImagePayload> {
-  const prepared = await prepareSalesOcrImage(file);
-  const img = await loadImageFromSrc(prepared.dataUrl);
+  // Baca langsung file asli tanpa kompresi JPEG 1000px/320KB agar digit kecil tabel SO tetap tajam.
+  const img = await loadImageFromFile(file);
   const srcW = img.naturalWidth || img.width;
   const srcH = img.naturalHeight || img.height;
 
@@ -1735,7 +1763,15 @@ export async function scanStockOpnameImageOffline(
     throw new Error('Resolusi gambar terlalu kecil untuk dibaca.');
   }
 
-  const {drawW: desiredW, drawH: desiredH} = computeSmartOcrDimensions(srcW, srcH);
+  const targetW =
+    srcW < 1600
+      ? Math.min(1800, Math.round(srcW * 1.4))
+      : Math.min(2200, srcW);
+  const rawScale = targetW / srcW;
+  const {width: desiredW, height: desiredH} = clampCanvasDimensions(
+    targetW,
+    Math.round(srcH * rawScale),
+  );
   const scale = desiredW / srcW;
 
   const isTallPortrait = srcH > srcW * 1.15;
@@ -1807,7 +1843,6 @@ export async function scanStockOpnameImageOffline(
     // jalankan proses invert warna (255 - R, 255 - G, 255 - B) hanya satu kali pada tableCanvas
     // sebelum colCal (kalibrasi kolom X) dihitung!
     if (getCanvasBrightness(tableCanvas) < 110) {
-      console.log('Stock Opname Dark Mode detected (brightness < 110), inverting tableCanvas');
       invertCanvasColors(tableCanvas);
     }
 
@@ -1817,7 +1852,6 @@ export async function scanStockOpnameImageOffline(
       {text: true, blocks: true},
     );
     const tableText = tableResult?.data?.text ?? '';
-    console.log('RAW OCR SO:', tableText);
     const tableWords = extractWordsFromBlocks(tableResult?.data?.blocks);
     const visualRows = clusterWordsIntoVisualRows(tableWords, tableCanvas.width);
     const colCal = calibrateSoTableColumns(tableWords, visualRows, tableCanvas.width);
@@ -2258,7 +2292,14 @@ export async function scanStockOpnameImageOffline(
             const n = parseInt(digits, 10);
             return Number.isFinite(n) && n >= 0 ? n : null;
           }
-          return null;
+          // Fallback tanpa whitelist untuk menangkap angka "4" bulat (terbaca "u"/"U") atau "48" ("ug")
+          await worker.setParameters({
+            tessedit_pageseg_mode: PSM.SINGLE_LINE,
+            tessedit_char_whitelist: '',
+          });
+          const rawRes = await worker.recognize(cellCanvas, {}, {text: true});
+          const cleaned = cleanNumericToken((rawRes?.data?.text ?? '').trim());
+          return cleaned !== null && cleaned >= 0 ? cleaned : null;
         } finally {
           cellCanvas.width = 0;
           cellCanvas.height = 0;
@@ -2299,6 +2340,40 @@ export async function scanStockOpnameImageOffline(
           const right = Math.min(tableCanvas!.width, c + colCal.colWidth * 0.42);
           return recognizeCellDigits(left, right, inputY0, inputY1, false);
         };
+
+        // Verifikasi piksel jika pola border-bleed palsu-seimbang terjadi:
+        // mis. input "6" terbaca "16" & "14" terpotong menjadi "4" (20 + 0 - 16 === 4)
+        const looksBorderBleedTeenPenjualan =
+          curCols.hasExplicitSisa &&
+          curCols.hasExplicitPenjualan &&
+          curCols.hasExplicitSeharusnya &&
+          curCols.sisaKemarin >= 10 &&
+          curCols.dcHariIni === 0 &&
+          curCols.penjualan >= 11 &&
+          curCols.penjualan <= 19 &&
+          curCols.stockSeharusnya >= 1 &&
+          curCols.stockSeharusnya <= 9 &&
+          curCols.sisaKemarin + curCols.dcHariIni - curCols.penjualan === curCols.stockSeharusnya &&
+          curCols.sisaKemarin - (curCols.penjualan % 10) === 10 + curCols.stockSeharusnya;
+
+        if (looksBorderBleedTeenPenjualan) {
+          const recheckSeharusnya = await recognizeCellDigits(
+            colCal.seharusnyaLeft,
+            colCal.seharusnyaRight,
+            seharusnyaY0,
+            seharusnyaY1,
+            false,
+          );
+          const expectedFull = 10 + curCols.stockSeharusnya;
+          if (recheckSeharusnya === expectedFull) {
+            curCols.penjualan = curCols.penjualan % 10;
+            curCols.stockSeharusnya = expectedFull;
+            curCols.stockFisik = expectedFull;
+            curCols.selisihQty = 0;
+            curCols.hasExplicitSeharusnya = true;
+            curCols.hasExplicitFisik = true;
+          }
+        }
 
         // Read Column 6 (STOCK SEHARUSNYA) via wide cell OCR with tight vertical band
         if (
@@ -2489,98 +2564,8 @@ export async function scanStockOpnameImageOffline(
           }
         }
 
-        // Cross-validation Pass 3B:
-        // 1. Hitung expectedFromEquation = sisaKemarin + dcHariIni - penjualan
-        const expectedFromEquation =
-          curCols.sisaKemarin + curCols.dcHariIni - curCols.penjualan;
-        // 2. Cek apakah persamaan baris tersebut SUDAH SEIMBANG
-        const isEquationBalanced =
-          curCols.hasExplicitSeharusnya &&
-          expectedFromEquation === curCols.stockSeharusnya &&
-          (!curCols.hasExplicitFisik ||
-            curCols.stockFisik === curCols.stockSeharusnya ||
-            curCols.selisihQty === 0);
-
-        if (!isEquationBalanced) {
-          // 3. Hanya jika TIDAK SEIMBANG:
-          // Jika stockFisik terbaca lengkap (misal 47) tapi stockSeharusnya terpotong (misal 7) dan selisih == 0
-          if (
-            curCols.hasExplicitFisik &&
-            curCols.hasExplicitSeharusnya &&
-            (curCols.selisihQty === 0 || !curCols.hasExplicitSelisih) &&
-            curCols.stockFisik >= 10 &&
-            String(curCols.stockFisik).length > String(curCols.stockSeharusnya).length
-          ) {
-            curCols.stockSeharusnya = curCols.stockFisik;
-          }
-
-          if (curCols.hasExplicitSeharusnya) {
-            const impliedSisa =
-              curCols.stockSeharusnya + curCols.penjualan - curCols.dcHariIni;
-            const impliedDc =
-              curCols.stockSeharusnya + curCols.penjualan - curCols.sisaKemarin;
-            const impliedPenjualan =
-              curCols.sisaKemarin + curCols.dcHariIni - curCols.stockSeharusnya;
-            const sisaLooksTruncated =
-              impliedSisa >= 10 &&
-              (curCols.sisaKemarin === 0 ||
-                (curCols.sisaKemarin < 10 &&
-                  isTruncatedSubstring(curCols.sisaKemarin, impliedSisa)));
-            const dcLooksTruncated =
-              impliedDc >= 10 &&
-              (curCols.dcHariIni < 10 || isTruncatedSubstring(curCols.dcHariIni, impliedDc));
-            const penjualanLooksMissingOrTruncated =
-              impliedPenjualan >= 0 &&
-              ((!curCols.hasExplicitPenjualan && curCols.penjualan === 0) ||
-                (curCols.penjualan === 0 &&
-                  impliedPenjualan > 0 &&
-                  (impliedDc < 0 || !dcLooksTruncated)) ||
-                (curCols.penjualan > 0 &&
-                  impliedPenjualan >= 10 &&
-                  isTruncatedSubstring(curCols.penjualan, impliedPenjualan) &&
-                  !dcLooksTruncated) ||
-                (curCols.penjualan > 0 &&
-                  impliedPenjualan > 0 &&
-                  curCols.penjualan === impliedPenjualan * 2 &&
-                  curCols.dcHariIni === 0 &&
-                  impliedDc > 0 &&
-                  impliedDc < 10));
-
-            if (
-              sisaLooksTruncated &&
-              curCols.hasExplicitDc &&
-              curCols.dcHariIni >= 10 &&
-              !dcLooksTruncated
-            ) {
-              curCols.sisaKemarin = impliedSisa;
-              curCols.hasExplicitSisa = true;
-            } else if (penjualanLooksMissingOrTruncated) {
-              curCols.penjualan = impliedPenjualan;
-              curCols.hasExplicitPenjualan = true;
-            } else {
-              const sLen = String(curCols.stockSeharusnya).length;
-              const dcLen = curCols.hasExplicitDc ? String(curCols.dcHariIni).length : 0;
-              if ((sLen >= dcLen || curCols.dcHariIni < 10) && impliedDc >= 0) {
-                curCols.dcHariIni = impliedDc;
-                curCols.hasExplicitDc = true;
-              }
-            }
-          }
-        }
-
-        // Dark Mode 2x bug guard: jika hasil stockFisik === stockSeharusnya * 2 sementara kolom SELISIH QTY terbaca 0,
-        // otomatis set stockFisik = stockSeharusnya
-        if (
-          curCols.hasExplicitSeharusnya &&
-          curCols.stockSeharusnya > 0 &&
-          curCols.stockFisik === curCols.stockSeharusnya * 2 &&
-          (curCols.selisihQty === 0 || !curCols.hasExplicitSelisih || curCols.selisihQty === curCols.stockSeharusnya)
-        ) {
-          curCols.stockFisik = curCols.stockSeharusnya;
-          curCols.selisihQty = 0;
-          curCols.hasExplicitSelisih = true;
-        }
-
+        // Cross-validation Pass 3B didelegasikan penuh ke validateAndRepairSoCols
+        // agar logika perbaikan angka terpotong (mis. 14->4/1 pada Bumbu Kaldu..Sendok) konsisten satu sumber.
         placement.cols = validateAndRepairSoCols(curCols);
       }
     }

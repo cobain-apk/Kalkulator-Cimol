@@ -31,7 +31,7 @@ const OCR_PROMPT = [
 const NOISE_RX = /^(RINGKASAN|X|Jumlah Uang Tunai(\s+Rp)?|Selisih uang tunai(\s+Rp)?|Konfirmasi Settlement)$/i;
 
 const props_ = () => PropertiesService.getScriptProperties();
-const json_ = (p, c = 200) => ContentService.createTextOutput(JSON.stringify({ ok: c < 300, status: c, ...p })).setMimeType(ContentService.MimeType.JSON);
+const json_ = (p, c = 200) => ContentService.createTextOutput(JSON.stringify({ ok: c < 300, ...p })).setMimeType(ContentService.MimeType.JSON);
 const getModels_ = () => {
   const m = (props_().getProperty('GEMINI_MODELS') || '').split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean);
   return m.length ? m : DEFAULT_MODELS;

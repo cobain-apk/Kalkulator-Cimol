@@ -14,6 +14,7 @@ import {
   calcMixPortions,
   calcMixUnits,
   calcSizeUnits,
+  calcSoRoughOmsetFromBreakdown,
   calcTotalOmsetFromBreakdown,
   computePaymentMetrics,
   findQrStockMatchSuggestion,
@@ -153,8 +154,11 @@ export function LiveSummarySidebar({
   }, [varianceItems]);
 
   const calculatedOmset = useMemo(
-    () => calcTotalOmsetFromBreakdown(salesBreakdown, kuahVariants, mixSales, portionPrices),
-    [salesBreakdown, kuahVariants, mixSales, portionPrices],
+    () =>
+      paymentSummary.fromSoRoughEstimate
+        ? calcSoRoughOmsetFromBreakdown(salesBreakdown, kuahVariants, mixSales, portionPrices)
+        : calcTotalOmsetFromBreakdown(salesBreakdown, kuahVariants, mixSales, portionPrices),
+    [salesBreakdown, kuahVariants, mixSales, portionPrices, paymentSummary.fromSoRoughEstimate],
   );
   const metrics = useMemo(
     () => computePaymentMetrics(paymentSummary, calculatedOmset),
