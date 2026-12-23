@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 interface SafeNumericInputProps {
   value: number;
@@ -12,6 +12,11 @@ interface SafeNumericInputProps {
   isEmpty?: boolean;
   onClearNullable?: () => void;
   disabled?: boolean;
+  autoFocus?: boolean;
+  enterKeyHint?: 'enter' | 'done' | 'go' | 'next' | 'previous' | 'search' | 'send';
+  onEnter?: () => void;
+  allowFormSubmit?: boolean;
+  resetKey?: string | number;
 }
 
 export function SafeNumericInput({
@@ -26,9 +31,54 @@ export function SafeNumericInput({
   isEmpty = false,
   onClearNullable,
   disabled = false,
+  autoFocus = false,
+  enterKeyHint = 'done',
+  onEnter,
+  allowFormSubmit = false,
+  resetKey,
 }: SafeNumericInputProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [isFocused, setIsFocused] = useState(false);
   const [draftText, setDraftText] = useState('');
+  const prevResetKeyRef = useRef(resetKey);
+
+  useEffect(() => {
+    if (!autoFocus || disabled) return;
+    const raf = requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      try {
+        el.focus();
+        el.select();
+      } catch {
+        // Ignore focus/selection issues on restricted browsers
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [autoFocus, disabled]);
+
+  useEffect(() => {
+    if (prevResetKeyRef.current === resetKey) return;
+    prevResetKeyRef.current = resetKey;
+    const el = inputRef.current;
+    if (!el) return;
+    const nextClean = Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+    const nextText = (nullable && isEmpty) || nextClean === 0 ? '' : String(nextClean);
+    if (document.activeElement === el) {
+      setIsFocused(true);
+      setDraftText(nextText);
+      requestAnimationFrame(() => {
+        try {
+          el.select();
+        } catch {
+          // Ignore selection errors on unsupported inputs
+        }
+      });
+    } else {
+      setIsFocused(false);
+      setDraftText('');
+    }
+  }, [resetKey, value, nullable, isEmpty]);
 
   const cleanValue = Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
 
@@ -42,10 +92,13 @@ export function SafeNumericInput({
 
   return (
     <input
+      ref={inputRef}
       id={id}
       type="text"
       inputMode="numeric"
       pattern="[0-9]*"
+      enterKeyHint={enterKeyHint}
+      autoFocus={autoFocus}
       disabled={disabled}
       aria-label={ariaLabel}
       placeholder={placeholder}
@@ -80,6 +133,15 @@ export function SafeNumericInput({
         setDraftText(safeNum === 0 ? '' : String(safeNum));
         onChange(safeNum);
       }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter') return;
+        if (onEnter) {
+          e.preventDefault();
+          onEnter();
+        } else if (!allowFormSubmit) {
+          e.currentTarget.blur();
+        }
+      }}
       onBlur={() => {
         setIsFocused(false);
         setDraftText('');
@@ -88,3 +150,4 @@ export function SafeNumericInput({
     />
   );
 }
+

@@ -95,16 +95,22 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 5. Navigation requests: Network-first (bypass HTTP cache) with offline App Shell fallback
+  // 5. Navigation requests: Network-first with offline App Shell fallback (jangan cache HTML dev Vite)
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' })
-        .then((res) => {
+      fetch(request)
+        .then(async (res) => {
           if (res && res.ok) {
             const copy = res.clone();
-            caches
-              .open(CACHE_VERSION)
-              .then((cache) => cache.put(resolveRelativeUrl('./index.html'), copy))
+            copy
+              .text()
+              .then((html) => {
+                if (html && !html.includes('/@vite/client')) {
+                  return caches
+                    .open(CACHE_VERSION)
+                    .then((cache) => cache.put(resolveRelativeUrl('./index.html'), res.clone()));
+                }
+              })
               .catch(() => {});
           }
           return res;
@@ -134,7 +140,9 @@ self.addEventListener('fetch', (event) => {
       caches.match(request).then((cached) => {
         if (cached) return cached;
         return fetch(request).then((res) => {
-          if (res && res.ok && !isApiOrOnlineOcrPath(url.pathname)) {
+          const ct = (res.headers && res.headers.get('content-type')) || '';
+          const isHtmlResponse = /text\/html/i.test(ct);
+          if (res && res.ok && !isHtmlResponse && !isApiOrOnlineOcrPath(url.pathname)) {
             const copy = res.clone();
             caches
               .open(CACHE_VERSION)
@@ -152,7 +160,9 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(request)
       .then((res) => {
-        if (res && res.ok && !isApiOrOnlineOcrPath(url.pathname)) {
+        const ct = (res.headers && res.headers.get('content-type')) || '';
+        const looksLikeFile = STATIC_EXT_RE.test(url.pathname);
+        if (res && res.ok && !(looksLikeFile && /text\/html/i.test(ct)) && !isApiOrOnlineOcrPath(url.pathname)) {
           const copy = res.clone();
           caches
             .open(CACHE_VERSION)

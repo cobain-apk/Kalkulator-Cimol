@@ -1176,7 +1176,7 @@ function classifySingleItem(
   ) {
     return {
       category: 'bundling',
-      size: 'kecil',
+      size: isBesar ? 'besar' : 'kecil',
       usedContext: categoryContext === 'bundling' && !c.includes('NGEJU') && !c.includes('CREAMY'),
     };
   }
@@ -1922,11 +1922,13 @@ function buildImpactText(
     }
     const isExplicitBeef = /\b(?:beef|sapi)\b/i.test(name);
     const isExplicitAyam = /\b(?:ayam|chicken)\b/i.test(name);
+    const mult =
+      size === 'besar' || /\b(?:big|large|besar|jumbo)\b/i.test(name) ? 2 : 1;
     if (isExplicitBeef) {
-      return `+${qty} Beef, +${qty} Mozza, +${qty * 2} Bag`;
+      return `+${qty * mult} Beef, +${qty * mult} Mozza, +${qty * 2} Bag`;
     }
     if (isExplicitAyam) {
-      return `+${qty} Ayam, +${qty} Mozza, +${qty * 2} Bag`;
+      return `+${qty * mult} Ayam, +${qty * mult} Mozza, +${qty * 2} Bag`;
     }
     return `+${qty * 2} Mozza, +${qty} Bag`;
   }
@@ -3480,6 +3482,10 @@ export function parseReceiptFromText(text: string): ParsedReceiptTextResult {
         bundlingParts.length === 0 &&
         /\brekap\s+modifier\b/i.test(text) &&
         /\(pilihan\)\s*cimol\b/i.test(text);
+      const fallbackBundlingSize: 'besar' | 'kecil' =
+        info.size === 'besar' || /\b(?:big|large|besar|jumbo)\b/i.test(displayName)
+          ? 'besar'
+          : 'kecil';
       const effectiveParts: DynamicBundlingPart[] =
         bundlingParts.length > 0
           ? bundlingParts
@@ -3487,13 +3493,13 @@ export function parseReceiptFromText(text: string): ParsedReceiptTextResult {
             ? []
             : isExplicitBeef
               ? [
-                  {category: 'beef', size: 'kecil', qty},
-                  {category: 'mozza', size: 'kecil', qty},
+                  {category: 'beef', size: fallbackBundlingSize, qty},
+                  {category: 'mozza', size: fallbackBundlingSize, qty},
                 ]
               : isExplicitAyam
                 ? [
-                    {category: 'ayam', size: 'kecil', qty},
-                    {category: 'mozza', size: 'kecil', qty},
+                    {category: 'ayam', size: fallbackBundlingSize, qty},
+                    {category: 'mozza', size: fallbackBundlingSize, qty},
                   ]
                 : [
                     {category: 'mozza', size: 'besar', qty},

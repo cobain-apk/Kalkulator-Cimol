@@ -2,7 +2,10 @@
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
     <meta name="theme-color" content="#dc2626" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -31,17 +34,67 @@
       rel="stylesheet"
       crossorigin="anonymous"
     />
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem('hitung_cimol_theme_v1');
+          var isDark = theme === 'dark';
+          if (isDark) {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+          var metaTheme = document.querySelector('meta[name="theme-color"]');
+          if (metaTheme) {
+            metaTheme.setAttribute('content', isDark ? '#0f172a' : '#dc2626');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <script
       src="./vendor/html-to-image.min.js"
       defer
     ></script>
   </head>
-  <body class="bg-[#F8FAFC] text-slate-900 antialiased selection:bg-red-100 selection:text-red-900">
+  <body class="bg-[#F8FAFC] dark:bg-[#090E1A] text-slate-900 dark:text-slate-100 antialiased selection:bg-red-100 dark:selection:bg-red-900/50 selection:text-red-900 dark:selection:text-red-100">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', function () {
+          var host = (window.location && window.location.hostname || '').toLowerCase();
+          var isPreviewOrLocal =
+            host === 'localhost' ||
+            host === '127.0.0.1' ||
+            host === '0.0.0.0' ||
+            host.indexOf('ais-dev-') === 0 ||
+            host.indexOf('ais-pre-') === 0 ||
+            host.endsWith('.run.app');
+
+          if (isPreviewOrLocal) {
+            var hadController = Boolean(navigator.serviceWorker.controller);
+            Promise.all([
+              navigator.serviceWorker.getRegistrations()
+                .then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                })
+                .catch(function () {}),
+              window.caches && caches.keys
+                ? caches.keys()
+                    .then(function (keys) {
+                      return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                    })
+                    .catch(function () {})
+                : Promise.resolve(),
+            ]).then(function () {
+              if (hadController && !window.sessionStorage.getItem('__sw_preview_reloaded')) {
+                window.sessionStorage.setItem('__sw_preview_reloaded', '1');
+                window.location.reload();
+              }
+            }).catch(function () {});
+            return;
+          }
+
           navigator.serviceWorker
             .register('./sw.js', { scope: './', updateViaCache: 'none' })
             .then(function (reg) {

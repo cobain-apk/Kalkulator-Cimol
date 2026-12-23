@@ -939,6 +939,54 @@ test('Code.gs: validasi sintaks, multi-foto /api/ocr-sales dengan fallback key, 
       }),
   );
   assert.equal(res404.status, 404);
+
+  // 6. Multi-batch isPartialBatch: true tidak kena false missingMod + 401 mencoba backup key berikutnya
+  fetchCallUrls = [];
+  fetchPayloads = [];
+  mockFetchQueue = [
+    {code: 401, body: JSON.stringify({error: {message: 'API key invalid'}})},
+    {
+      code: 200,
+      body: JSON.stringify({
+        candidates: [
+          {
+            finishReason: 'STOP',
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    rawText:
+                      'Pratinjau Settlement\nShift Report Settlement\nCategory:Bundling\nNgeju Ayam BIG 40.000 1 40.000',
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    },
+  ];
+  const partialBatchOut = JSON.parse(
+    doPost({
+      postData: {
+        contents: JSON.stringify({
+          endpoint: '/api/ocr-sales',
+          isPartialBatch: true,
+          images: [
+            {imageBase64: 'AAAAAAAAAAAAAAAAAAAA', mimeType: 'image/jpeg'},
+            {imageBase64: 'BBBBBBBBBBBBBBBBBBBB', mimeType: 'image/jpeg'},
+          ],
+        }),
+      },
+    }).getContent(),
+  );
+  assert.equal(partialBatchOut.ok, true);
+  assert.equal(partialBatchOut.truncated, false);
+  assert.equal(partialBatchOut.needsReview, false);
+  assert.doesNotMatch(partialBatchOut.rawText, /^Pratinjau Settlement$/m);
+  assert.equal(fetchCallUrls.length, 2);
+  assert.match(fetchCallUrls[0], /key=prop-key-1/);
+  assert.match(fetchCallUrls[1], /key=prop-key-2/);
 });
 
 

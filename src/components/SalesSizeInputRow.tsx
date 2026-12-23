@@ -124,32 +124,32 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
           type="button"
           onClick={() => setShowVariants((prev) => !prev)}
           aria-expanded={showVariants}
-          className="w-full text-left flex items-center justify-between gap-3 rounded-xl px-1.5 py-1 -mx-1.5 hover:bg-slate-50/90 transition-colors cursor-pointer"
+          className="w-full text-left flex items-center justify-between gap-3 rounded-xl px-1.5 py-1 -mx-1.5 hover:bg-slate-50/90 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <CategoryThumbnail category={category} size="xs" rounded="xl" />
             <div className="min-w-0 space-y-0.5">
-              <p className="text-[15px] font-bold text-slate-900 leading-snug break-words">
+              <p className="text-[15px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
                 {category.key === 'kuah' ? 'Cimol Kuah' : category.name}
               </p>
-              <p className="text-xs text-slate-500 leading-snug tabular-nums truncate">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug tabular-nums truncate">
                 {hasStockTracking && (
                   <>
                     <span>Stok {oldStockValue}</span>
-                    <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
+                    <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
                     {shortage > 0 ? (
-                      <span className="text-red-600 font-semibold">Kurang {shortage}</span>
+                      <span className="text-red-600 dark:text-red-400 font-semibold">Kurang {shortage}</span>
                     ) : (
-                      <span className="font-medium text-slate-700">Sisa {remaining}</span>
+                      <span className="font-medium text-slate-700 dark:text-slate-200">Sisa {remaining}</span>
                     )}
                   </>
                 )}
                 {kuahSubSummary && (
                   <>
                     {hasStockTracking && (
-                      <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
+                      <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
                     )}
-                    <span className="text-slate-600">{kuahSubSummary}</span>
+                    <span className="text-slate-600 dark:text-slate-300">{kuahSubSummary}</span>
                   </>
                 )}
               </p>
@@ -160,20 +160,20 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
             <div className="text-right tabular-nums leading-none">
               <span
                 className={`text-lg font-extrabold font-mono-num ${
-                  kuahTotal > 0 ? 'text-slate-900' : 'text-slate-300'
+                  kuahTotal > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-300 dark:text-slate-600'
                 }`}
               >
                 {kuahTotal}
               </span>
-              <span className="block text-[10px] font-medium text-slate-400 mt-0.5">
+              <span className="block text-[10px] font-medium text-slate-400 dark:text-slate-500 mt-0.5">
                 bowl
               </span>
             </div>
             <span
               className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
                 showVariants
-                  ? 'border-red-200 bg-red-50 text-red-700'
-                  : 'border-slate-200 bg-slate-50/80 text-slate-700'
+                  ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-800/75 dark:bg-red-950/50 dark:text-red-300'
+                  : 'border-slate-200 bg-slate-50/80 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
               }`}
             >
               <span>{showVariants ? 'Tutup' : 'Isi'}</span>
@@ -187,7 +187,7 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
         </button>
 
         {showVariants && (
-          <div className="rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-1 divide-y divide-slate-200/60 animate-fade-up">
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 px-3 py-1 divide-y divide-slate-200/60 dark:divide-slate-700/60 animate-fade-up">
             {KUAH_VARIANT_OPTIONS.map((opt) => {
               const count = kuahVariants[opt.key] ?? 0;
               return (
@@ -195,16 +195,16 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
                   key={opt.key}
                   className="py-2 flex items-center justify-between gap-2"
                 >
-                  <span className="text-sm font-medium text-slate-800 truncate">
+                  <span className="text-sm font-medium text-slate-800 dark:text-slate-200 truncate">
                     {opt.name}
                   </span>
-                  <div className="flex items-center h-9 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 shadow-2xs">
+                  <div className="flex items-center h-11 sm:h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 overflow-hidden shrink-0 shadow-2xs">
                     <button
                       type="button"
                       onClick={() => updateVariantCount(opt.key, count - 1)}
                       disabled={count <= 0}
                       aria-label={`Kurangi ${opt.name}`}
-                      className="w-9 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed"
+                      className="w-10 sm:w-9 h-11 sm:h-9 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 disabled:text-slate-300 dark:disabled:text-slate-600 cursor-pointer disabled:cursor-not-allowed transition-colors"
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
@@ -212,13 +212,13 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
                       ariaLabel={`Jumlah ${opt.name}`}
                       value={count}
                       onChange={(nextVal) => updateVariantCount(opt.key, nextVal)}
-                      className="w-11 h-9 text-center text-sm font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
+                      className="w-11 h-11 sm:h-9 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent border-x border-slate-200 dark:border-slate-700 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
                     />
                     <button
                       type="button"
                       onClick={() => updateVariantCount(opt.key, count + 1)}
                       aria-label={`Tambah ${opt.name}`}
-                      className="w-9 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      className="w-10 sm:w-9 h-11 sm:h-9 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 cursor-pointer transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
@@ -240,25 +240,25 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
           type="button"
           onClick={() => setShowVariants((prev) => !prev)}
           aria-expanded={showVariants}
-          className="w-full text-left flex items-center justify-between gap-3 rounded-xl px-1.5 py-1 -mx-1.5 hover:bg-slate-50/90 transition-colors cursor-pointer"
+          className="w-full text-left flex items-center justify-between gap-3 rounded-xl px-1.5 py-1 -mx-1.5 hover:bg-slate-50/90 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <CategoryThumbnail category={category} size="xs" rounded="xl" />
             <div className="min-w-0 space-y-0.5">
-              <p className="text-[15px] font-bold text-slate-900 leading-snug break-words">
+              <p className="text-[15px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
                 {category.name}
               </p>
               {mixSubSummary ? (
-                <p className="text-xs font-mono-num text-slate-500 truncate">
+                <p className="text-xs font-mono-num text-slate-500 dark:text-slate-400 truncate">
                   {mixPortions} porsi · {mixSubSummary}
                 </p>
               ) : (
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-400 dark:text-slate-500">
                   Ketuk untuk isi varian mix
                 </p>
               )}
               {mixContribSummary && (
-                <p className="text-xs font-mono-num text-emerald-700 font-medium truncate">
+                <p className="text-xs font-mono-num text-emerald-700 dark:text-emerald-400 font-medium truncate">
                   Pakai stok: {mixContribSummary}
                 </p>
               )}
@@ -269,20 +269,20 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
             <div className="text-right tabular-nums leading-none">
               <span
                 className={`text-lg font-extrabold font-mono-num ${
-                  mixUnits > 0 ? 'text-slate-900' : 'text-slate-300'
+                  mixUnits > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-300 dark:text-slate-600'
                 }`}
               >
                 {mixUnits}
               </span>
-              <span className="block text-[10px] font-medium text-slate-400 mt-0.5">
+              <span className="block text-[10px] font-medium text-slate-400 dark:text-slate-500 mt-0.5">
                 stok
               </span>
             </div>
             <span
               className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
                 showVariants
-                  ? 'border-red-200 bg-red-50 text-red-700'
-                  : 'border-slate-200 bg-slate-50/80 text-slate-700'
+                  ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-800/75 dark:bg-red-950/50 dark:text-red-300'
+                  : 'border-slate-200 bg-slate-50/80 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
               }`}
             >
               <span>{showVariants ? 'Tutup' : 'Isi'}</span>
@@ -296,7 +296,7 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
         </button>
 
         {showVariants && (
-          <div className="rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-1 divide-y divide-slate-200/60 animate-fade-up">
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 px-3 py-1 divide-y divide-slate-200/60 dark:divide-slate-700/60 animate-fade-up">
             {MIX_VARIANT_OPTIONS.map((opt) => {
               const count = mixSales[opt.key] ?? 0;
               return (
@@ -304,16 +304,16 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
                   key={opt.key}
                   className="py-2 flex items-center justify-between gap-2"
                 >
-                  <span className="text-sm font-medium text-slate-800 truncate">
+                  <span className="text-sm font-medium text-slate-800 dark:text-slate-200 truncate">
                     {opt.name}
                   </span>
-                  <div className="flex items-center h-9 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 shadow-2xs">
+                  <div className="flex items-center h-11 sm:h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 overflow-hidden shrink-0 shadow-2xs">
                     <button
                       type="button"
                       onClick={() => updateMixVariantCount(opt.key, count - 1)}
                       disabled={count <= 0}
                       aria-label={`Kurangi ${opt.name}`}
-                      className="w-9 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed"
+                      className="w-10 sm:w-9 h-11 sm:h-9 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 disabled:text-slate-300 dark:disabled:text-slate-600 cursor-pointer disabled:cursor-not-allowed transition-colors"
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
@@ -321,13 +321,13 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
                       ariaLabel={`Jumlah ${opt.name}`}
                       value={count}
                       onChange={(nextVal) => updateMixVariantCount(opt.key, nextVal)}
-                      className="w-11 h-9 text-center text-sm font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
+                      className="w-11 h-11 sm:h-9 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent border-x border-slate-200 dark:border-slate-700 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
                     />
                     <button
                       type="button"
                       onClick={() => updateMixVariantCount(opt.key, count + 1)}
                       aria-label={`Tambah ${opt.name}`}
-                      className="w-9 h-9 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      className="w-10 sm:w-9 h-11 sm:h-9 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 cursor-pointer transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
@@ -348,30 +348,30 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <CategoryThumbnail category={category} size="xs" rounded="xl" />
           <div className="min-w-0 space-y-0.5">
-            <h3 className="text-[15px] font-bold text-slate-900 leading-snug break-words">
+            <h3 className="text-[15px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
               {category.name}
             </h3>
             {hasStockTracking && (
-              <p className="text-xs text-slate-500 leading-snug tabular-nums">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug tabular-nums">
                 <span>Stok {oldStockValue}</span>
-                <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
+                <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
                 {shortage > 0 ? (
-                  <span className="text-red-600 font-semibold">Kurang {shortage}</span>
+                  <span className="text-red-600 dark:text-red-400 font-semibold">Kurang {shortage}</span>
                 ) : (
-                  <span className="font-medium text-slate-700">Sisa {remaining}</span>
+                  <span className="font-medium text-slate-700 dark:text-slate-200">Sisa {remaining}</span>
                 )}
               </p>
             )}
           </div>
         </div>
 
-        <div className="flex items-center h-10 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 shadow-2xs">
+        <div className="flex items-center h-11 sm:h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 overflow-hidden shrink-0 shadow-2xs">
           <button
             type="button"
             onClick={() => onFlatChange(Math.max(0, flatCount - 1))}
             disabled={flatCount <= 0}
             aria-label={`Kurangi ${category.name}`}
-            className="w-10 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed"
+            className="w-10 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 disabled:text-slate-300 dark:disabled:text-slate-600 cursor-pointer disabled:cursor-not-allowed transition-colors"
           >
             <Minus className="w-4 h-4" />
           </button>
@@ -379,13 +379,13 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
             ariaLabel={`Jumlah ${category.name}`}
             value={flatCount}
             onChange={onFlatChange}
-            className="w-11 h-10 text-center text-sm font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
+            className="w-11 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent border-x border-slate-200 dark:border-slate-700 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
           />
           <button
             type="button"
             onClick={() => onFlatChange(flatCount + 1)}
             aria-label={`Tambah ${category.name}`}
-            className="w-10 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer"
+            className="w-10 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 cursor-pointer transition-colors"
           >
             <Plus className="w-4 h-4" />
           </button>
@@ -417,27 +417,27 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
         type="button"
         onClick={() => setShowVariants((prev) => !prev)}
         aria-expanded={showVariants}
-        className="w-full text-left flex items-center justify-between gap-3 rounded-xl px-1.5 py-1 -mx-1.5 hover:bg-slate-50/90 transition-colors cursor-pointer"
+        className="w-full text-left flex items-center justify-between gap-3 rounded-xl px-1.5 py-1 -mx-1.5 hover:bg-slate-50/90 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
       >
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <CategoryThumbnail category={category} size="xs" rounded="xl" />
           <div className="min-w-0 flex-1 space-y-0.5">
-            <h3 className="text-[15px] font-bold text-slate-900 leading-snug break-words">
+            <h3 className="text-[15px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
               {category.name}
             </h3>
             {hasStockTracking && (
-              <p className="text-xs text-slate-500 leading-snug truncate tabular-nums">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug truncate tabular-nums">
                 <span>Stok {oldStockValue}</span>
-                <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
+                <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
                 {shortage > 0 ? (
-                  <span className="text-red-600 font-semibold">Kurang {shortage}</span>
+                  <span className="text-red-600 dark:text-red-400 font-semibold">Kurang {shortage}</span>
                 ) : (
-                  <span className="font-medium text-slate-700">Sisa {remaining}</span>
+                  <span className="font-medium text-slate-700 dark:text-slate-200">Sisa {remaining}</span>
                 )}
               </p>
             )}
             {detailLine && (
-              <p className="text-xs text-slate-500 leading-snug truncate tabular-nums">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug truncate tabular-nums">
                 {detailLine}
               </p>
             )}
@@ -448,20 +448,20 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
           <div className="text-right tabular-nums leading-none">
             <span
               className={`text-lg font-extrabold font-mono-num ${
-                totalSoldUnits > 0 ? 'text-slate-900' : 'text-slate-300'
+                totalSoldUnits > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-300 dark:text-slate-600'
               }`}
             >
               {totalSoldUnits}
             </span>
-            <span className="block text-[10px] font-medium text-slate-400 mt-0.5">
+            <span className="block text-[10px] font-medium text-slate-400 dark:text-slate-500 mt-0.5">
               stok
             </span>
           </div>
           <span
             className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
               showVariants
-                ? 'border-red-200 bg-red-50 text-red-700'
-                : 'border-slate-200 bg-slate-50/80 text-slate-700'
+                ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-800/75 dark:bg-red-950/50 dark:text-red-300'
+                : 'border-slate-200 bg-slate-50/80 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
             }`}
           >
             <span>{showVariants ? 'Tutup' : 'Isi'}</span>
@@ -476,25 +476,25 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
 
       {/* Besar (x2) & Kecil (x1) — tersembunyi default sampai diklik */}
       {showVariants && (
-        <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-slate-50 border border-slate-200/70 p-2.5 animate-fade-up">
+        <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 p-2.5 animate-fade-up">
           {/* Besar */}
           <div className="flex flex-col gap-1.5 min-w-0">
             <div className="flex items-baseline justify-between gap-1 px-0.5">
-              <span className="text-xs font-semibold text-slate-800 whitespace-nowrap">
-                Besar <span className="text-slate-400 font-normal">×{BESAR_WEIGHT}</span>
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                Besar <span className="text-slate-400 dark:text-slate-500 font-normal">×{BESAR_WEIGHT}</span>
               </span>
-              <span className="text-[11px] font-mono-num text-slate-500">
+              <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
                 ={sizeVal.besar * BESAR_WEIGHT}
               </span>
             </div>
 
-            <div className="flex items-center h-10 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-2xs">
+            <div className="flex items-center h-11 sm:h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 overflow-hidden shadow-2xs">
               <button
                 type="button"
                 onClick={() => onChange({...sizeVal, besar: Math.max(0, sizeVal.besar - 1)})}
                 disabled={sizeVal.besar <= 0}
                 aria-label={`Kurangi ${category.name} Besar`}
-                className="w-9 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                className="w-10 sm:w-9 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 disabled:text-slate-300 dark:disabled:text-slate-600 cursor-pointer disabled:cursor-not-allowed shrink-0 transition-colors"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -502,13 +502,13 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
                 ariaLabel={`Jumlah ${category.name} Besar`}
                 value={sizeVal.besar}
                 onChange={(nextBesar) => onChange({...sizeVal, besar: nextBesar})}
-                className="flex-1 min-w-0 h-10 text-center text-sm font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
+                className="flex-1 min-w-0 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent border-x border-slate-200 dark:border-slate-700 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
               />
               <button
                 type="button"
                 onClick={() => onChange({...sizeVal, besar: sizeVal.besar + 1})}
                 aria-label={`Tambah ${category.name} Besar`}
-                className="w-9 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                className="w-10 sm:w-9 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 cursor-pointer shrink-0 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -518,21 +518,21 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
           {/* Kecil */}
           <div className="flex flex-col gap-1.5 min-w-0">
             <div className="flex items-baseline justify-between gap-1 px-0.5">
-              <span className="text-xs font-semibold text-slate-800 whitespace-nowrap">
-                Kecil <span className="text-slate-400 font-normal">×{KECIL_WEIGHT}</span>
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                Kecil <span className="text-slate-400 dark:text-slate-500 font-normal">×{KECIL_WEIGHT}</span>
               </span>
-              <span className="text-[11px] font-mono-num text-slate-500">
+              <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
                 ={sizeVal.kecil * KECIL_WEIGHT}
               </span>
             </div>
 
-            <div className="flex items-center h-10 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-2xs">
+            <div className="flex items-center h-11 sm:h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 overflow-hidden shadow-2xs">
               <button
                 type="button"
                 onClick={() => onChange({...sizeVal, kecil: Math.max(0, sizeVal.kecil - 1)})}
                 disabled={sizeVal.kecil <= 0}
                 aria-label={`Kurangi ${category.name} Kecil`}
-                className="w-9 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                className="w-10 sm:w-9 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 disabled:text-slate-300 dark:disabled:text-slate-600 cursor-pointer disabled:cursor-not-allowed shrink-0 transition-colors"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -540,13 +540,13 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
                 ariaLabel={`Jumlah ${category.name} Kecil`}
                 value={sizeVal.kecil}
                 onChange={(nextKecil) => onChange({...sizeVal, kecil: nextKecil})}
-                className="flex-1 min-w-0 h-10 text-center text-sm font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
+                className="flex-1 min-w-0 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent border-x border-slate-200 dark:border-slate-700 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
               />
               <button
                 type="button"
                 onClick={() => onChange({...sizeVal, kecil: sizeVal.kecil + 1})}
                 aria-label={`Tambah ${category.name} Kecil`}
-                className="w-9 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                className="w-10 sm:w-9 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 cursor-pointer shrink-0 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>

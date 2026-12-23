@@ -1,13 +1,16 @@
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   Check,
   History,
+  Moon,
   Package,
   RefreshCw,
   RotateCcw,
   ShoppingBag,
+  Sun,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -88,7 +91,7 @@ import type {
   SizeCount,
 } from './types/cimol';
 import {StepperInputRow} from './components/StepperInputRow';
-import {OldStockItemRow} from './components/OldStockItemRow';
+import {OldStockItemRow, StokBaruModal} from './components/OldStockItemRow';
 import {ReturModal} from './components/ReturModal';
 import {SalesSizeInputRow} from './components/SalesSizeInputRow';
 import {SalesPhotoOcrPanel} from './components/SalesPhotoOcrPanel';
@@ -112,6 +115,7 @@ import {
   STORAGE_PRICES_KEY,
   STORAGE_SAVED_OUTLET_KEY,
   STORAGE_SAVED_PETUGAS_KEY,
+  STORAGE_THEME_KEY,
   computeInitialBootstrap,
   loadJson,
   loadStoredPetugas,
@@ -571,6 +575,58 @@ export default function App() {
   });
   const [offlineOcrToast, setOfflineOcrToast] = useState<string | null>(null);
   const offlineToastTimerRef = useRef<number | null>(null);
+  const themeTransitionTimerRef = useRef<number | null>(null);
+  const [themeMode, setThemeMode] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_THEME_KEY);
+      if (saved === 'dark' || saved === 'light') return saved;
+      if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
+        return 'dark';
+      }
+      return 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    const isDark = themeMode === 'dark';
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', isDark);
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) {
+        metaTheme.setAttribute('content', isDark ? '#0f172a' : '#dc2626');
+      }
+    }
+    try {
+      localStorage.setItem(STORAGE_THEME_KEY, themeMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [themeMode]);
+
+  useEffect(() => {
+    return () => {
+      if (themeTransitionTimerRef.current !== null) {
+        window.clearTimeout(themeTransitionTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleToggleThemeMode = useCallback(() => {
+    if (typeof document !== 'undefined') {
+      const root = document.documentElement;
+      root.classList.add('theme-transitioning');
+      if (themeTransitionTimerRef.current !== null) {
+        window.clearTimeout(themeTransitionTimerRef.current);
+      }
+      themeTransitionTimerRef.current = window.setTimeout(() => {
+        root.classList.remove('theme-transitioning');
+        themeTransitionTimerRef.current = null;
+      }, 240);
+    }
+    setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
 
   const prevAppOcrModeRef = useRef<HybridOcrSource>(ocrMode);
   const lastSaveActionAtRef = useRef<number>(0);
@@ -1799,6 +1855,104 @@ export default function App() {
     showAutofillNotice('Stock tersedia dihitung ulang dari Stock Lama − Terjual.', 3000);
   };
 
+  const [activeStokBaruIndex, setActiveStokBaruIndex] = useState<number | null>(null);
+  const availableStockSectionRef = useRef<HTMLElement | null>(null);
+  const availableMismatchCursorRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (activeView !== 'old-stock') {
+      setActiveStokBaruIndex(null);
+    }
+    if (activeView !== 'available-stock') {
+      availableMismatchCursorRef.current = 0;
+    }
+  }, [activeView]);
+
+  const stokBaruItems = useMemo(() => {
+    const cimolItems = CIMOL_CATEGORIES.filter((cat) => cat.key !== 'kuah').map((cat) => ({
+      category: cat,
+      oldValue: baseOldStock[cat.key],
+      newValue: addedNewStock[cat.key],
+      onNewChange: addedNewHandlers[cat.key],
+    }));
+    const pbItem = {
+      category: PAPER_BAG_META,
+      oldValue: paperBagBaseOld,
+      newValue: paperBagAddedNew,
+      onNewChange: handlePaperBagAddedNewChange,
+    };
+    const kuahItems = KUAH_PACKAGING_ITEMS.map((item) => ({
+      category: item,
+      oldValue: kuahPackagingBaseOld[item.key],
+      newValue: kuahPackagingAddedNew[item.key],
+      onNewChange: kuahAddedHandlers[item.key],
+    }));
+    return [...cimolItems, pbItem, ...kuahItems];
+  }, [
+    baseOldStock,
+    addedNewStock,
+    addedNewHandlers,
+    paperBagBaseOld,
+    paperBagAddedNew,
+    handlePaperBagAddedNewChange,
+    kuahPackagingBaseOld,
+    kuahPackagingAddedNew,
+    kuahAddedHandlers,
+  ]);
+
+  const availableMismatchCount = useMemo(() => {
+    let count = 0;
+    for (const category of CIMOL_CATEGORIES) {
+      if (category.key === 'kuah') continue;
+      const expectedVal = oldStock[category.key] - sales[category.key];
+      if (effectiveAvailableStock[category.key] !== expectedVal) {
+        count += 1;
+      }
+    }
+    if (effectivePaperBagAvailable !== paperBagOld - effectivePaperBagUsed) {
+      count += 1;
+    }
+    for (const item of KUAH_PACKAGING_ITEMS) {
+      const kp = kuahPackaging[item.key];
+      if (kp.available !== kp.old - kp.used) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [
+    oldStock,
+    sales,
+    effectiveAvailableStock,
+    effectivePaperBagAvailable,
+    paperBagOld,
+    effectivePaperBagUsed,
+    kuahPackaging,
+  ]);
+
+  const handleJumpToNextMismatch = useCallback(() => {
+    const sectionEl = availableStockSectionRef.current;
+    if (!sectionEl) return;
+    const mismatchNodes = Array.from(
+      sectionEl.querySelectorAll<HTMLElement>('[data-mismatch="true"]'),
+    );
+    if (mismatchNodes.length === 0) return;
+    const targetIdx = availableMismatchCursorRef.current % mismatchNodes.length;
+    availableMismatchCursorRef.current = (targetIdx + 1) % mismatchNodes.length;
+    const target = mismatchNodes[targetIdx];
+    target.scrollIntoView({behavior: 'smooth', block: 'center'});
+    const inputEl = target.querySelector<HTMLInputElement>('input');
+    if (inputEl) {
+      window.setTimeout(() => {
+        try {
+          inputEl.focus({preventScroll: true});
+          inputEl.select();
+        } catch {
+          // Ignore focus errors on restricted browsers
+        }
+      }, 220);
+    }
+  }, []);
+
   const handleUseLastHistoryStock = (
     stockToUse: CategoryStock,
     pbAvail = 0,
@@ -2727,20 +2881,66 @@ export default function App() {
   return (
     <div
       ref={topRef}
-      className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] pb-32 sm:pb-28 lg:pb-12"
+      className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#090E1A] text-[#0F172A] dark:text-slate-100 pb-32 sm:pb-28 lg:pb-12"
     >
       {/* Clean Unboxed Top Bar */}
-      <header className="bg-white/90 border-b border-slate-200/70 no-print">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-12 md:h-13 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setActiveView('old-stock')}
-            className="text-base sm:text-xl font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Hitung Cimol
-          </button>
+      <header className="bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border-b border-slate-200/70 dark:border-slate-800 no-print">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 min-h-[60px] sm:min-h-[64px] py-1.5 flex items-center justify-between gap-3">
+          <div className="flex flex-col items-start justify-center gap-0.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setActiveView('old-stock')}
+              className="text-base sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-slate-50 leading-tight whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Hitung Cimol
+            </button>
 
-          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={themeMode === 'dark'}
+              aria-label={`Mode Tampilan ${themeMode === 'dark' ? 'Gelap' : 'Terang'}`}
+              onClick={handleToggleThemeMode}
+              className="group inline-flex items-center gap-2 h-7 px-1.5 -ml-1.5 rounded-xl hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 dark:focus-visible:ring-slate-500"
+              title={
+                themeMode === 'dark'
+                  ? 'Mode Gelap aktif. Ketuk untuk beralih ke Mode Terang.'
+                  : 'Mode Terang aktif. Ketuk untuk beralih ke Mode Gelap.'
+              }
+            >
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex items-center w-9 h-5 p-0.5 rounded-full transition-colors duration-200 ease-out shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.18)] motion-reduce:transition-none ${
+                  themeMode === 'dark'
+                    ? 'bg-indigo-500'
+                    : 'bg-amber-400'
+                }`}
+              >
+                <span
+                  className={`inline-flex items-center justify-center w-4 h-4 rounded-full bg-white shadow-[0_1px_3px_rgba(15,23,42,0.24)] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-active:scale-95 ${
+                    themeMode === 'dark' ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                >
+                  {themeMode === 'dark' ? (
+                    <Moon className="w-[9px] h-[9px] text-indigo-600 stroke-[2.5]" />
+                  ) : (
+                    <Sun className="w-[9px] h-[9px] text-amber-600 stroke-[2.5]" />
+                  )}
+                </span>
+              </span>
+              <span
+                className={`text-[11px] sm:text-xs font-semibold transition-colors duration-200 ${
+                  themeMode === 'dark'
+                    ? 'text-indigo-300'
+                    : 'text-amber-700'
+                }`}
+              >
+                {themeMode === 'dark' ? 'Gelap' : 'Terang'}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               role="switch"
@@ -2759,7 +2959,7 @@ export default function App() {
                 });
                 setSalesPhotos((prev) => resetPhotoScanItemsForModeSwitch(prev));
               }}
-              className="group inline-flex items-center gap-2 h-9 sm:h-8 px-2 rounded-xl hover:bg-slate-100/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+              className="group inline-flex items-center gap-2 h-9 sm:h-8 px-2 rounded-xl hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 dark:focus-visible:ring-slate-500"
               title={
                 ocrMode === 'offline'
                   ? 'Mode OCR: Offline (Tesseract.js tanpa API). Klik untuk beralih ke Online.'
@@ -2788,7 +2988,9 @@ export default function App() {
               </span>
               <span
                 className={`text-[11px] sm:text-xs font-semibold transition-colors duration-200 ${
-                  ocrMode === 'online' ? 'text-emerald-700' : 'text-amber-700'
+                  ocrMode === 'online'
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-amber-700 dark:text-amber-400'
                 }`}
               >
                 {ocrMode === 'online' ? 'Online' : 'Offline'}
@@ -2799,13 +3001,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setInlineResetConfirm(true)}
-                className="h-9 sm:h-8 px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-9 sm:h-8 px-2.5 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-600 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Reset
               </button>
             ) : (
-              <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-0.5">
-                <span className="text-[11px] font-semibold text-slate-700 pl-1 whitespace-nowrap">
+              <div className="inline-flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1.5 py-0.5">
+                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 pl-1 whitespace-nowrap">
                   Yakin?
                 </span>
                 <button
@@ -2814,14 +3016,14 @@ export default function App() {
                     handleResetAll(false);
                     setInlineResetConfirm(false);
                   }}
-                  className="h-6 px-2 rounded-md bg-red-600 hover:bg-red-700 text-white text-[10.5px] font-bold cursor-pointer whitespace-nowrap"
+                  className="h-7 sm:h-6 px-2 rounded-md bg-red-600 hover:bg-red-700 text-white text-[10.5px] font-bold cursor-pointer whitespace-nowrap"
                 >
                   Ya
                 </button>
                 <button
                   type="button"
                   onClick={() => setInlineResetConfirm(false)}
-                  className="h-6 px-2 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
+                  className="h-7 sm:h-6 px-2 rounded-md bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-100 text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
                 >
                   Batal
                 </button>
@@ -2837,12 +3039,12 @@ export default function App() {
       <div className="sticky top-2.5 z-30 px-2.5 sm:px-6 pt-3 pb-1 pointer-events-none no-print">
         <nav
           aria-label="Navigasi tab utama"
-          className="pointer-events-auto relative overflow-hidden max-w-lg sm:max-w-xl mx-auto rounded-2xl border border-slate-200/90 bg-gradient-to-b from-white via-white to-slate-100/95 backdrop-blur-md p-1.5 sm:p-2 shadow-[0_10px_26px_-6px_rgba(15,23,42,0.12),0_3px_8px_-2px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.95)]"
+          className="pointer-events-auto relative overflow-hidden max-w-lg sm:max-w-xl mx-auto rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-gradient-to-b from-white via-white to-slate-100/95 dark:from-slate-900 dark:via-slate-900 dark:to-slate-950/95 backdrop-blur-md p-1.5 sm:p-2 shadow-[0_10px_26px_-6px_rgba(15,23,42,0.12),0_3px_8px_-2px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.6),0_4px_10px_-2px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)]"
         >
           {/* Subtle Ambient Top Shader */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-9 bg-[radial-gradient(ellipse_at_top,rgba(220,38,38,0.05),transparent_72%)]"
+            className="pointer-events-none absolute inset-x-0 top-0 h-9 bg-[radial-gradient(ellipse_at_top,rgba(220,38,38,0.05),transparent_72%)] dark:bg-[radial-gradient(ellipse_at_top,rgba(239,68,68,0.12),transparent_72%)]"
           />
 
           <div
@@ -2885,7 +3087,7 @@ export default function App() {
                   className={`relative z-10 h-10 sm:h-11 px-2.5 sm:px-5 rounded-xl text-xs sm:text-sm leading-none whitespace-nowrap shrink-0 flex items-center justify-center cursor-pointer transition-colors duration-300 motion-reduce:transition-none ${
                     isActive
                       ? 'text-white font-bold'
-                      : 'text-slate-600 hover:text-slate-900 font-medium'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-medium'
                   }`}
                 >
                   <span className="sm:hidden">{item.mobileLabel}</span>
@@ -2900,7 +3102,7 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-3 sm:pt-6">
         <div className="sr-only md:not-sr-only md:mb-4 md:flex md:items-center md:justify-between md:gap-2 no-print">
-          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
             {activeView === 'old-stock' && 'Stock Lama'}
             {activeView === 'sales' && 'Penjualan'}
             {activeView === 'available-stock' && 'Stock Tersedia'}
@@ -2922,11 +3124,11 @@ export default function App() {
         ) : activeView === 'old-stock' ? (
           /* TAB 1: INPUT STOCK LAMA (Clean full-width card, NO Ringkasan Langsung / Ringkasan Keuangan) */
           <div className="max-w-3xl mx-auto">
-            <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm dark:shadow-black/25 p-3.5 sm:p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Package className="w-4 h-4 sm:w-5 sm:h-5 text-red-600 shrink-0" />
-                  <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                  <Package className="w-4 h-4 sm:w-5 sm:h-5 text-red-600 dark:text-red-400 shrink-0" />
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
                     Stok Awal
                   </h2>
                 </div>
@@ -2935,13 +3137,13 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setReturModalOpen(true)}
-                    className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    className={`h-9 sm:h-8 px-2.5 rounded-xl sm:rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                       hasAnyReturStock(returStock)
-                        ? 'border-red-200 bg-red-50 hover:bg-red-100 text-red-700'
-                        : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                        ? 'border-red-200 dark:border-red-800/70 bg-red-50 dark:bg-red-950/50 hover:bg-red-100 dark:hover:bg-red-950/70 text-red-700 dark:text-red-300'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200'
                     }`}
                   >
-                    <RotateCcw className="w-3.5 h-3.5 text-red-600" />
+                    <RotateCcw className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
                     <span>Retur</span>
                   </button>
 
@@ -2955,7 +3157,7 @@ export default function App() {
                           latestRecord.kuahPackaging,
                         )
                       }
-                      className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                      className="h-9 sm:h-8 px-2.5 rounded-xl sm:rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                     >
                       <History className="w-3.5 h-3.5" />
                       <span className="sm:hidden">
@@ -2970,7 +3172,7 @@ export default function App() {
               </div>
 
               {hasAnyReturStock(returStock) && (
-                <div className="rounded-xl border border-red-200/80 bg-red-50/70 px-3 py-2 flex items-center justify-between gap-2 text-xs text-red-800">
+                <div className="rounded-xl border border-red-200/80 dark:border-red-800/60 bg-red-50/70 dark:bg-red-950/40 px-3 py-2 flex items-center justify-between gap-2 text-xs text-red-800 dark:text-red-300">
                   <span className="font-mono-num leading-snug">
                     <strong className="font-bold">Retur tercatat:</strong>{' '}
                     {formatReturSummaryText(returStock)}
@@ -2978,36 +3180,44 @@ export default function App() {
                 </div>
               )}
 
-              <div className="divide-y divide-slate-100">
-                {CIMOL_CATEGORIES.filter((category) => category.key !== 'kuah').map((category) => (
-                  <OldStockItemRow
-                    key={category.key}
-                    category={category}
-                    oldValue={baseOldStock[category.key]}
-                    newValue={addedNewStock[category.key]}
-                    onOldChange={baseOldHandlers[category.key]}
-                    onNewChange={addedNewHandlers[category.key]}
-                    unitLabel={category.unitLabel}
-                  />
-                ))}
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {CIMOL_CATEGORIES.filter((category) => category.key !== 'kuah').map(
+                  (category, index) => (
+                    <OldStockItemRow
+                      key={category.key}
+                      category={category}
+                      oldValue={baseOldStock[category.key]}
+                      newValue={addedNewStock[category.key]}
+                      onOldChange={baseOldHandlers[category.key]}
+                      onNewChange={addedNewHandlers[category.key]}
+                      onOpenNewModal={() => setActiveStokBaruIndex(index)}
+                      unitLabel={category.unitLabel}
+                    />
+                  ),
+                )}
               </div>
 
               {/* Kemasan: Paper Bag & Paper Bowl (Kuah) */}
-              <div className="pt-3 border-t border-slate-100 space-y-1">
-                <p className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
-                  <ShoppingBag className="w-3.5 h-3.5 text-slate-500" />
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <ShoppingBag className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                   <span>Kemasan</span>
                 </p>
-                <div className="divide-y divide-slate-100">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                   <OldStockItemRow
                     category={PAPER_BAG_META}
                     oldValue={paperBagBaseOld}
                     newValue={paperBagAddedNew}
                     onOldChange={handlePaperBagBaseOldChange}
                     onNewChange={handlePaperBagAddedNewChange}
+                    onOpenNewModal={() =>
+                      setActiveStokBaruIndex(
+                        CIMOL_CATEGORIES.filter((category) => category.key !== 'kuah').length,
+                      )
+                    }
                     unitLabel="pcs"
                   />
-                  {KUAH_PACKAGING_ITEMS.map((item) => (
+                  {KUAH_PACKAGING_ITEMS.map((item, kuahIdx) => (
                     <OldStockItemRow
                       key={item.key}
                       category={item}
@@ -3015,6 +3225,13 @@ export default function App() {
                       newValue={kuahPackagingAddedNew[item.key]}
                       onOldChange={kuahBaseHandlers[item.key]}
                       onNewChange={kuahAddedHandlers[item.key]}
+                      onOpenNewModal={() =>
+                        setActiveStokBaruIndex(
+                          CIMOL_CATEGORIES.filter((category) => category.key !== 'kuah').length +
+                            1 +
+                            kuahIdx,
+                        )
+                      }
                       unitLabel={item.unitLabel ?? 'pcs'}
                     />
                   ))}
@@ -3022,22 +3239,22 @@ export default function App() {
               </div>
 
               {/* Clean Bottom Totals: Cimol | Frozen (left) & Bag | Bowl (right) */}
-              <div className="hidden lg:block pt-3 border-t border-slate-100 space-y-3">
-                <div className="flex items-center justify-between gap-4 text-xs sm:text-sm font-mono-num text-slate-700">
+              <div className="hidden lg:block pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-4 text-xs sm:text-sm font-mono-num text-slate-700 dark:text-slate-300">
                   <span>
-                    <span className="text-slate-500 font-sans font-semibold mr-1.5">Stok Lama:</span>
-                    <strong className="font-extrabold text-slate-900">
+                    <span className="text-slate-500 dark:text-slate-400 font-sans font-semibold mr-1.5">Stok Lama:</span>
+                    <strong className="font-extrabold text-slate-900 dark:text-slate-100">
                       Cimol: {sumCimolVariantStock(oldStock)}
                     </strong>
                     {' | '}
-                    <strong className="font-extrabold text-slate-900">
+                    <strong className="font-extrabold text-slate-900 dark:text-slate-100">
                       Frozen: {oldStock.frozen}
                     </strong>
                   </span>
                   <span>
-                    <strong className="font-extrabold text-slate-900">Bag: {paperBagOld}</strong>
+                    <strong className="font-extrabold text-slate-900 dark:text-slate-100">Bag: {paperBagOld}</strong>
                     {' | '}
-                    <strong className="font-extrabold text-slate-900">
+                    <strong className="font-extrabold text-slate-900 dark:text-slate-100">
                       Bowl: {kuahPackaging.paperBowl.old}
                     </strong>
                   </span>
@@ -3067,7 +3284,7 @@ export default function App() {
                     <div
                       role="status"
                       aria-live="polite"
-                      className="rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950"
+                      className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/90 dark:bg-amber-950/45 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 dark:text-amber-200"
                     >
                       <span className="font-medium leading-snug">
                         Hasil OCR baru diterapkan (Draft sesi diperbarui). Salah struk?
@@ -3084,7 +3301,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setLastOcrUndoSnapshot(null)}
-                          className="h-7 px-2 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-[11px] font-semibold cursor-pointer"
+                          className="h-7 px-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-900 dark:text-amber-200 text-[11px] font-semibold cursor-pointer"
                         >
                           Tutup
                         </button>
@@ -3241,27 +3458,27 @@ export default function App() {
                     );
                   })()}
 
-                  <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                  <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm dark:shadow-black/25 p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
                       <div>
-                        <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                        <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
                           Jumlah Penjualan Sekarang
                         </h2>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
                           Ketuk baris menu untuk ubah Besar / Kecil atau varian
                         </p>
                       </div>
                       <div className="text-right tabular-nums">
-                        <span className="text-sm font-extrabold font-mono-num text-slate-900">
+                        <span className="text-sm font-extrabold font-mono-num text-slate-900 dark:text-slate-100">
                           {salesRecon.totalCimolStock} stok
                         </span>
-                        <span className="block text-[11px] font-mono-num text-slate-500">
+                        <span className="block text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
                           {salesRecon.totalCimolPortions} porsi · Sisa {sumCimolVariantStock(effectiveAvailableStock)}
                         </span>
                       </div>
                     </div>
 
-                    <div className="divide-y divide-slate-100">
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                       {CIMOL_CATEGORIES.filter((cat) => !isFlatUnitCategory(cat.key)).map((category) => {
                         if (category.key === 'kuah') {
                           return (
@@ -3305,12 +3522,12 @@ export default function App() {
                     </div>
 
                     {/* Produk Tambahan & Kemasan */}
-                    <div className="pt-3 border-t border-slate-100 space-y-1">
-                      <p className="text-xs font-semibold text-slate-500 flex items-center gap-1.5 pb-1">
-                        <Package className="w-3.5 h-3.5 text-slate-500" />
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                      <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5 pb-1">
+                        <Package className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                         <span>Produk Tambahan &amp; Kemasan</span>
                       </p>
-                      <div className="divide-y divide-slate-100">
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                         {CIMOL_CATEGORIES.filter((cat) => isFlatUnitCategory(cat.key)).map(
                           (category) => (
                           <SalesSizeInputRow
@@ -3344,46 +3561,46 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="hidden lg:block pt-3 border-t border-slate-100 space-y-3">
+                    <div className="hidden lg:block pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
                       <div className="space-y-1.5 text-xs sm:text-sm font-mono-num">
-                        <div className="flex items-center justify-between gap-4 text-slate-700">
+                        <div className="flex items-center justify-between gap-4 text-slate-700 dark:text-slate-300">
                           <span>
-                            <span className="text-red-700 font-sans font-bold mr-1.5">Pakai:</span>
-                            <strong className="font-extrabold text-slate-900">
+                            <span className="text-red-700 dark:text-red-400 font-sans font-bold mr-1.5">Pakai:</span>
+                            <strong className="font-extrabold text-slate-900 dark:text-slate-100">
                               Cimol: {salesRecon.totalCimolStock} stok ({salesRecon.totalCimolPortions} porsi)
                             </strong>
                             {' | '}
-                            <strong className="font-extrabold text-slate-900">
+                            <strong className="font-extrabold text-slate-900 dark:text-slate-100">
                               Frozen: {sales.frozen}
                             </strong>
                           </span>
                           <span>
-                            <strong className="font-extrabold text-slate-900">
+                            <strong className="font-extrabold text-slate-900 dark:text-slate-100">
                               Bag: {effectivePaperBagUsed}
                             </strong>
                             {' | '}
-                            <strong className="font-extrabold text-slate-900">
+                            <strong className="font-extrabold text-slate-900 dark:text-slate-100">
                               Bowl: {kuahPackaging.paperBowl.used}
                             </strong>
                           </span>
                         </div>
-                        <div className="flex items-center justify-between gap-4 text-xs text-slate-500">
+                        <div className="flex items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
                           <span>
-                            <span className="text-emerald-700 font-sans font-semibold mr-1.5">Sisa:</span>
-                            <strong className="font-bold text-slate-700">
+                            <span className="text-emerald-700 dark:text-emerald-400 font-sans font-semibold mr-1.5">Sisa:</span>
+                            <strong className="font-bold text-slate-700 dark:text-slate-200">
                               Cimol: {sumCimolVariantStock(effectiveAvailableStock)}
                             </strong>
                             {' | '}
-                            <strong className="font-bold text-slate-700">
+                            <strong className="font-bold text-slate-700 dark:text-slate-200">
                               Frozen: {effectiveAvailableStock.frozen}
                             </strong>
                           </span>
                           <span>
-                            <strong className="font-bold text-slate-700">
+                            <strong className="font-bold text-slate-700 dark:text-slate-200">
                               Bag: {effectivePaperBagAvailable}
                             </strong>
                             {' | '}
-                            <strong className="font-bold text-slate-700">
+                            <strong className="font-bold text-slate-700 dark:text-slate-200">
                               Bowl: {kuahPackaging.paperBowl.available}
                             </strong>
                           </span>
@@ -3394,7 +3611,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setActiveView('old-stock')}
-                          className="h-10 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+                          className="h-10 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <ArrowLeft className="w-3.5 h-3.5" />
                           <span>Kembali ke Stock Lama</span>
@@ -3417,31 +3634,46 @@ export default function App() {
               {/* TAB 3: STOCK TERSEDIA */}
               {activeView === 'available-stock' && (
                 <>
-                  <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-5 space-y-3">
-                    {/* Header with Hitung Ulang */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-                      <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                  <section
+                    ref={availableStockSectionRef}
+                    className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm dark:shadow-black/25 p-3.5 sm:p-5 space-y-3"
+                  >
+                    {/* Header with Ke Selisih & Hitung Ulang */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+                      <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
                         Stock Tersedia Sekarang
                       </h2>
 
-                      <button
-                        type="button"
-                        onClick={handleFillExpectedAvailable}
-                        className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Hitung Ulang (Lama − Jual)</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {availableMismatchCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleJumpToNextMismatch}
+                            className="h-10 sm:h-9 px-3 rounded-lg border border-red-200 dark:border-red-800/70 bg-red-50 dark:bg-red-950/50 hover:bg-red-100 dark:hover:bg-red-950/70 active:scale-[0.98] text-xs font-bold text-red-700 dark:text-red-300 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap tabular-nums transition-all"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5 shrink-0" />
+                            <span>Ke Selisih ({availableMismatchCount})</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleFillExpectedAvailable}
+                          className="h-10 sm:h-9 px-3 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700/80 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Hitung Ulang (Lama − Jual)</span>
+                        </button>
+                      </div>
                     </div>
 
                     {autofillNotice && (
-                      <div className="rounded-xl bg-emerald-50 px-3 py-2 flex items-center gap-2 text-xs font-medium text-emerald-800">
-                        <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/45 border border-transparent dark:border-emerald-800/60 px-3 py-2 flex items-center gap-2 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                        <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         <span>{autofillNotice}</span>
                       </div>
                     )}
 
-                    <div className="divide-y divide-slate-100">
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                       {CIMOL_CATEGORIES.filter((category) => category.key !== 'kuah').map((category) => {
                         const oldVal = oldStock[category.key];
                         const soldVal = sales[category.key];
@@ -3487,11 +3719,11 @@ export default function App() {
 
                       {/* Kemasan: Paper Bag & Paper Bowl (Kuah) */}
                       <div className="pt-3 space-y-1">
-                        <p className="text-xs font-semibold text-slate-500 flex items-center gap-1.5 pb-1">
-                          <ShoppingBag className="w-3.5 h-3.5 text-slate-500" />
+                        <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5 pb-1">
+                          <ShoppingBag className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                           <span>Kemasan</span>
                         </p>
-                        <div className="divide-y divide-slate-100">
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                           {/* Kemasan: Paper Bag Available */}
                           {(() => {
                             const pbExpected = paperBagOld - effectivePaperBagUsed;
@@ -3541,46 +3773,46 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="hidden lg:block pt-3 border-t border-slate-100 space-y-3">
+                    <div className="hidden lg:block pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
                       <div className="space-y-1.5 text-xs sm:text-sm font-mono-num">
-                        <div className="flex items-center justify-between gap-4 text-slate-700">
+                        <div className="flex items-center justify-between gap-4 text-slate-700 dark:text-slate-300">
                           <span>
-                            <span className="text-emerald-700 font-sans font-bold mr-1.5">Sisa:</span>
-                            <strong className="font-extrabold text-slate-900">
+                            <span className="text-emerald-700 dark:text-emerald-400 font-sans font-bold mr-1.5">Sisa:</span>
+                            <strong className="font-extrabold text-slate-900 dark:text-slate-100">
                               Cimol: {sumCimolVariantStock(effectiveAvailableStock)}
                             </strong>
                             {' | '}
-                            <strong className="font-extrabold text-slate-900">
+                            <strong className="font-extrabold text-slate-900 dark:text-slate-100">
                               Frozen: {effectiveAvailableStock.frozen}
                             </strong>
                           </span>
                           <span>
-                            <strong className="font-extrabold text-slate-900">
+                            <strong className="font-extrabold text-slate-900 dark:text-slate-100">
                               Bag: {effectivePaperBagAvailable}
                             </strong>
                             {' | '}
-                            <strong className="font-extrabold text-slate-900">
+                            <strong className="font-extrabold text-slate-900 dark:text-slate-100">
                               Bowl: {kuahPackaging.paperBowl.available}
                             </strong>
                           </span>
                         </div>
-                        <div className="flex items-center justify-between gap-4 text-xs text-slate-500">
+                        <div className="flex items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
                           <span>
-                            <span className="text-red-700 font-sans font-semibold mr-1.5">Pakai:</span>
-                            <strong className="font-bold text-slate-700">
+                            <span className="text-red-700 dark:text-red-400 font-sans font-semibold mr-1.5">Pakai:</span>
+                            <strong className="font-bold text-slate-700 dark:text-slate-200">
                               Cimol: {sumCimolVariantStock(sales)}
                             </strong>
                             {' | '}
-                            <strong className="font-bold text-slate-700">
+                            <strong className="font-bold text-slate-700 dark:text-slate-200">
                               Frozen: {sales.frozen}
                             </strong>
                           </span>
                           <span>
-                            <strong className="font-bold text-slate-700">
+                            <strong className="font-bold text-slate-700 dark:text-slate-200">
                               Bag: {effectivePaperBagUsed}
                             </strong>
                             {' | '}
-                            <strong className="font-bold text-slate-700">
+                            <strong className="font-bold text-slate-700 dark:text-slate-200">
                               Bowl: {kuahPackaging.paperBowl.used}
                             </strong>
                           </span>
@@ -3591,7 +3823,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setActiveView('sales')}
-                          className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                          className="h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                         >
                           <ArrowLeft className="w-3.5 h-3.5" />
                           <span>Kembali ke Penjualan</span>
@@ -3662,28 +3894,28 @@ export default function App() {
 
       {/* Mobile Sticky Bottom Bar (Sleek single-row summary + refined CTA buttons) */}
       {activeView !== 'history' && (
-        <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-8px_24px_-6px_rgba(15,23,42,0.08)] px-3.5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] no-print">
+        <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 shadow-[0_-8px_24px_-6px_rgba(15,23,42,0.08)] dark:shadow-[0_-10px_28px_-6px_rgba(0,0,0,0.65)] px-3.5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] no-print">
           {activeView === 'old-stock' && (
             <div className="max-w-xl mx-auto space-y-2">
               <div className="flex items-center justify-between gap-2 px-1 text-xs tabular-nums">
-                <span className="text-slate-500 truncate">
+                <span className="text-slate-500 dark:text-slate-400 truncate">
                   Stok{' '}
-                  <strong className="font-bold text-slate-900">
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">
                     {sumCimolVariantStock(oldStock)}
                   </strong>{' '}
                   Cimol
                   {oldStock.frozen > 0 && (
                     <>
-                      <span className="text-slate-300 mx-1">·</span>
-                      <strong className="font-semibold text-slate-700">{oldStock.frozen}</strong> Fz
+                      <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>
+                      <strong className="font-semibold text-slate-700 dark:text-slate-200">{oldStock.frozen}</strong> Fz
                     </>
                   )}
                 </span>
-                <span className="text-slate-500 shrink-0">
-                  Bag <strong className="font-bold text-slate-900">{paperBagOld}</strong>
-                  <span className="text-slate-300 mx-1">·</span>
+                <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                  Bag <strong className="font-bold text-slate-900 dark:text-slate-100">{paperBagOld}</strong>
+                  <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>
                   Bowl{' '}
-                  <strong className="font-bold text-slate-900">
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">
                     {kuahPackaging.paperBowl.old}
                   </strong>
                 </span>
@@ -3702,24 +3934,24 @@ export default function App() {
           {activeView === 'sales' && (
             <div className="max-w-xl mx-auto space-y-2">
               <div className="flex items-center justify-between gap-2 px-1 text-xs tabular-nums">
-                <span className="text-slate-500 truncate">
+                <span className="text-slate-500 dark:text-slate-400 truncate">
                   Terjual{' '}
-                  <strong className="font-bold text-slate-900">
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">
                     {salesRecon.totalCimolStock} stok
                   </strong>{' '}
-                  <span className="text-slate-400">({salesRecon.totalCimolPortions} porsi)</span>
+                  <span className="text-slate-400 dark:text-slate-500">({salesRecon.totalCimolPortions} porsi)</span>
                   {sales.frozen > 0 && (
                     <>
-                      <span className="text-slate-300 mx-1">·</span>
-                      <strong className="font-semibold text-slate-700">{sales.frozen}</strong> Fz
+                      <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>
+                      <strong className="font-semibold text-slate-700 dark:text-slate-200">{sales.frozen}</strong> Fz
                     </>
                   )}
                 </span>
-                <span className="text-slate-500 shrink-0">
-                  Bag <strong className="font-bold text-slate-900">{effectivePaperBagUsed}</strong>
-                  <span className="text-slate-300 mx-1">·</span>
+                <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                  Bag <strong className="font-bold text-slate-900 dark:text-slate-100">{effectivePaperBagUsed}</strong>
+                  <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>
                   Bowl{' '}
-                  <strong className="font-bold text-slate-900">
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">
                     {kuahPackaging.paperBowl.used}
                   </strong>
                 </span>
@@ -3728,7 +3960,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveView('old-stock')}
-                  className="h-11 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
+                  className="h-11 px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>Lama</span>
@@ -3748,30 +3980,30 @@ export default function App() {
           {activeView === 'available-stock' && (
             <div className="max-w-xl mx-auto space-y-2">
               <div className="flex items-center justify-between gap-2 px-1 text-xs tabular-nums">
-                <span className="text-slate-500 truncate">
+                <span className="text-slate-500 dark:text-slate-400 truncate">
                   Sisa{' '}
-                  <strong className="font-bold text-emerald-700">
+                  <strong className="font-bold text-emerald-700 dark:text-emerald-400">
                     {sumCimolVariantStock(effectiveAvailableStock)}
                   </strong>{' '}
                   Cimol
                   {effectiveAvailableStock.frozen > 0 && (
                     <>
-                      <span className="text-slate-300 mx-1">·</span>
-                      <strong className="font-semibold text-slate-700">
+                      <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>
+                      <strong className="font-semibold text-slate-700 dark:text-slate-200">
                         {effectiveAvailableStock.frozen}
                       </strong>{' '}
                       Fz
                     </>
                   )}
                 </span>
-                <span className="text-slate-500 shrink-0">
+                <span className="text-slate-500 dark:text-slate-400 shrink-0">
                   Bag{' '}
-                  <strong className="font-bold text-slate-900">
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">
                     {effectivePaperBagAvailable}
                   </strong>
-                  <span className="text-slate-300 mx-1">·</span>
+                  <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>
                   Bowl{' '}
-                  <strong className="font-bold text-slate-900">
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">
                     {kuahPackaging.paperBowl.available}
                   </strong>
                 </span>
@@ -3780,7 +4012,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveView('sales')}
-                  className="h-11 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
+                  className="h-11 px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span>Penjualan</span>
@@ -3818,7 +4050,7 @@ export default function App() {
           aria-live="polite"
           className="fixed bottom-24 lg:bottom-6 inset-x-4 z-50 flex justify-center pointer-events-none no-print"
         >
-          <div className="pointer-events-auto max-w-md w-full rounded-2xl bg-slate-900 text-white px-4 py-3 shadow-xl border border-slate-700/80 flex items-start gap-2.5 text-xs leading-relaxed">
+          <div className="pointer-events-auto max-w-md w-full rounded-2xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-3 shadow-xl border border-slate-700/80 dark:border-slate-600/80 flex items-start gap-2.5 text-xs leading-relaxed">
             <span className="w-2 h-2 rounded-full bg-amber-400 mt-1.5 shrink-0" />
             <span className="font-medium">{offlineOcrToast}</span>
           </div>
@@ -3842,6 +4074,31 @@ export default function App() {
         onClose={() => setReturModalOpen(false)}
         onApply={handleApplyRetur}
       />
+
+      {activeStokBaruIndex !== null && stokBaruItems[activeStokBaruIndex] && (
+        <StokBaruModal
+          isOpen={true}
+          category={stokBaruItems[activeStokBaruIndex].category}
+          oldValue={stokBaruItems[activeStokBaruIndex].oldValue}
+          initialNewValue={stokBaruItems[activeStokBaruIndex].newValue}
+          stepInfo={{
+            index: activeStokBaruIndex,
+            total: stokBaruItems.length,
+            nextLabel: stokBaruItems[activeStokBaruIndex + 1]?.category.name,
+          }}
+          onClose={() => setActiveStokBaruIndex(null)}
+          onConfirm={(nextVal) => {
+            stokBaruItems[activeStokBaruIndex]?.onNewChange(nextVal);
+            setActiveStokBaruIndex(null);
+          }}
+          onConfirmAndNext={(nextVal) => {
+            stokBaruItems[activeStokBaruIndex]?.onNewChange(nextVal);
+            setActiveStokBaruIndex((prev) =>
+              prev !== null && prev + 1 < stokBaruItems.length ? prev + 1 : null,
+            );
+          }}
+        />
+      )}
 
       <OcrOverwriteConfirmModal
         isOpen={Boolean(pendingOcrSync)}

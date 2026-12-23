@@ -49,6 +49,7 @@ import {
 import {scanStockOpnameImageOffline} from '../utils/stockOpnameOfflineOcr';
 import {prepareSalesOcrImage} from '../utils/salesOcrCanvas';
 import {copyTextReliable} from '../utils/clipboard';
+import {useModalBehavior} from '../hooks/useModalBehavior';
 import type {
   ActiveSessionBackupData,
   CalculationRecord,
@@ -118,14 +119,35 @@ export function HistoryView({
   const [soImagePreviewName, setSoImagePreviewName] = useState('');
   const isImportBusy = isImportingSoImage || isPreparingSoImage || isRestoringData;
 
-  const clearSoImagePreview = () => {
+  const clearSoImagePreview = useCallback(() => {
     setSelectedSoImage(null);
     setSoImagePreviewUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
     setSoImagePreviewName('');
-  };
+  }, []);
+
+  const closeImportModal = useCallback(() => {
+    if (isImportBusy) return;
+    clearSoImagePreview();
+    setImportModalOpen(false);
+  }, [clearSoImagePreview, isImportBusy]);
+
+  const {
+    keyboardInset: importKeyboardInset,
+    maxSheetHeight: importMaxSheetHeight,
+  } = useModalBehavior(importModalOpen, closeImportModal, !isImportBusy);
+
+  const {
+    keyboardInset: manualCopyKeyboardInset,
+    maxSheetHeight: manualCopyMaxSheetHeight,
+  } = useModalBehavior(Boolean(manualCopyData), () => setManualCopyData(null));
+
+  const {maxSheetHeight: deleteMaxSheetHeight} = useModalBehavior(
+    Boolean(deleteTarget),
+    () => setDeleteTarget(null),
+  );
 
   useEffect(() => {
     return () => {
@@ -433,10 +455,10 @@ export function HistoryView({
       {/* Clean Header with Import Teks Button Only */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 no-print">
         <div>
-          <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
             Riwayat Perhitungan
           </h2>
-          <p className="text-xs text-slate-500 font-mono-num">
+          <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
             {records.length} catatan tersimpan
           </p>
         </div>
@@ -448,7 +470,7 @@ export function HistoryView({
             clearSoImagePreview();
             setImportModalOpen(true);
           }}
-          className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          className="h-10 sm:h-9 px-3.5 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
         >
           <Upload className="w-3.5 h-3.5" />
           <span>Import Teks</span>
@@ -456,27 +478,27 @@ export function HistoryView({
       </div>
 
       {importToast && (
-        <div className="rounded-xl bg-emerald-50 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-emerald-800">
-          <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+        <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/60 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+          <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>{importToast}</span>
         </div>
       )}
 
       {records.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-8 text-center">
-          <div className="w-11 h-11 rounded-xl bg-slate-100 flex items-center justify-center mx-auto text-slate-500">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-8 text-center">
+          <div className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto text-slate-500 dark:text-slate-400">
             <History className="w-5 h-5" />
           </div>
-          <h3 className="text-base font-bold text-slate-900 mt-3">
+          <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 mt-3">
             Belum Ada Riwayat Perhitungan
           </h3>
-          <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
             Selesaikan perhitungan lalu simpan ke riwayat, atau pulihkan dari Import Teks.
           </p>
           <button
             type="button"
             onClick={onStartNew}
-            className="mt-4 h-10 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+            className="mt-4 h-11 sm:h-10 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
           >
             Mulai Hitung Sekarang
           </button>
@@ -497,26 +519,26 @@ export function HistoryView({
             return (
               <div
                 key={rec.id}
-                className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-4 space-y-3"
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-3.5 sm:p-4 space-y-3"
               >
                 {/* Collapsed Header */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
                       {rec.outletName?.trim() ? `${rec.label} · ${rec.outletName}` : rec.label}
                     </h3>
-                    <p className="text-xs font-mono-num text-slate-500 mt-0.5">
+                    <p className="text-xs font-mono-num text-slate-500 dark:text-slate-400 mt-0.5">
                       {soDateDisplay}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {varianceItems.length === 0 ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs font-bold shrink-0">
                         ✓ Pas (0)
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-50 text-red-700 text-xs font-bold shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 text-xs font-bold shrink-0">
                         <AlertTriangle className="w-3.5 h-3.5" />
                         <span>Selisih</span>
                       </span>
@@ -531,7 +553,7 @@ export function HistoryView({
                         })
                       }
                       aria-label={`Hapus catatan tanggal ${soDateDisplay}`}
-                      className="h-8 w-8 rounded-lg bg-red-50 hover:bg-red-100 text-red-500 hover:text-red-600 inline-flex items-center justify-center cursor-pointer transition-colors no-print"
+                      className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg bg-red-50 dark:bg-red-950/50 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-500 dark:text-red-400 hover:text-red-600 dark:hover:text-red-300 inline-flex items-center justify-center cursor-pointer transition-colors no-print"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -540,27 +562,33 @@ export function HistoryView({
 
                 {/* 2 Highlighted Metrics: Omset Bersih & Cash */}
                 <div className="grid grid-cols-2 gap-2.5">
-                  <div className="rounded-xl bg-slate-50 px-3 py-2.5">
-                    <span className="text-xs text-slate-500 block">Omset Bersih</span>
-                    <span className="text-sm sm:text-base font-extrabold text-slate-900 font-mono-num">
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/75 px-3 py-2.5">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 block">Omset Bersih</span>
+                    <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 font-mono-num">
                       {formatRupiah(metrics.netOmset)}
                     </span>
                   </div>
                   <div
                     className={`rounded-xl px-3 py-2.5 ${
-                      metrics.expectedCash < 0 ? 'bg-red-50' : 'bg-emerald-50'
+                      metrics.expectedCash < 0
+                        ? 'bg-red-50 dark:bg-red-950/45'
+                        : 'bg-emerald-50 dark:bg-emerald-950/45'
                     }`}
                   >
                     <span
                       className={`text-xs block ${
-                        metrics.expectedCash < 0 ? 'text-red-800' : 'text-emerald-800'
+                        metrics.expectedCash < 0
+                          ? 'text-red-800 dark:text-red-300'
+                          : 'text-emerald-800 dark:text-emerald-300'
                       }`}
                     >
                       Cash
                     </span>
                     <span
                       className={`text-sm sm:text-base font-extrabold font-mono-num ${
-                        metrics.expectedCash < 0 ? 'text-red-700' : 'text-emerald-700'
+                        metrics.expectedCash < 0
+                          ? 'text-red-700 dark:text-red-400'
+                          : 'text-emerald-700 dark:text-emerald-400'
                       }`}
                     >
                       {formatRupiah(metrics.expectedCash)}
@@ -569,7 +597,7 @@ export function HistoryView({
                 </div>
 
                 {hasAnyReturStock(rec.returStock) && (
-                  <div className="rounded-xl bg-red-50/80 border border-red-200/70 px-3 py-2 text-xs font-mono-num text-red-800">
+                  <div className="rounded-xl bg-red-50/80 dark:bg-red-950/40 border border-red-200/70 dark:border-red-800/60 px-3 py-2 text-xs font-mono-num text-red-800 dark:text-red-300">
                     <strong className="font-bold">Retur:</strong>{' '}
                     {formatReturSummaryText(rec.returStock)}
                   </div>
@@ -581,9 +609,9 @@ export function HistoryView({
                     <button
                       type="button"
                       onClick={() => onLoadFullSession(rec)}
-                      className="h-8 sm:h-9 px-1.5 sm:px-2 rounded-lg border border-slate-200/80 bg-slate-50 hover:bg-slate-100 text-[10px] sm:text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                      className="h-9 px-1.5 sm:px-2 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 text-[10px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
                     >
-                      <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
+                      <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                       <span className="truncate">Muat Sesi Ini</span>
                     </button>
 
@@ -596,9 +624,9 @@ export function HistoryView({
                           rec.kuahPackaging,
                         )
                       }
-                      className="h-8 sm:h-9 px-1.5 sm:px-2 rounded-lg border border-slate-200/80 bg-slate-50 hover:bg-slate-100 text-[10px] sm:text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                      className="h-9 px-1.5 sm:px-2 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 text-[10px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
                     >
-                      <ArrowUpRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
+                      <ArrowUpRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                       <span className="truncate">Pakai Sisa Stok</span>
                     </button>
 
@@ -607,16 +635,16 @@ export function HistoryView({
                       onClick={() => {
                         void handleCopyRecord(rec);
                       }}
-                      className={`h-8 sm:h-9 px-1.5 sm:px-2 rounded-lg border text-[10px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0 ${
+                      className={`h-9 px-1.5 sm:px-2 rounded-lg border text-[10px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0 ${
                         copiedId === rec.id
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                          : 'border-slate-200/80 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                          ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/45 text-emerald-700 dark:text-emerald-300'
+                          : 'border-slate-200/80 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
                       }`}
                     >
                       {copiedId === rec.id ? (
-                        <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600 shrink-0" />
+                        <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                       ) : (
-                        <Copy className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
+                        <Copy className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                       )}
                       <span className="truncate">
                         {copiedId === rec.id ? 'Tersalin!' : 'Salin Backup'}
@@ -628,16 +656,16 @@ export function HistoryView({
                     <button
                       type="button"
                       onClick={() => onOpenStockOpname(rec.id)}
-                      className="h-8 sm:h-9 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] sm:text-xs font-bold text-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                      className="h-10 sm:h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
                     >
-                      <Printer className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                      <Printer className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
                       <span className="truncate">Stock Opname / JPG</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => toggleExpanded(rec.id)}
-                      className="h-8 sm:h-9 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                      className="h-10 sm:h-9 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
                     >
                       <Eye className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">{isExpanded ? 'Tutup' : 'Detail'}</span>
@@ -647,10 +675,10 @@ export function HistoryView({
 
                 {/* Expanded Detail */}
                 {isExpanded && (
-                  <div className="pt-3 border-t border-slate-100 space-y-3">
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
                     {/* Uniform Ringkasan Keuangan Layout */}
                     <div className="space-y-2">
-                      <div className="p-2.5 rounded-xl bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white flex items-center justify-between gap-2">
+                      <div className="p-2.5 rounded-xl bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 dark:from-slate-800 dark:via-slate-800/95 dark:to-slate-900 dark:border dark:border-slate-700/80 text-white flex items-center justify-between gap-2">
                         <div>
                           <span className="text-[10px] text-slate-300 block">
                             Omset Bersih
@@ -667,53 +695,53 @@ export function HistoryView({
                       </div>
 
                       <div className="grid grid-cols-2 gap-3 text-xs items-stretch">
-                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 flex flex-col justify-between gap-1.5 min-w-0">
+                        <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200/60 dark:border-slate-700/70 flex flex-col justify-between gap-1.5 min-w-0">
                           <div>
-                            <span className="text-[10px] text-slate-500 block">QR BCA</span>
-                            <span className="font-bold font-mono-num text-slate-900 block mt-0.5">
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 block">QR BCA</span>
+                            <span className="font-bold font-mono-num text-slate-900 dark:text-slate-100 block mt-0.5">
                               {formatRupiah(metrics.qrBca)}
                             </span>
                           </div>
                           {metrics.hasQrDiff ? (
-                            <span className="pt-1.5 border-t border-slate-200/70 block text-[10px] font-mono-num text-orange-700 leading-snug">
+                            <span className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70 block text-[10px] font-mono-num text-orange-700 dark:text-orange-300 leading-snug">
                               POS: {formatRupiah(metrics.qrBcaDretail)} • QR BCA vs POS:{' '}
                               {metrics.qrBcaDiff > 0 ? '+' : '-'}
                               {formatRupiah(Math.abs(metrics.qrBcaDiff))}
                             </span>
                           ) : metrics.qrBcaDretail > 0 ? (
-                            <span className="pt-1.5 border-t border-slate-200/70 block text-[10px] font-mono-num text-emerald-700 leading-snug">
+                            <span className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70 block text-[10px] font-mono-num text-emerald-700 dark:text-emerald-400 leading-snug">
                               ✓ Cocok dengan QR POS
                             </span>
                           ) : null}
                           {rec.paymentSummary?.qrBcaDiffNote?.trim() && (
-                            <span className="text-[10px] text-slate-600 italic leading-snug break-words">
+                            <span className="text-[10px] text-slate-600 dark:text-slate-400 italic leading-snug break-words">
                               Ket: {rec.paymentSummary.qrBcaDiffNote.trim()}
                             </span>
                           )}
                         </div>
 
-                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 flex flex-col justify-between gap-1.5 min-w-0">
+                        <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200/60 dark:border-slate-700/70 flex flex-col justify-between gap-1.5 min-w-0">
                           <div>
-                            <span className="text-[10px] text-slate-500 block">
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
                               TikTok Go
                             </span>
-                            <span className="font-bold font-mono-num text-slate-900 block mt-0.5">
+                            <span className="font-bold font-mono-num text-slate-900 dark:text-slate-100 block mt-0.5">
                               {formatRupiah(metrics.tiktokGoNet)}
                             </span>
                           </div>
                           {metrics.hasTiktokDiff ? (
-                            <span className="pt-1.5 border-t border-slate-200/70 block text-[10px] font-mono-num text-orange-700 leading-snug">
+                            <span className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70 block text-[10px] font-mono-num text-orange-700 dark:text-orange-300 leading-snug">
                               Scan TikTok: {formatRupiah(metrics.tiktokScanAmount)} (Selisih:{' '}
                               {metrics.tiktokDiff > 0 ? '+' : '-'}
                               {formatRupiah(Math.abs(metrics.tiktokDiff))})
                             </span>
                           ) : metrics.tiktokScanAmount > 0 ? (
-                            <span className="pt-1.5 border-t border-slate-200/70 block text-[10px] font-mono-num text-emerald-700 leading-snug">
+                            <span className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70 block text-[10px] font-mono-num text-emerald-700 dark:text-emerald-400 leading-snug">
                               ✓ Cocok dengan TikTok POS
                             </span>
                           ) : null}
                           {rec.paymentSummary?.tiktokGoDiffNote?.trim() && (
-                            <span className="text-[10px] text-slate-600 italic leading-snug break-words">
+                            <span className="text-[10px] text-slate-600 dark:text-slate-400 italic leading-snug break-words">
                               Ket: {rec.paymentSummary.tiktokGoDiffNote.trim()}
                             </span>
                           )}
@@ -721,32 +749,32 @@ export function HistoryView({
                       </div>
 
                       <div className="grid grid-cols-2 gap-3 text-xs items-stretch">
-                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 flex flex-col justify-between gap-1.5 min-w-0">
+                        <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200/60 dark:border-slate-700/70 flex flex-col justify-between gap-1.5 min-w-0">
                           <div>
-                            <span className="text-[10px] text-slate-500 block">GoFood</span>
-                            <span className="font-bold font-mono-num text-slate-900 block mt-0.5">
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 block">GoFood</span>
+                            <span className="font-bold font-mono-num text-slate-900 dark:text-slate-100 block mt-0.5">
                               {formatRupiah(metrics.gofood)}
                             </span>
                           </div>
                           {metrics.hasGofoodDiff ? (
-                            <span className="pt-1.5 border-t border-slate-200/70 block text-[10px] font-mono-num text-orange-700 leading-snug">
+                            <span className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70 block text-[10px] font-mono-num text-orange-700 dark:text-orange-300 leading-snug">
                               GoFood POS: {formatRupiah(metrics.posGofood)} (Selisih:{' '}
                               {metrics.gofoodDiff > 0 ? '+' : '-'}
                               {formatRupiah(Math.abs(metrics.gofoodDiff))})
                             </span>
                           ) : metrics.posGofood > 0 ? (
-                            <span className="pt-1.5 border-t border-slate-200/70 block text-[10px] font-mono-num text-emerald-700 leading-snug">
+                            <span className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70 block text-[10px] font-mono-num text-emerald-700 dark:text-emerald-400 leading-snug">
                               ✓ Cocok dengan GoFood POS
                             </span>
                           ) : null}
                         </div>
 
-                        <div className="p-2.5 rounded-xl bg-orange-50/75 border border-orange-200/70 flex flex-col justify-between gap-1.5 min-w-0">
+                        <div className="p-2.5 rounded-xl bg-orange-50/75 dark:bg-orange-950/35 border border-orange-200/70 dark:border-orange-800/60 flex flex-col justify-between gap-1.5 min-w-0">
                           <div>
-                            <span className="text-[10px] text-orange-800 font-medium block">
+                            <span className="text-[10px] text-orange-800 dark:text-orange-300 font-medium block">
                               Discount Bill
                             </span>
-                            <span className="font-bold font-mono-num text-orange-700 block mt-0.5">
+                            <span className="font-bold font-mono-num text-orange-700 dark:text-orange-400 block mt-0.5">
                               {formatRupiah(metrics.discountBill)}
                             </span>
                           </div>
@@ -757,26 +785,26 @@ export function HistoryView({
                         metrics.cashIn > 0 ||
                         Boolean(rec.paymentSummary?.cashOutNote?.trim())) && (
                         <div className="grid grid-cols-2 gap-2.5 sm:gap-3 text-[11px] items-stretch">
-                          <div className="p-2 rounded-xl bg-red-50/75 flex flex-col justify-center gap-0.5 min-w-0">
+                          <div className="p-2 rounded-xl bg-red-50/75 dark:bg-red-950/35 border border-red-200/50 dark:border-red-900/50 flex flex-col justify-center gap-0.5 min-w-0">
                             <div className="flex items-center justify-between gap-1">
-                              <span className="text-red-800 font-medium whitespace-nowrap">
+                              <span className="text-red-800 dark:text-red-300 font-medium whitespace-nowrap">
                                 Cash Out
                               </span>
-                              <span className="font-bold font-mono-num text-red-700">
+                              <span className="font-bold font-mono-num text-red-700 dark:text-red-400">
                                 {formatRupiah(metrics.cashOut)}
                               </span>
                             </div>
                             {rec.paymentSummary?.cashOutNote?.trim() && (
-                              <span className="text-[10px] text-red-700/90 leading-snug break-words">
+                              <span className="text-[10px] text-red-700/90 dark:text-red-300/90 leading-snug break-words">
                                 Ket: {rec.paymentSummary.cashOutNote.trim()}
                               </span>
                             )}
                           </div>
-                          <div className="p-2 rounded-xl bg-sky-50/80 flex items-center justify-between gap-1 min-w-0">
-                            <span className="text-sky-800 font-medium whitespace-nowrap">
+                          <div className="p-2 rounded-xl bg-sky-50/80 dark:bg-sky-950/35 border border-sky-200/50 dark:border-sky-900/50 flex items-center justify-between gap-1 min-w-0">
+                            <span className="text-sky-800 dark:text-sky-300 font-medium whitespace-nowrap">
                               Cash In
                             </span>
-                            <span className="font-bold font-mono-num text-sky-700">
+                            <span className="font-bold font-mono-num text-sky-700 dark:text-sky-400">
                               {formatRupiah(metrics.cashIn)}
                             </span>
                           </div>
@@ -785,19 +813,25 @@ export function HistoryView({
 
                       <div
                         className={`px-2.5 py-2 rounded-xl flex items-center justify-between text-xs ${
-                          metrics.expectedCash < 0 ? 'bg-red-50' : 'bg-emerald-50'
+                          metrics.expectedCash < 0
+                            ? 'bg-red-50 dark:bg-red-950/45'
+                            : 'bg-emerald-50 dark:bg-emerald-950/45'
                         }`}
                       >
                         <span
                           className={`font-semibold ${
-                            metrics.expectedCash < 0 ? 'text-red-800' : 'text-emerald-800'
+                            metrics.expectedCash < 0
+                              ? 'text-red-800 dark:text-red-300'
+                              : 'text-emerald-800 dark:text-emerald-300'
                           }`}
                         >
                           Cash
                         </span>
                         <span
                           className={`font-extrabold font-mono-num ${
-                            metrics.expectedCash < 0 ? 'text-red-700' : 'text-emerald-700'
+                            metrics.expectedCash < 0
+                              ? 'text-red-700 dark:text-red-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
                           }`}
                         >
                           {formatRupiah(metrics.expectedCash)}
@@ -805,25 +839,25 @@ export function HistoryView({
                       </div>
 
                       {metrics.hasPrintedCash && (
-                        <div className="px-2.5 py-2 rounded-xl bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/75 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="flex items-center gap-2">
-                            <span className="font-semibold text-slate-700">
+                            <span className="font-semibold text-slate-700 dark:text-slate-300">
                               Cash Fisik / Manual
                             </span>
-                            <span className="font-bold font-mono-num text-slate-900">
+                            <span className="font-bold font-mono-num text-slate-900 dark:text-slate-100">
                               {formatRupiah(metrics.printedCash)}
                             </span>
                           </div>
                           {metrics.isCashMatch ? (
-                            <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold font-mono-num">
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold font-mono-num">
                               ✓ Pas dengan Omset Bersih ({formatRupiah(metrics.netOmset)})
                             </span>
                           ) : (
                             <span
                               className={`px-2 py-0.5 rounded-md text-[10px] font-bold font-mono-num ${
                                 metrics.cashDiff < 0
-                                  ? 'bg-red-100 text-red-800'
-                                  : 'bg-orange-100 text-orange-800'
+                                  ? 'bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300'
+                                  : 'bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300'
                               }`}
                             >
                               Selisih Omset Bersih: {metrics.cashDiff > 0 ? '+' : '-'}
@@ -837,7 +871,7 @@ export function HistoryView({
                     {/* Single Compact 5-column Table */}
                     <table className="w-full table-fixed text-[11px] sm:text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 text-slate-500">
+                        <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400">
                           <th className="py-1.5 text-left font-semibold">Item</th>
                           <th className="py-1.5 w-10 text-right font-semibold">Lama</th>
                           <th className="py-1.5 w-10 text-right font-semibold">Baru</th>
@@ -845,7 +879,7 @@ export function HistoryView({
                           <th className="py-1.5 w-10 text-right font-semibold">Sisa</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                         {CIMOL_CATEGORIES.filter((cat) => cat.key !== 'kuah').map((cat) => {
                           const totalOld = rec.oldStock[cat.key] ?? 0;
                           const added = rec.addedNewStock?.[cat.key] ?? 0;
@@ -855,19 +889,19 @@ export function HistoryView({
                           const avail = rec.availableStock[cat.key] ?? 0;
                           return (
                             <tr key={cat.key}>
-                              <td className="py-1.5 pr-1 font-medium text-slate-800 leading-tight">
+                              <td className="py-1.5 pr-1 font-medium text-slate-800 dark:text-slate-200 leading-tight">
                                 <span>{cat.name}</span>
                               </td>
-                              <td className="py-1.5 w-10 text-right font-mono-num text-slate-600">
+                              <td className="py-1.5 w-10 text-right font-mono-num text-slate-600 dark:text-slate-400">
                                 {base}
                               </td>
-                              <td className="py-1.5 w-10 text-right font-mono-num text-emerald-700">
+                              <td className="py-1.5 w-10 text-right font-mono-num text-emerald-700 dark:text-emerald-400">
                                 {added > 0 ? `+${added}` : 0}
                               </td>
-                              <td className="py-1.5 w-10 text-right font-mono-num text-slate-900 font-semibold">
+                              <td className="py-1.5 w-10 text-right font-mono-num text-slate-900 dark:text-slate-100 font-semibold">
                                 {sold}
                               </td>
-                              <td className="py-1.5 w-10 text-right font-mono-num font-bold text-slate-900">
+                              <td className="py-1.5 w-10 text-right font-mono-num font-bold text-slate-900 dark:text-slate-100">
                                 {avail}
                               </td>
                             </tr>
@@ -875,23 +909,23 @@ export function HistoryView({
                         })}
 
                         {rec.paperBag && (
-                          <tr className="bg-slate-50 font-semibold">
-                            <td className="py-1.5 pl-1.5 pr-1 text-slate-800 rounded-l-md">
+                          <tr className="bg-slate-50 dark:bg-slate-800/75 font-semibold">
+                            <td className="py-1.5 pl-1.5 pr-1 text-slate-800 dark:text-slate-200 rounded-l-md">
                               Paper Bag
                             </td>
-                            <td className="py-1.5 w-10 text-right font-mono-num text-slate-600">
+                            <td className="py-1.5 w-10 text-right font-mono-num text-slate-600 dark:text-slate-400">
                               {rec.paperBag.baseOld ??
                                 Math.max(0, rec.paperBag.old - (rec.paperBag.addedNew ?? 0))}
                             </td>
-                            <td className="py-1.5 w-10 text-right font-mono-num text-emerald-700">
+                            <td className="py-1.5 w-10 text-right font-mono-num text-emerald-700 dark:text-emerald-400">
                               {(rec.paperBag.addedNew ?? 0) > 0
                                 ? `+${rec.paperBag.addedNew}`
                                 : 0}
                             </td>
-                            <td className="py-1.5 w-10 text-right font-mono-num text-slate-900">
+                            <td className="py-1.5 w-10 text-right font-mono-num text-slate-900 dark:text-slate-100">
                               {rec.paperBag.used}
                             </td>
-                            <td className="py-1.5 w-10 pr-1.5 text-right font-mono-num text-slate-900 font-bold rounded-r-md">
+                            <td className="py-1.5 w-10 pr-1.5 text-right font-mono-num text-slate-900 dark:text-slate-100 font-bold rounded-r-md">
                               {rec.paperBag.available}
                             </td>
                           </tr>
@@ -903,25 +937,25 @@ export function HistoryView({
                             const added = kp.addedNew ?? 0;
                             const base = kp.baseOld ?? Math.max(0, kp.old - added);
                             return (
-                              <tr key={kpMeta.key} className="bg-slate-50/70">
-                                <td className="py-1.5 pl-1.5 pr-1 text-slate-700">
+                              <tr key={kpMeta.key} className="bg-slate-50/70 dark:bg-slate-800/45">
+                                <td className="py-1.5 pl-1.5 pr-1 text-slate-700 dark:text-slate-200">
                                   <span>{kpMeta.name}</span>
                                   {kpMeta.key === 'paperBowl' && kuahSummary && (
-                                    <span className="block text-[10px] font-normal text-slate-500 font-mono-num">
+                                    <span className="block text-[10px] font-normal text-slate-500 dark:text-slate-400 font-mono-num">
                                       {kuahSummary}
                                     </span>
                                   )}
                                 </td>
-                                <td className="py-1.5 w-10 text-right font-mono-num text-slate-600">
+                                <td className="py-1.5 w-10 text-right font-mono-num text-slate-600 dark:text-slate-400">
                                   {base}
                                 </td>
-                                <td className="py-1.5 w-10 text-right font-mono-num text-emerald-700">
+                                <td className="py-1.5 w-10 text-right font-mono-num text-emerald-700 dark:text-emerald-400">
                                   {added > 0 ? `+${added}` : 0}
                                 </td>
-                                <td className="py-1.5 w-10 text-right font-mono-num text-slate-900 font-semibold">
+                                <td className="py-1.5 w-10 text-right font-mono-num text-slate-900 dark:text-slate-100 font-semibold">
                                   {kp.used}
                                 </td>
-                                <td className="py-1.5 w-10 pr-1.5 text-right font-mono-num text-slate-900 font-bold">
+                                <td className="py-1.5 w-10 pr-1.5 text-right font-mono-num text-slate-900 dark:text-slate-100 font-bold">
                                   {kp.available}
                                 </td>
                               </tr>
@@ -932,7 +966,7 @@ export function HistoryView({
 
                     {/* 1-line Mix footnote below packaging */}
                     {hasAnyMixSales(rec.mixSales) && rec.mixSales && (
-                      <p className="text-[11px] font-mono-num text-slate-600 leading-snug">
+                      <p className="text-[11px] font-mono-num text-slate-600 dark:text-slate-400 leading-snug">
                         Mix Terjual: <strong>{calcMixPortions(rec.mixSales)} porsi</strong> (
                         {calcMixUnits(rec.mixSales)} stok) —{' '}
                         {formatMixVariantsSummary(rec.mixSales)}
@@ -941,15 +975,15 @@ export function HistoryView({
 
                     {/* Keterangan Retur */}
                     {hasAnyReturStock(rec.returStock) && (
-                      <div className="rounded-xl border border-red-200/70 bg-red-50/60 p-2.5 space-y-1.5">
-                        <span className="text-[11px] font-bold text-red-800 block">
+                      <div className="rounded-xl border border-red-200/70 dark:border-red-800/60 bg-red-50/60 dark:bg-red-950/35 p-2.5 space-y-1.5">
+                        <span className="text-[11px] font-bold text-red-800 dark:text-red-300 block">
                           Keterangan Retur (Potong Stock Lama)
                         </span>
                         <div className="flex flex-wrap gap-1.5">
                           {getReturSummaryItems(rec.returStock).map((it) => (
                             <span
                               key={it.key}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-red-200/80 text-[11px] font-mono-num font-semibold text-red-700"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-red-200/80 dark:border-red-800/60 text-[11px] font-mono-num font-semibold text-red-700 dark:text-red-300"
                             >
                               <span>{it.name}:</span>
                               <span>{it.value}</span>
@@ -965,7 +999,7 @@ export function HistoryView({
                         <button
                           type="button"
                           onClick={() => toggleRawText(rec.id)}
-                          className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+                          className="h-9 sm:h-8 px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                         >
                           <FileText className="w-3.5 h-3.5" />
                           <span>Lihat Teks Struk</span>
@@ -979,7 +1013,7 @@ export function HistoryView({
                     )}
 
                     {isRawOpen && rec.ocrText?.trim() && (
-                      <pre className="rounded-xl bg-slate-50 p-3 text-[11px] font-mono-num text-slate-700 whitespace-pre-wrap max-h-48 overflow-y-auto">
+                      <pre className="rounded-xl bg-slate-50 dark:bg-slate-950/75 border border-slate-200/70 dark:border-slate-800 p-3 text-[11px] font-mono-num text-slate-700 dark:text-slate-300 whitespace-pre-wrap max-h-48 overflow-y-auto">
                         {rec.ocrText.trim()}
                       </pre>
                     )}
@@ -994,148 +1028,154 @@ export function HistoryView({
       {/* Import Teks / Gambar SO Modal */}
       {importModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4"
+          style={importKeyboardInset > 0 ? {paddingBottom: importKeyboardInset} : undefined}
           role="dialog"
           aria-modal="true"
           aria-labelledby="modal-import-txt-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              closeImportModal();
+            }
+          }}
         >
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl p-4 sm:p-5 space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
+          <div
+            style={importMaxSheetHeight ? {maxHeight: importMaxSheetHeight} : undefined}
+            className="w-full sm:max-w-md max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xl overflow-hidden animate-sheet-up sm:animate-pop-in"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 shrink-0" />
+
+            <div className="px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
               <h3
                 id="modal-import-txt-title"
-                className="text-base font-bold text-slate-900"
+                className="text-base font-bold text-slate-900 dark:text-slate-100"
               >
                 Import Riwayat (.txt / Gambar SO)
               </h3>
               <button
                 type="button"
                 disabled={isImportBusy}
-                onClick={() => {
-                  if (isImportBusy) return;
-                  clearSoImagePreview();
-                  setImportModalOpen(false);
-                }}
-                className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={closeImportModal}
+                aria-label="Tutup modal import"
+                className="w-10 h-10 sm:w-8 sm:h-8 rounded-xl sm:rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <input
-              ref={importFileInputRef}
-              type="file"
-              accept=".txt,text/plain"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void handleImportFileSelect(f);
-                e.target.value = '';
-              }}
-            />
-
-            <input
-              ref={importSoImageInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void handleImportSoImageSelect(f);
-                e.target.value = '';
-              }}
-            />
-
-            {/* Flow 1: Import Gambar Laporan Stock Opname */}
-            <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5">
-              <button
-                type="button"
-                disabled={isImportBusy}
-                onClick={() => {
-                  if (isImportBusy || importActionLockRef.current) return;
-                  importSoImageInputRef.current?.click();
+            <div className="p-4 overflow-y-auto overscroll-contain flex-1 space-y-3.5">
+              <input
+                ref={importFileInputRef}
+                type="file"
+                accept=".txt,text/plain"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleImportFileSelect(f);
+                  e.target.value = '';
                 }}
-                className="w-full h-10 rounded-xl border border-dashed border-red-300 bg-red-50/70 hover:bg-red-50 text-xs sm:text-sm font-semibold text-red-700 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-              >
-                <ImagePlus className="w-4 h-4 text-red-600" />
-                <span>
-                  {isPreparingSoImage
-                    ? 'Menyiapkan Gambar...'
-                    : 'Impor Gambar Laporan Stock Opname'}
-                </span>
-              </button>
+              />
 
-              {soImagePreviewUrl && (
-                <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-white p-2">
-                  <img
-                    src={soImagePreviewUrl}
-                    alt="Preview Gambar Stock Opname"
-                    className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[11px] font-semibold text-slate-800 truncate">
-                      {soImagePreviewName}
-                    </p>
-                    <p className="text-[11px] text-slate-600 mt-0.5 flex items-center gap-1.5">
-                      <span>Gambar SO siap diproses saat Pulihkan Data ditekan.</span>
-                    </p>
+              <input
+                ref={importSoImageInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleImportSoImageSelect(f);
+                  e.target.value = '';
+                }}
+              />
+
+              {/* Flow 1: Import Gambar Laporan Stock Opname */}
+              <div className="space-y-2 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/60 p-2.5">
+                <button
+                  type="button"
+                  disabled={isImportBusy}
+                  onClick={() => {
+                    if (isImportBusy || importActionLockRef.current) return;
+                    importSoImageInputRef.current?.click();
+                  }}
+                  className="w-full min-h-[44px] sm:h-10 rounded-xl border border-dashed border-red-300 dark:border-red-800/70 bg-red-50/70 dark:bg-red-950/40 hover:bg-red-50 dark:hover:bg-red-950/60 text-xs sm:text-sm font-semibold text-red-700 dark:text-red-300 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                >
+                  <ImagePlus className="w-4 h-4 text-red-600 dark:text-red-400" />
+                  <span>
+                    {isPreparingSoImage
+                      ? 'Menyiapkan Gambar...'
+                      : 'Impor Gambar Laporan Stock Opname'}
+                  </span>
+                </button>
+
+                {soImagePreviewUrl && (
+                  <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2">
+                    <img
+                      src={soImagePreviewUrl}
+                      alt="Preview Gambar Stock Opname"
+                      className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                        {soImagePreviewName}
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 flex items-center gap-1.5">
+                        <span>Gambar SO siap diproses saat Pulihkan Data ditekan.</span>
+                      </p>
+                    </div>
                   </div>
+                )}
+              </div>
+
+              {/* Flow 2: Import Teks Backup (.txt / [BACKUP_DATA]) */}
+              <div className="space-y-2.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  disabled={isImportBusy}
+                  onClick={() => {
+                    if (isImportBusy || importActionLockRef.current) return;
+                    importFileInputRef.current?.click();
+                  }}
+                  className="w-full min-h-[44px] sm:h-10 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  <Upload className="w-4 h-4 text-red-600 dark:text-red-400" />
+                  <span>Pilih File Backup (.txt)</span>
+                </button>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="import-paste-textarea"
+                    className="text-xs font-semibold text-slate-600 dark:text-slate-400 block"
+                  >
+                    Atau tempel teks laporan penuh, baris [BACKUP_DATA]: ..., atau kode 1 baris:
+                  </label>
+                  <textarea
+                    id="import-paste-textarea"
+                    rows={4}
+                    disabled={isImportBusy}
+                    value={importPasteText}
+                    onChange={(e) => {
+                      setImportPasteText(e.target.value);
+                      if (importError) setImportError(null);
+                    }}
+                    placeholder="Tempel laporan penuh atau [BACKUP_DATA]: ... atau kode 1 baris di sini"
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 p-2.5 text-base sm:text-xs font-mono-num text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-red-500 disabled:bg-slate-50 dark:disabled:bg-slate-800"
+                  />
+                </div>
+              </div>
+
+              {importError && (
+                <div className="rounded-xl border border-red-200 dark:border-red-800/60 bg-red-50 dark:bg-red-950/45 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-300">
+                  {importError}
                 </div>
               )}
             </div>
 
-            {/* Flow 2: Import Teks Backup (.txt / [BACKUP_DATA]) */}
-            <div className="space-y-2.5 pt-1 border-t border-slate-100">
+            <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/85 dark:bg-slate-900/95 grid grid-cols-2 gap-2.5 shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:pb-3">
               <button
                 type="button"
                 disabled={isImportBusy}
-                onClick={() => {
-                  if (isImportBusy || importActionLockRef.current) return;
-                  importFileInputRef.current?.click();
-                }}
-                className="w-full h-10 rounded-xl border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs sm:text-sm font-semibold text-slate-700 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Upload className="w-4 h-4 text-red-600" />
-                <span>Pilih File Backup (.txt)</span>
-              </button>
-
-              <div className="space-y-1">
-                <label
-                  htmlFor="import-paste-textarea"
-                  className="text-xs font-semibold text-slate-600 block"
-                >
-                  Atau tempel teks laporan penuh, baris [BACKUP_DATA]: ..., atau kode 1 baris:
-                </label>
-                <textarea
-                  id="import-paste-textarea"
-                  rows={4}
-                  disabled={isImportBusy}
-                  value={importPasteText}
-                  onChange={(e) => {
-                    setImportPasteText(e.target.value);
-                    if (importError) setImportError(null);
-                  }}
-                  placeholder="Tempel laporan penuh atau [BACKUP_DATA]: ... atau kode 1 baris di sini"
-                  className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-mono-num text-slate-800 focus:outline-none focus:border-red-500 disabled:bg-slate-50"
-                />
-              </div>
-            </div>
-
-            {importError && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
-                {importError}
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                disabled={isImportBusy}
-                onClick={() => {
-                  if (isImportBusy) return;
-                  clearSoImagePreview();
-                  setImportModalOpen(false);
-                }}
-                className="h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={closeImportModal}
+                className="h-11 sm:h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 Batal
               </button>
@@ -1143,7 +1183,7 @@ export function HistoryView({
                 type="button"
                 disabled={isImportBusy}
                 onClick={() => void handleConfirmImport()}
-                className="h-10 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5"
+                className="h-11 sm:h-10 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 {isImportBusy ? (
                   <>
@@ -1168,40 +1208,56 @@ export function HistoryView({
       {/* Manual Copy Fallback Modal (when browser restricts clipboard access) */}
       {manualCopyData && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4"
+          style={manualCopyKeyboardInset > 0 ? {paddingBottom: manualCopyKeyboardInset} : undefined}
           role="dialog"
           aria-modal="true"
           aria-labelledby="modal-manual-copy-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setManualCopyData(null);
+            }
+          }}
         >
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+          <div
+            style={manualCopyMaxSheetHeight ? {maxHeight: manualCopyMaxSheetHeight} : undefined}
+            className="w-full sm:max-w-md max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xl overflow-hidden animate-sheet-up sm:animate-pop-in"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 shrink-0" />
+
+            <div className="px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
               <h3
                 id="modal-manual-copy-title"
-                className="text-base font-bold text-slate-900"
+                className="text-base font-bold text-slate-900 dark:text-slate-100 truncate"
               >
                 Salin Manual Backup ({manualCopyData.dateDisplay})
               </h3>
               <button
                 type="button"
                 onClick={() => setManualCopyData(null)}
-                className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+                aria-label="Tutup modal salin"
+                className="w-10 h-10 sm:w-8 sm:h-8 rounded-xl sm:rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400 cursor-pointer shrink-0 transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Akses clipboard otomatis dibatasi oleh browser. Pilih &amp; salin seluruh teks di bawah ini secara manual:
-            </p>
-            <textarea
-              ref={manualCopyTextareaRef}
-              readOnly
-              rows={7}
-              value={manualCopyData.text}
-              onFocus={(e) => e.currentTarget.select()}
-              onClick={(e) => e.currentTarget.select()}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-[11px] font-mono-num text-slate-800 focus:outline-none focus:border-red-500"
-            />
-            <div className="grid grid-cols-2 gap-2.5">
+
+            <div className="p-4 overflow-y-auto overscroll-contain flex-1 space-y-3">
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Akses clipboard otomatis dibatasi oleh browser. Pilih &amp; salin seluruh teks di bawah ini secara manual:
+              </p>
+              <textarea
+                ref={manualCopyTextareaRef}
+                readOnly
+                rows={7}
+                value={manualCopyData.text}
+                onFocus={(e) => e.currentTarget.select()}
+                onClick={(e) => e.currentTarget.select()}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/75 p-2.5 text-xs font-mono-num text-slate-800 dark:text-slate-100 focus:outline-none focus:border-red-500"
+              />
+            </div>
+
+            <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/85 dark:bg-slate-900/95 grid grid-cols-2 gap-2.5 shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:pb-3">
               <button
                 type="button"
                 onClick={() => {
@@ -1214,7 +1270,7 @@ export function HistoryView({
                     }
                   });
                 }}
-                className="h-10 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer inline-flex items-center justify-center gap-1.5"
+                className="h-11 sm:h-10 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Copy className="w-4 h-4" />
                 <span>Coba Salin</span>
@@ -1222,7 +1278,7 @@ export function HistoryView({
               <button
                 type="button"
                 onClick={() => setManualCopyData(null)}
-                className="h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer"
+                className="h-11 sm:h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold cursor-pointer transition-colors"
               >
                 Tutup
               </button>
@@ -1234,43 +1290,54 @@ export function HistoryView({
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="modal-delete-history-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setDeleteTarget(null);
+            }
+          }}
         >
-          <div className="w-full max-w-xs rounded-2xl bg-white shadow-xl p-4 sm:p-5 space-y-4">
-            <div className="space-y-1.5">
-              <h3
-                id="modal-delete-history-title"
-                className="text-base font-bold text-slate-900"
-              >
-                Hapus Catatan Riwayat?
-              </h3>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                Hapus catatan riwayat tanggal{' '}
-                <span className="font-semibold text-slate-900">{deleteTarget.dateDisplay}</span>?
-              </p>
-            </div>
+          <div
+            style={deleteMaxSheetHeight ? {maxHeight: deleteMaxSheetHeight} : undefined}
+            className="w-full sm:max-w-xs max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xl overflow-hidden animate-sheet-up sm:animate-pop-in"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 shrink-0" />
+            <div className="p-5 overflow-y-auto overscroll-contain space-y-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5">
+              <div className="space-y-1.5">
+                <h3
+                  id="modal-delete-history-title"
+                  className="text-base font-bold text-slate-900 dark:text-slate-100"
+                >
+                  Hapus Catatan Riwayat?
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Hapus catatan riwayat tanggal{' '}
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">{deleteTarget.dateDisplay}</span>?
+                </p>
+              </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                className="h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteRecord(deleteTarget.id);
-                  setDeleteTarget(null);
-                }}
-                className="h-10 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer"
-              >
-                Hapus
-              </button>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  className="h-11 sm:h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold cursor-pointer transition-colors"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteRecord(deleteTarget.id);
+                    setDeleteTarget(null);
+                  }}
+                  className="h-11 sm:h-10 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold cursor-pointer transition-colors"
+                >
+                  Hapus
+                </button>
+              </div>
             </div>
           </div>
         </div>

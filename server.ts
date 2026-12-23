@@ -7,7 +7,21 @@ import {GoogleGenAI, ThinkingLevel, Type} from '@google/genai';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+function resolveListenPort(): number {
+  const idx = process.argv.indexOf('--port');
+  if (idx !== -1 && process.argv[idx + 1]) {
+    const cliPort = Number(process.argv[idx + 1]);
+    if (Number.isFinite(cliPort) && cliPort > 0) return cliPort;
+  }
+  const eqArg = process.argv.find((a) => /^--port=\d+$/.test(a));
+  if (eqArg) {
+    const cliPort = Number(eqArg.split('=')[1]);
+    if (Number.isFinite(cliPort) && cliPort > 0) return cliPort;
+  }
+  return Number(process.env.PORT) || 3000;
+}
+
+const PORT = resolveListenPort();
 
 interface ApiKeysPayload {
   primaryApiKey?: string;
@@ -171,25 +185,25 @@ const SALES_FAST_OCR_SCHEMA = {
 };
 
 const FAST_SALES_OCR_SYSTEM_INSTRUCTION =
-  'OCR cepat & presisi Shift Report Settlement Dretail & Z-Report Klikit (foto/PDF). Orientasi otomatis (0°,-90°,+90°,180°). Salin utuh ---MODIFIER--- & sub-item bundling. Dilarang mengarang; buram = [CEK STRUK] & BLUR_WARNING: <bagian>.';
+  'OCR kilat & presisi Dretail (struk termal & layar tablet Pratinjau Settlement) serta Z-Report Klikit. Foto sudah tegak lurus; tembus silau lampu/moiré, pertahankan BIG/SMALL/LARGE/BESAR/KECIL & kurung diskon (500) apa adanya. Salin utuh ---MODIFIER--- & sub-item bundling. Dilarang mengarang; buram = [CEK STRUK] & BLUR_WARNING: <bagian>.';
 
 const FAST_SALES_OCR_BASE_PROMPT = [
-  'Transkripsikan ke rawText per baris (newline asli, bukan "\\n").',
+  'Transkripsikan persis ke rawText per baris (newline asli, bukan "\\n").',
   '1. Header: outlet, alamat, OP, Sales Receipt, Total Customer, Report No/ReportNo, First Login, Start, End.',
-  '2. Gabung menu 2 baris (CIMOL AY+AM, BE+EF, BO+JOT, MO+ZZA, MIX BOJO+T, MIX MOZZ+A) -> NAMA_MENU HARGA QTY SUBTOTAL.',
-  '3. Blok: Category:, MODIFIER:, SUMMARY SALES:, METHOD OF PAYMENT:, JENIS PEMESANAN:, VOID:, Total Qty Item Penjualan, Cash In Cash Out:.',
-  '4. WAJIB utuh ---MODIFIER--- s/d ---SUMMARY SALES--- (Double Ngeju, Ngeju Ayam/Beef SMALL, Double Creamy Menu 1/2 & "-Cimol ..." terpisah).',
-  '5. Multi-kolom: kiri->tengah->kanan; teliti 6/8, 5/8, 0/6/8 (ITEM SALES - DISCOUNT BILL == OMSET). Z-Report: 1 baris/item. Kosong/gelap: "".',
-  '6. Buram: blurWarnings, reviewItems ("[CEK STRUK] ..."), BLUR_WARNING, needsReview:true.',
+  '2. Abaikan frame gelap layar & tombol UI (Pratinjau Settlement, RINGKASAN, X, Konfirmasi Settlement, label kosong Jumlah Uang/Selisih uang).',
+  '3. Gabung menu 2 baris (CIMOL AY+AM, BE+EF, BO+JOT, MO+ZZA, MIX BOJO+T, MIX MOZZ+A) -> NAMA HARGA QTY SUBTOTAL.',
+  '4. Blok wajib: Category:, ---MODIFIER--- s/d ---SUMMARY SALES--- (utuh Menu 1/2 & "-Cimol ..." persis ukuran Porsi Besar/Kecil, BIG/SMALL), SUMMARY SALES, METHOD OF PAYMENT, JENIS PEMESANAN, VOID, Cash In Cash Out.',
+  '5. Multi-kolom: kiri->tengah->kanan sejajar baris; teliti digit 5/6/8/0 & kurung mis. DISCOUNT BILL (500) (ITEM SALES - DISCOUNT BILL == OMSET). Kosong/gelap: "".',
+  '6. Buram: isi blurWarnings, reviewItems ("[CEK STRUK] ..."), BLUR_WARNING, needsReview:true.',
 ].join('\n');
 
 const OCR_NOISE_RX =
-  /^(RINGKASAN|X|Jumlah Uang Tunai(\s+Rp)?|Selisih uang tunai(\s+Rp)?|Konfirmasi Settlement)$/i;
+  /^(Pratinjau\s+Settlement|RINGKASAN|X|Rp\.?|Jumlah Uang Tunai(\s+Rp)?|Selisih uang tunai(\s+Rp)?|Konfirmasi Settlement)$/i;
 
 function buildFastSalesOcrPrompt(photoCount: number, customPrompt?: string): string {
   const base =
     customPrompt && customPrompt.trim()
-      ? `${customPrompt.trim()}\nWAJIB sertakan penuh ---MODIFIER--- s/d ---SUMMARY SALES--- (bundling Menu 1/2 & sub-item terpisah).`
+      ? `${customPrompt.trim()}\nWAJIB sertakan penuh ---MODIFIER--- s/d ---SUMMARY SALES--- (bundling Menu 1/2 & sub-item terpisah, pertahankan BIG/SMALL).`
       : FAST_SALES_OCR_BASE_PROMPT;
   return base + (photoCount > 1 ? '\nPisahkan tiap foto dengan [Foto 1], [Foto 2], dst.' : '');
 }
@@ -218,6 +232,8 @@ function fixOcrTypos(text: string): string {
   const out = String(text || '')
     .replace(/\r\n/g, '\n')
     .replace(/\bDouble\s+N\s*\n+\s*geju\b/gi, 'Double Ngeju')
+    .replace(/\bNgeju\s+Ay\s*\n+\s*am\b/gi, 'Ngeju Ayam')
+    .replace(/\bNgeju\s+Be\s*\n+\s*ef\b/gi, 'Ngeju Beef')
     .replace(/\bCIMOL\s+MO77A\s+PORSJ\s+KECII\b/gi, 'CIMOL MOZZA PORSI KECIL')
     .replace(/\bCIMOL\s+MOZARELLA\b/gi, 'CIMOL MOZZARELLA')
     .replace(/\bMIX\s+BOJO\s*\n+\s*T\s+(BEEF|MOZZA)\b/gi, 'MIX BOJOT $1')
@@ -258,10 +274,9 @@ function parseOcrResponseWithSalvage(
   try {
     return {parsed: JSON.parse(clean) as ParsedOcrPayload, salvaged: false};
   } catch {
-    const match = /"rawText"\s*:\s*"([\s\S]*)/.exec(clean);
+    const match = /"rawText"\s*:\s*"((?:\\.|[^"\\])*)/.exec(clean);
     if (!match) return null;
     const partial = match[1]
-      .replace(/"\s*\}?\s*$/, '')
       .replace(/\\n/g, '\n')
       .replace(/\\r/g, '\r')
       .replace(/\\t/g, '\t')
@@ -292,6 +307,8 @@ function resolveAllowedMime(rawMime?: string, rawDataUrl?: string): string {
 async function generateOcrWithModelAndKeyFallback(
   apiKeys: ApiKeysPayload | undefined,
   contents: Array<Record<string, unknown>>,
+  skipModifierCheck = false,
+  isFast = false,
 ): Promise<
   | {
       ok: true;
@@ -329,13 +346,25 @@ async function generateOcrWithModelAndKeyFallback(
 
   const models = getConfiguredModels();
   const attempts: OcrAttemptEntry[] = [];
+  const badKeys = new Set<number>();
   let lastStatus = 502;
   let lastError = 'Semua model fallback gagal merespons';
 
-  for (const model of models) {
+  outer: for (const model of models) {
+    let stripThinking = false;
     for (let ki = 0; ki < keys.length; ki++) {
+      if (badKeys.has(ki)) continue;
       const t0 = Date.now();
       const ai = createGenAIClient(keys[ki]);
+      const thinkingConfig = stripThinking
+        ? undefined
+        : /^gemini-2\.5/i.test(model)
+          ? {thinkingBudget: 0}
+          : /^gemini-3\.5/i.test(model) || (isFast && /^gemini-(?:3|4|helium)/i.test(model))
+            ? {thinkingLevel: ThinkingLevel.MINIMAL}
+            : /^gemini-(?:3|4|helium)/i.test(model)
+              ? {thinkingLevel: ThinkingLevel.LOW}
+              : undefined;
       try {
         const response = await ai.models.generateContent({
           model,
@@ -348,11 +377,7 @@ async function generateOcrWithModelAndKeyFallback(
             maxOutputTokens: 8192,
             responseMimeType: 'application/json',
             responseSchema: SALES_FAST_OCR_SCHEMA,
-            ...(/^gemini-2\.5-flash/i.test(model)
-              ? {thinkingConfig: {thinkingBudget: 0}}
-              : model === 'gemini-4-hydrogen'
-                ? {thinkingConfig: {thinkingLevel: ThinkingLevel.LOW}}
-                : {}),
+            ...(thinkingConfig ? {thinkingConfig} : {}),
           },
         });
         const dur = Date.now() - t0;
@@ -379,7 +404,9 @@ async function generateOcrWithModelAndKeyFallback(
         );
         const lines = rawText.split('\n').map((s) => s.trim());
         const missingMod =
-          /shift report settlement/i.test(rawText) && !/modifier/i.test(rawText);
+          !skipModifierCheck &&
+          /shift report settlement/i.test(rawText) &&
+          !/modifier/i.test(rawText);
         const truncated = finishReason === 'MAX_TOKENS' || hit.salvaged || missingMod;
         const blurWarnings = normalizeUniqueStrings([
           ...normalizeUniqueStrings(hit.parsed.blurWarnings),
@@ -430,7 +457,17 @@ async function generateOcrWithModelAndKeyFallback(
         lastStatus = statusCode >= 400 && statusCode < 600 ? statusCode : 502;
         lastError = rawMessage.slice(0, 240) || `HTTP ${lastStatus}`;
         attempts.push({model, keySlot: ki + 1, status: lastStatus, durationMs: dur, error: lastError});
-        if (lastStatus === 401 || lastStatus === 403 || lastStatus === 404) break;
+        if (lastStatus === 400 && thinkingConfig && !stripThinking && /thinking/i.test(lastError)) {
+          stripThinking = true;
+          ki -= 1;
+          continue;
+        }
+        if (lastStatus === 401 || lastStatus === 403) {
+          badKeys.add(ki);
+          if (badKeys.size >= keys.length) break outer;
+          continue;
+        }
+        if (lastStatus === 404) break;
       }
     }
   }
@@ -450,12 +487,15 @@ async function handleOcrSalesRequest(req: express.Request, res: express.Response
       return;
     }
 
-    const {imageBase64, mimeType, images, apiKeys, prompt} = req.body as {
+    const {imageBase64, mimeType, images, apiKeys, prompt, isPartialBatch, partialBatch, skipModifierCheck} = req.body as {
       imageBase64?: string;
       mimeType?: string;
       images?: Array<{imageBase64?: string; base64?: string; mimeType?: string}>;
       apiKeys?: ApiKeysPayload;
       prompt?: string;
+      isPartialBatch?: boolean;
+      partialBatch?: boolean;
+      skipModifierCheck?: boolean;
     };
 
     const rawList = Array.isArray(images) && images.length > 0 ? images : [{imageBase64, mimeType}];
@@ -490,7 +530,9 @@ async function handleOcrSalesRequest(req: express.Request, res: express.Response
       });
     });
 
-    const result = await generateOcrWithModelAndKeyFallback(apiKeys, parts);
+    const skipMod = Boolean(isPartialBatch || partialBatch || skipModifierCheck);
+    const isFast = req.path === '/api/ocr-sales-fast';
+    const result = await generateOcrWithModelAndKeyFallback(apiKeys, parts, skipMod, isFast);
     if (!result.ok) {
       if (result.statusCode === 422 && result.model) {
         res.status(422).json({
@@ -593,8 +635,25 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-store');
+          }
+        },
+      }),
+    );
+    app.get('*', (req, res) => {
+      const reqPath = req.path || '';
+      const isStaticRequest =
+        /^\/(?:assets|vendor|tesseract|src)\//i.test(reqPath) ||
+        /\.(?:js|mjs|css|map|png|jpe?g|webp|svg|ico|json|wasm|gz|woff2?|ttf)$/i.test(reqPath);
+      if (isStaticRequest) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

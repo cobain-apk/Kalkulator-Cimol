@@ -12,6 +12,7 @@ import {
   syncRecordWithSoData,
   toLocalIsoDate,
 } from '../constants/stockOpname';
+import {useModalBehavior} from '../hooks/useModalBehavior';
 import type {CalculationRecord, StockOpnameRow} from '../types/cimol';
 
 interface StockOpnameSheetProps {
@@ -242,6 +243,15 @@ export function StockOpnameSheet({
   const [showUnsavedModal, setShowUnsavedModal] = useState(false);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [isCapturingJpg, setIsCapturingJpg] = useState(false);
+
+  const {maxSheetHeight: unsavedMaxHeight} = useModalBehavior(
+    showUnsavedModal,
+    () => setShowUnsavedModal(false),
+  );
+  const {maxSheetHeight: printMaxHeight} = useModalBehavior(
+    showPrintModal,
+    () => setShowPrintModal(false),
+  );
 
   const outerRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
@@ -1096,12 +1106,12 @@ export function StockOpnameSheet({
 
       {/* Screen-only Mobile Bottom Action Bar (strictly outside captureRef so 9:20 JPG canvas stays 100% untouched) */}
       {!isCapturingJpg && (
-        <div className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] font-sans no-print">
+        <div className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] font-sans no-print">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleCloseBannerBack}
-              className="h-11 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+              className="h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Kembali</span>
@@ -1109,7 +1119,7 @@ export function StockOpnameSheet({
             <button
               type="button"
               onClick={handleSaveExplicit}
-              className="h-11 px-3.5 rounded-xl border border-[#bfd3f8] bg-[#eef4ff] hover:bg-[#e1ecff] text-[#1249bd] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              className="h-11 px-3.5 rounded-xl border border-[#bfd3f8] dark:border-blue-800/70 bg-[#eef4ff] dark:bg-blue-950/50 hover:bg-[#e1ecff] dark:hover:bg-blue-900/60 text-[#1249bd] dark:text-blue-300 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors"
             >
               <Save className="w-4 h-4" />
               <span>Simpan</span>
@@ -1128,51 +1138,62 @@ export function StockOpnameSheet({
 
       {showUnsavedModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 dark:bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="so-unsaved-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowUnsavedModal(false);
+            }
+          }}
         >
-          <div className="w-full max-w-sm rounded-2xl bg-white border border-slate-200 shadow-xl p-5 space-y-4 font-sans">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-5 h-5" />
+          <div
+            style={unsavedMaxHeight ? {maxHeight: unsavedMaxHeight} : undefined}
+            className="w-full sm:max-w-sm max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden font-sans animate-sheet-up sm:animate-pop-in"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 shrink-0" />
+            <div className="p-5 overflow-y-auto overscroll-contain space-y-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="so-unsaved-title"
+                    className="text-base font-bold text-slate-900 dark:text-slate-100"
+                  >
+                    Apakah DATA ingin di simpan ?
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                    Ada perubahan di Stock Opname yang belum disimpan.
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h3
-                  id="so-unsaved-title"
-                  className="text-base font-bold text-slate-900"
-                >
-                  Apakah DATA ingin di simpan ?
-                </h3>
-                <p className="text-xs text-slate-600 mt-1">
-                  Ada perubahan di Stock Opname yang belum disimpan.
-                </p>
-              </div>
-            </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowUnsavedModal(false)}
-                className="min-h-[42px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={handleDiscardAndBack}
-                className="min-h-[42px] px-3.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
-              >
-                Tidak
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmSaveAndBack}
-                className="min-h-[42px] px-4 rounded-xl bg-[#1249bd] hover:bg-[#0b3caa] text-white text-xs font-bold cursor-pointer"
-              >
-                Ya, Simpan
-              </button>
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowUnsavedModal(false)}
+                  className="min-h-[44px] sm:min-h-[42px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDiscardAndBack}
+                  className="min-h-[44px] sm:min-h-[42px] px-3.5 rounded-xl border border-red-200 dark:border-red-800/60 bg-red-50 dark:bg-red-950/45 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-700 dark:text-red-300 text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  Tidak
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmSaveAndBack}
+                  className="min-h-[44px] sm:min-h-[42px] px-4 rounded-xl bg-[#1249bd] hover:bg-[#0b3caa] text-white text-xs font-bold cursor-pointer transition-colors"
+                >
+                  Ya, Simpan
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1180,53 +1201,65 @@ export function StockOpnameSheet({
 
       {showPrintModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 font-sans"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 dark:bg-slate-950/75 backdrop-blur-xs p-0 sm:p-4 font-sans"
           role="dialog"
           aria-modal="true"
           aria-labelledby="so-print-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowPrintModal(false);
+            }
+          }}
         >
-          <div className="w-full max-w-sm rounded-2xl bg-white border border-slate-200 shadow-xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 id="so-print-modal-title" className="text-base font-bold text-slate-900">
-                Cetak Laporan Stock Opname
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowPrintModal(false)}
-                className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer bg-transparent border-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-slate-600">
-              Pilih metode penyimpanan atau pengiriman laporan Stock Opname (JPG):
-            </p>
+          <div
+            style={printMaxHeight ? {maxHeight: printMaxHeight} : undefined}
+            className="w-full sm:max-w-sm max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-sheet-up sm:animate-pop-in"
+          >
+            <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 shrink-0" />
+            <div className="p-5 overflow-y-auto overscroll-contain space-y-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5">
+              <div className="flex items-center justify-between">
+                <h3 id="so-print-modal-title" className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  Cetak Laporan Stock Opname
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowPrintModal(false)}
+                  aria-label="Tutup modal cetak"
+                  className="text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 w-10 h-10 sm:w-8 sm:h-8 rounded-xl sm:rounded-lg flex items-center justify-center cursor-pointer bg-transparent border-0 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Pilih metode penyimpanan atau pengiriman laporan Stock Opname (JPG):
+              </p>
 
-            <div className="space-y-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => void handleDownloadJpg()}
-                className="w-full min-h-[46px] rounded-xl bg-[#1249bd] hover:bg-[#0b3caa] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-98 transition-transform border-0"
-              >
-                📥 Download Gambar
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleShareWhatsApp()}
-                className="w-full min-h-[46px] rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-98 transition-transform border-0"
-              >
-                💬 Share ke WhatsApp
-              </button>
-            </div>
+              <div className="space-y-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadJpg()}
+                  className="w-full min-h-[46px] rounded-xl bg-[#1249bd] hover:bg-[#0b3caa] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-98 transition-transform border-0"
+                >
+                  📥 Download Gambar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareWhatsApp()}
+                  className="w-full min-h-[46px] rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-98 transition-transform border-0"
+                >
+                  💬 Share ke WhatsApp
+                </button>
+              </div>
 
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => setShowPrintModal(false)}
-                className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
-              >
-                Batal
-              </button>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPrintModal(false)}
+                  className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  Batal
+                </button>
+              </div>
             </div>
           </div>
         </div>

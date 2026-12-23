@@ -245,10 +245,10 @@ export function PaymentChannelCard({
   };
 
   return (
-    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 flex flex-col justify-between gap-2 min-w-0">
+    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200/60 dark:border-slate-700/70 flex flex-col justify-between gap-2 min-w-0">
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-1">
-          <span className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
+          <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
             {title}
           </span>
 
@@ -283,33 +283,33 @@ export function PaymentChannelCard({
               type="button"
               onClick={() => setMenuOpen((prev) => !prev)}
               disabled={isScanning || isPreparing}
-              className="h-6 px-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-0.5 cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
+              className="h-7 sm:h-6 px-2 sm:px-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-0.5 cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
             >
               {isScanning || isPreparing ? (
                 <>
-                  <Loader2 className="w-2.5 h-2.5 animate-spin text-red-600 shrink-0" />
+                  <Loader2 className="w-2.5 h-2.5 animate-spin text-red-600 dark:text-red-400 shrink-0" />
                   <span>{isPreparing ? 'Siapkan...' : 'Scan...'}</span>
                 </>
               ) : (
                 <>
-                  <Camera className="w-2.5 h-2.5 text-red-600 shrink-0" />
+                  <Camera className="w-2.5 h-2.5 text-red-600 dark:text-red-400 shrink-0" />
                   <span>{scanButtonLabel}</span>
-                  <ChevronDown className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+                  <ChevronDown className="w-2.5 h-2.5 text-slate-400 dark:text-slate-500 shrink-0" />
                 </>
               )}
             </button>
 
             {menuOpen && !isScanning && !isPreparing && (
-              <div className="absolute right-0 mt-1 w-36 rounded-xl bg-white border border-slate-200 shadow-lg p-1 z-50 space-y-0.5">
+              <div className="absolute right-0 mt-1 w-40 sm:w-36 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg p-1 z-50 space-y-0.5">
                 <button
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
                     camInputRef.current?.click();
                   }}
-                  className="w-full h-8 px-2 rounded-lg hover:bg-slate-50 text-left text-[11px] font-semibold text-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="w-full h-10 sm:h-8 px-2.5 sm:px-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 text-left text-xs sm:text-[11px] font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <Camera className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                  <Camera className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
                   <span>Kamera Bawaan</span>
                 </button>
                 <button
@@ -318,9 +318,9 @@ export function PaymentChannelCard({
                     setMenuOpen(false);
                     galleryInputRef.current?.click();
                   }}
-                  className="w-full h-8 px-2 rounded-lg hover:bg-slate-50 text-left text-[11px] font-semibold text-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="w-full h-10 sm:h-8 px-2.5 sm:px-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 text-left text-xs sm:text-[11px] font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <ImagePlus className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                  <ImagePlus className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400 shrink-0" />
                   <span>Pilih Galeri</span>
                 </button>
               </div>
@@ -328,14 +328,14 @@ export function PaymentChannelCard({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 bg-white rounded-lg border border-slate-200 focus-within:border-slate-400 px-2 h-9">
-          <span className="text-[11px] font-semibold text-slate-400 shrink-0">Rp</span>
+        <div className="flex items-center gap-1 bg-white dark:bg-slate-950/75 rounded-lg border border-slate-200 dark:border-slate-700 focus-within:border-slate-400 dark:focus-within:border-slate-500 px-2 h-10 sm:h-9">
+          <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 shrink-0">Rp</span>
           <SafeNumericInput
             ariaLabel={inputAriaLabel}
             value={value}
             formatDisplay={formatThousandsID}
             onChange={onChangeValue}
-            className="w-full min-w-0 text-xs sm:text-sm font-bold font-mono-num text-slate-900 bg-transparent focus:outline-none text-right"
+            className="w-full min-w-0 text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent focus:outline-none text-right"
           />
         </div>
 
@@ -352,23 +352,23 @@ export function PaymentChannelCard({
         />
       </div>
 
-      <div className="pt-2 border-t border-slate-200/70 space-y-1.5">
+      <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70 space-y-1.5">
         {ocrSource && (
           <div className="flex items-center justify-between gap-1">
             <span
               className={`px-1.5 py-0.5 rounded-md text-[9px] font-bold tracking-tight inline-flex items-center gap-1 ${
                 ocrSource === 'offline'
-                  ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                  : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                  ? 'bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/70'
+                  : 'bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70'
               }`}
             >
               {ocrSource === 'offline' ? '📴 Offline OCR' : '⚡ AI Online'}
             </span>
           </div>
         )}
-        {scanError && <p className="text-[10px] text-red-600 leading-tight">{scanError}</p>}
+        {scanError && <p className="text-[10px] text-red-600 dark:text-red-400 leading-tight">{scanError}</p>}
         {scanNotice && (
-          <p className="text-[10px] text-amber-700 leading-tight font-medium">{scanNotice}</p>
+          <p className="text-[10px] text-amber-700 dark:text-amber-300 leading-tight font-medium">{scanNotice}</p>
         )}
         {children}
       </div>

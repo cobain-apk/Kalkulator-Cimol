@@ -1,16 +1,27 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
     --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
     --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    color-scheme: light;
+  }
+
+  :root.dark {
+    color-scheme: dark;
   }
 
   body {
     font-family: var(--font-sans);
     background-color: #f8fafc;
     color: #0f172a;
+  }
+
+  :root.dark body {
+    background-color: #090e1a;
+    color: #f1f5f9;
   }
 
   h1, h2, h3, .font-display {
@@ -20,6 +31,15 @@
   .font-mono-num {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role="button"] {
+    touch-action: manipulation;
   }
 }
 
@@ -31,6 +51,17 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 input[type="number"] {
   -moz-appearance: textfield;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .theme-transitioning,
+  .theme-transitioning *,
+  .theme-transitioning *::before,
+  .theme-transitioning *::after {
+    transition-property: background-color, border-color, color, fill, stroke, box-shadow;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 
 @keyframes cimolFadeUp {
@@ -55,6 +86,17 @@ input[type="number"] {
   }
 }
 
+@keyframes cimolSheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .animate-fade-up {
   animation: cimolFadeUp 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -63,16 +105,28 @@ input[type="number"] {
   animation: cimolPopIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.animate-sheet-up {
+  animation: cimolSheetUp 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-up,
-  .animate-pop-in {
+  .animate-pop-in,
+  .animate-sheet-up {
     animation: none !important;
   }
 }
 
 @media print {
-  body {
+  :root,
+  :root.dark {
+    color-scheme: light;
+  }
+
+  body,
+  :root.dark body {
     background-color: #ffffff !important;
+    color: #0f172a !important;
   }
 
   .no-print {

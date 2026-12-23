@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import {RotateCcw, X} from 'lucide-react';
 import {RETUR_ITEM_LIST} from '../constants/categories';
+import {useModalBehavior} from '../hooks/useModalBehavior';
 import type {ReturStockKey} from '../types/cimol';
 import {CategoryThumbnail} from './CategoryThumbnail';
 
@@ -30,6 +31,8 @@ export function ReturModal({
   const [draft, setDraft] = useState<Record<ReturStockKey, number>>(createZeroReturDraft);
   const [focusedKey, setFocusedKey] = useState<ReturStockKey | null>(null);
   const [focusedText, setFocusedText] = useState('');
+
+  const {keyboardInset, maxSheetHeight} = useModalBehavior(isOpen, onClose);
 
   useEffect(() => {
     if (isOpen) {
@@ -75,19 +78,30 @@ export function ReturModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs p-0 sm:p-4"
+      style={keyboardInset > 0 ? {paddingBottom: keyboardInset} : undefined}
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-retur-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
-      <div className="w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-white shadow-xl overflow-hidden">
+      <div
+        style={maxSheetHeight ? {maxHeight: maxSheetHeight} : undefined}
+        className="w-full sm:max-w-lg max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-sheet-up sm:animate-pop-in"
+      >
+        <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 shrink-0" />
+
         {/* Header */}
-        <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
-            <h3 id="modal-retur-title" className="text-base font-bold text-slate-900">
+            <h3 id="modal-retur-title" className="text-base font-bold text-slate-900 dark:text-slate-100">
               Retur Stok Kemarin
             </h3>
-            <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
               Khusus nilai minus untuk memotong Stok Lama (sisa kemarin).
             </p>
           </div>
@@ -95,14 +109,14 @@ export function ReturModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup modal retur"
-            className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer shrink-0"
+            className="w-10 h-10 sm:w-8 sm:h-8 rounded-xl sm:rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-3.5 sm:p-4 overflow-y-auto divide-y divide-slate-100 space-y-1">
+        <div className="p-3.5 sm:p-4 overflow-y-auto overscroll-contain flex-1 divide-y divide-slate-100 dark:divide-slate-800/80 space-y-1">
           {RETUR_ITEM_LIST.filter(
             ({key}) => key !== 'kuah' || (lamaStock.kuah ?? 0) > 0 || (existingRetur?.kuah ?? 0) < 0,
           ).map(({key, meta}) => {
@@ -119,19 +133,19 @@ export function ReturModal({
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <CategoryThumbnail category={meta} size="xs" rounded="xl" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                      <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                         {meta.name}
                       </p>
-                      <p className="text-[11px] font-mono-num text-slate-500 leading-tight">
-                        Lama: <strong className="text-slate-700">{currentLama}</strong>
+                      <p className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400 leading-tight">
+                        Lama: <strong className="text-slate-700 dark:text-slate-200">{currentLama}</strong>
                         {val < 0 && (
-                          <span className="text-red-700 font-semibold">
+                          <span className="text-red-700 dark:text-red-300 font-semibold">
                             {' '}
                             → {afterLama}
                           </span>
                         )}
                         {prevRetur < 0 && (
-                          <span className="text-slate-400">
+                          <span className="text-slate-400 dark:text-slate-500">
                             {' '}
                             (Tercatat: {prevRetur})
                           </span>
@@ -141,7 +155,7 @@ export function ReturModal({
                   </div>
 
                   {/* Negative-only input + -5 / -10 buttons */}
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -151,7 +165,7 @@ export function ReturModal({
                         }
                       }}
                       disabled={currentLama <= 0 || val <= -currentLama}
-                      className="h-8 px-2 rounded-lg bg-red-50 hover:bg-red-100 disabled:bg-slate-100 disabled:text-slate-300 text-xs font-bold font-mono-num text-red-700 cursor-pointer disabled:cursor-not-allowed"
+                      className="h-10 sm:h-8 min-w-[40px] sm:min-w-0 px-2.5 sm:px-2 rounded-xl sm:rounded-lg bg-red-50 hover:bg-red-100 active:bg-red-200 dark:bg-red-950/50 dark:hover:bg-red-950/80 dark:active:bg-red-900/80 disabled:bg-slate-100 disabled:text-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-600 text-xs font-bold font-mono-num text-red-700 dark:text-red-300 cursor-pointer disabled:cursor-not-allowed transition-colors"
                     >
                       -10
                     </button>
@@ -165,7 +179,7 @@ export function ReturModal({
                         }
                       }}
                       disabled={currentLama <= 0 || val <= -currentLama}
-                      className="h-8 px-2 rounded-lg bg-red-50 hover:bg-red-100 disabled:bg-slate-100 disabled:text-slate-300 text-xs font-bold font-mono-num text-red-700 cursor-pointer disabled:cursor-not-allowed"
+                      className="h-10 sm:h-8 min-w-[38px] sm:min-w-0 px-2.5 sm:px-2 rounded-xl sm:rounded-lg bg-red-50 hover:bg-red-100 active:bg-red-200 dark:bg-red-950/50 dark:hover:bg-red-950/80 dark:active:bg-red-900/80 disabled:bg-slate-100 disabled:text-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-600 text-xs font-bold font-mono-num text-red-700 dark:text-red-300 cursor-pointer disabled:cursor-not-allowed transition-colors"
                     >
                       -5
                     </button>
@@ -173,6 +187,7 @@ export function ReturModal({
                     <input
                       type="text"
                       inputMode="numeric"
+                      enterKeyHint="done"
                       aria-label={`Retur ${meta.name}`}
                       disabled={currentLama <= 0}
                       placeholder="0"
@@ -197,14 +212,19 @@ export function ReturModal({
                         const clamped = setClampedNegative(key, -parsedAbs);
                         setFocusedText(clamped === 0 ? '' : String(clamped));
                       }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
+                        }
+                      }}
                       onBlur={() => {
                         setFocusedKey(null);
                         setFocusedText('');
                       }}
-                      className={`w-16 h-8 rounded-lg border px-1.5 text-center text-xs sm:text-sm font-bold font-mono-num focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 ${
+                      className={`w-16 h-10 sm:h-8 rounded-xl sm:rounded-lg border px-1.5 text-center text-base sm:text-sm font-bold font-mono-num focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 dark:disabled:bg-slate-800/80 dark:disabled:text-slate-600 ${
                         val < 0
-                          ? 'border-red-300 bg-red-50/70 text-red-700'
-                          : 'border-slate-200 bg-white text-slate-900 focus:border-red-400'
+                          ? 'border-red-300 bg-red-50/70 text-red-700 dark:border-red-800 dark:bg-red-950/45 dark:text-red-300'
+                          : 'border-slate-200 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100 focus:border-red-400'
                       }`}
                     />
                   </div>
@@ -214,12 +234,12 @@ export function ReturModal({
           })}
         </div>
 
-        {/* Footer */}
-        <div className="px-4 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2 shrink-0">
+        {/* Sticky Footer */}
+        <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/85 dark:bg-slate-800/60 flex items-center justify-between gap-2 shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:pb-3">
           <button
             type="button"
             onClick={handleReset}
-            className="h-10 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-11 sm:h-10 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset</span>
@@ -229,7 +249,7 @@ export function ReturModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-10 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold cursor-pointer"
+              className="h-11 sm:h-10 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold cursor-pointer"
             >
               Batal
             </button>
@@ -237,7 +257,7 @@ export function ReturModal({
               type="button"
               onClick={handleApply}
               disabled={totalDraftReturAbs === 0}
-              className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white text-xs sm:text-sm font-semibold cursor-pointer disabled:cursor-not-allowed"
+              className="h-11 sm:h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.99] disabled:bg-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-600 text-white text-xs sm:text-sm font-bold cursor-pointer disabled:cursor-not-allowed transition-all"
             >
               Terapkan{totalDraftReturAbs > 0 ? ` (-${totalDraftReturAbs})` : ''}
             </button>
@@ -247,3 +267,4 @@ export function ReturModal({
     </div>
   );
 }
+

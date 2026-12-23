@@ -239,13 +239,13 @@ export function LiveSummarySidebar({
     <>
       <aside className="space-y-4">
         {/* 1. KARTU RINGKASAN LANGSUNG */}
-        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-4 space-y-3">
-          <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-3.5 sm:p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-bold text-slate-900">
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
                 Ringkasan Langsung
               </h2>
-              <p className="text-[11px] text-slate-500 truncate">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                 {displayOutletHeader
                   ? operatorName?.trim()
                     ? `${displayOutletHeader} · ${operatorName.trim()}`
@@ -255,8 +255,8 @@ export function LiveSummarySidebar({
                     : 'Rekap stok cimol'}
               </p>
             </div>
-            <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-700 font-mono-num shrink-0">
-              <Calendar className="w-3 h-3 text-slate-500 shrink-0" />
+            <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 font-mono-num shrink-0">
+              <Calendar className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
               <span>{formattedDate}</span>
             </div>
           </div>
@@ -268,12 +268,12 @@ export function LiveSummarySidebar({
                 onClick={() => onNavigate('old-stock')}
                 className={`text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${
                   activeView === 'old-stock'
-                    ? 'bg-red-50/70 border-red-200/70'
-                    : 'bg-slate-50 border-slate-200/50 hover:bg-slate-100/80'
+                    ? 'bg-red-50/70 border-red-200/70 dark:bg-red-950/45 dark:border-red-800/70'
+                    : 'bg-slate-50 border-slate-200/50 hover:bg-slate-100/80 dark:bg-slate-800/70 dark:border-slate-700/60 dark:hover:bg-slate-800'
                 }`}
               >
-                <span className="text-[11px] text-slate-500 block leading-tight">Stock Lama</span>
-                <span className="text-lg font-extrabold text-slate-900 font-mono-num mt-0.5 block">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block leading-tight">Stock Lama</span>
+                <span className="text-lg font-extrabold text-slate-900 dark:text-slate-100 font-mono-num mt-0.5 block">
                   {readyOld}
                 </span>
               </button>
@@ -283,12 +283,12 @@ export function LiveSummarySidebar({
                 onClick={() => onNavigate('sales')}
                 className={`text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${
                   activeView === 'sales'
-                    ? 'bg-red-50/70 border-red-200/70'
-                    : 'bg-slate-50 border-slate-200/50 hover:bg-slate-100/80'
+                    ? 'bg-red-50/70 border-red-200/70 dark:bg-red-950/45 dark:border-red-800/70'
+                    : 'bg-slate-50 border-slate-200/50 hover:bg-slate-100/80 dark:bg-slate-800/70 dark:border-slate-700/60 dark:hover:bg-slate-800'
                 }`}
               >
-                <span className="text-[11px] text-slate-500 block leading-tight">Pakai (Penjualan)</span>
-                <span className="text-lg font-extrabold text-slate-900 font-mono-num mt-0.5 block">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block leading-tight">Pakai (Penjualan)</span>
+                <span className="text-lg font-extrabold text-slate-900 dark:text-slate-100 font-mono-num mt-0.5 block">
                   {readySales}
                 </span>
               </button>
@@ -298,41 +298,41 @@ export function LiveSummarySidebar({
                 onClick={() => onNavigate('available-stock')}
                 className={`text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${
                   activeView === 'available-stock'
-                    ? 'bg-red-50/70 border-red-200/70'
-                    : 'bg-slate-50 border-slate-200/50 hover:bg-slate-100/80'
+                    ? 'bg-red-50/70 border-red-200/70 dark:bg-red-950/45 dark:border-red-800/70'
+                    : 'bg-slate-50 border-slate-200/50 hover:bg-slate-100/80 dark:bg-slate-800/70 dark:border-slate-700/60 dark:hover:bg-slate-800'
                 }`}
               >
-                <span className="text-[11px] text-slate-500 block leading-tight">Sisa Cimol</span>
-                <span className="text-lg font-extrabold text-slate-900 font-mono-num mt-0.5 block">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block leading-tight">Sisa Cimol</span>
+                <span className="text-lg font-extrabold text-slate-900 dark:text-slate-100 font-mono-num mt-0.5 block">
                   {readyAvailable}
                 </span>
               </button>
             </div>
 
-            <div className="text-left p-2.5 rounded-xl bg-slate-50 border border-slate-200/50 space-y-1.5">
-              <span className="text-[11px] font-semibold text-slate-500 block">
+            <div className="text-left p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/50 dark:border-slate-700/60 space-y-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
                 Sisa Kemasan &amp; Lainnya
               </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-xs font-medium text-slate-700">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-xs font-medium text-slate-700 dark:text-slate-300">
                 <span className="font-mono-num leading-tight break-words">
                   Paper Bag:{' '}
-                  <strong className="font-bold text-slate-900">{paperBag.available}</strong>
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">{paperBag.available}</strong>
                 </span>
                 <span className="font-mono-num leading-tight break-words">
                   Paper Bowl (Kuah):{' '}
-                  <strong className="font-bold text-slate-900">
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">
                     {kuahPackaging.paperBowl.available}
                   </strong>
                 </span>
                 <span className="font-mono-num leading-tight break-words">
                   Cimol Frozen:{' '}
-                  <strong className="font-bold text-slate-900">
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">
                     {availableStock.frozen} pack
                   </strong>
                 </span>
                 <span className="font-mono-num leading-tight break-words">
                   Air Mineral:{' '}
-                  <strong className="font-bold text-slate-900">
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">
                     {availableStock.airMineral} btl
                   </strong>
                 </span>
@@ -342,15 +342,15 @@ export function LiveSummarySidebar({
         </section>
 
         {/* 2. KARTU RINGKASAN KEUANGAN */}
-        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">
+        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-3.5 sm:p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
               Ringkasan Keuangan
             </h3>
             <button
               type="button"
               onClick={() => setPriceModalOpen(true)}
-              className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              className="h-9 sm:h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
               <Settings2 className="w-3.5 h-3.5" />
               <span>Atur Harga</span>
@@ -358,7 +358,7 @@ export function LiveSummarySidebar({
           </div>
 
           {/* Hero: Full-width Omset Bersih */}
-          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white shadow-sm">
+          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 dark:from-slate-800 dark:via-slate-800/95 dark:to-slate-900 dark:border dark:border-slate-700/80 text-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="text-[11px] font-medium text-slate-300">
                 Omset Bersih
@@ -416,25 +416,25 @@ export function LiveSummarySidebar({
             >
               {hasQrDiff ? (
                 <>
-                  <p className="text-[10px] font-mono-num font-semibold text-orange-700 leading-snug">
+                  <p className="text-[10px] font-mono-num font-semibold text-orange-700 dark:text-orange-300 leading-snug">
                     POS: {formatRupiah(qrBcaDretail)} • QR BCA vs POS:{' '}
                     {qrBcaDiff > 0 ? '+' : '-'}
                     {formatRupiah(Math.abs(qrBcaDiff))}
                   </p>
                   {qrBcaDiff < 0 ? (
-                    <p className="text-[10px] text-orange-800 font-medium leading-snug">
+                    <p className="text-[10px] text-orange-800 dark:text-orange-300 font-medium leading-snug">
                       QR BCA kurang {formatRupiah(Math.abs(qrBcaDiff))} dibanding POS.
                     </p>
                   ) : qrStockSuggestion ? (
-                    <div className="rounded-lg bg-amber-50/90 border border-amber-200 p-1.5 space-y-1.5">
-                      <p className="text-[10px] text-amber-950 font-medium leading-snug">
+                    <div className="rounded-lg bg-amber-50/90 dark:bg-amber-950/45 border border-amber-200 dark:border-amber-800/60 p-1.5 space-y-1.5">
+                      <p className="text-[10px] text-amber-950 dark:text-amber-200 font-medium leading-snug">
                         💡 {qrStockSuggestion.message}
                       </p>
                       {onApplyQrMissingSale && (
                         <button
                           type="button"
                           onClick={() => onApplyQrMissingSale(qrStockSuggestion)}
-                          className="w-full h-7 px-2 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                          className="w-full h-8 sm:h-7 px-2 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
                         >
                           <Plus className="w-3 h-3 shrink-0" />
                           <span>Tambahkan ke Penjualan</span>
@@ -442,8 +442,8 @@ export function LiveSummarySidebar({
                       )}
                     </div>
                   ) : (
-                    <div className="rounded-lg bg-amber-50/90 border border-amber-200 p-1.5">
-                      <p className="text-[10px] text-amber-950 font-medium leading-snug">
+                    <div className="rounded-lg bg-amber-50/90 dark:bg-amber-950/45 border border-amber-200 dark:border-amber-800/60 p-1.5">
+                      <p className="text-[10px] text-amber-950 dark:text-amber-200 font-medium leading-snug">
                         💡 QR BCA lebih +{formatRupiah(qrBcaDiff)} dibanding POS. Cek ulang
                         nominal mutasi QR BCA, struk POS, atau isi Sisa Fisik di Tab Stock
                         Tersisa untuk rekomendasi item &amp; Kuah.
@@ -452,11 +452,11 @@ export function LiveSummarySidebar({
                   )}
                 </>
               ) : qrBcaDretail > 0 ? (
-                <p className="text-[10px] font-mono-num font-semibold text-emerald-700 leading-snug">
+                <p className="text-[10px] font-mono-num font-semibold text-emerald-700 dark:text-emerald-400 leading-snug">
                   ✓ Cocok dengan QR POS ({formatRupiah(qrBcaDretail)})
                 </p>
               ) : (
-                <p className="text-[10px] text-slate-500 leading-snug">
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
                   {qrBca > 0
                     ? 'Input QR BCA siap dicocokkan dengan struk POS.'
                     : 'Scan mutasi BCA atau isi nominal QR BCA.'}
@@ -466,11 +466,15 @@ export function LiveSummarySidebar({
                 onUpdatePaymentNote && (
                   <input
                     type="text"
+                    enterKeyHint="done"
                     aria-label="Catatan selisih QR BCA"
                     placeholder="Catatan selisih QR BCA..."
                     value={paymentSummary.qrBcaDiffNote ?? ''}
                     onChange={(e) => onUpdatePaymentNote('qrBcaDiffNote', e.target.value)}
-                    className="w-full h-7 rounded-md border border-orange-200 bg-white px-2 text-[10px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-orange-400"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
+                    className="w-full h-9 sm:h-7 rounded-md border border-orange-200 dark:border-orange-800/70 bg-white dark:bg-slate-950/75 px-2 text-xs sm:text-[10px] text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-orange-400"
                   />
                 )}
             </PaymentChannelCard>
@@ -508,18 +512,18 @@ export function LiveSummarySidebar({
             >
               {tiktokScanAmount > 0 ? (
                 hasTiktokDiff ? (
-                  <p className="text-[10px] font-mono-num font-semibold text-orange-700 leading-snug">
+                  <p className="text-[10px] font-mono-num font-semibold text-orange-700 dark:text-orange-300 leading-snug">
                     Scan TikTok: {formatRupiah(tiktokScanAmount)} (Selisih:{' '}
                     {tiktokDiff > 0 ? '+' : '-'}
                     {formatRupiah(Math.abs(tiktokDiff))})
                   </p>
                 ) : (
-                  <p className="text-[10px] font-mono-num font-semibold text-emerald-700 leading-snug">
+                  <p className="text-[10px] font-mono-num font-semibold text-emerald-700 dark:text-emerald-400 leading-snug">
                     ✓ Cocok dengan TikTok POS ({formatRupiah(tiktokGoNet)})
                   </p>
                 )
               ) : (
-                <p className="text-[10px] text-slate-500 leading-snug">
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
                   {tiktokGoNet > 0
                     ? 'Nilai TikTok Go dari POS tercatat.'
                     : 'Scan laporan TikTok Go atau isi nominalnya.'}
@@ -529,11 +533,15 @@ export function LiveSummarySidebar({
                 onUpdatePaymentNote && (
                   <input
                     type="text"
+                    enterKeyHint="done"
                     aria-label="Catatan selisih TikTok Go"
                     placeholder="Catatan selisih TikTok Go..."
                     value={paymentSummary.tiktokGoDiffNote ?? ''}
                     onChange={(e) => onUpdatePaymentNote('tiktokGoDiffNote', e.target.value)}
-                    className="w-full h-7 rounded-md border border-orange-200 bg-white px-2 text-[10px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-orange-400"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
+                    className="w-full h-9 sm:h-7 rounded-md border border-orange-200 dark:border-orange-800/70 bg-white dark:bg-slate-950/75 px-2 text-xs sm:text-[10px] text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-orange-400"
                   />
                 )}
             </PaymentChannelCard>
@@ -570,17 +578,17 @@ export function LiveSummarySidebar({
               }}
             >
               {hasGofoodDiff ? (
-                <p className="text-[10px] font-mono-num font-semibold text-orange-700 leading-snug">
+                <p className="text-[10px] font-mono-num font-semibold text-orange-700 dark:text-orange-300 leading-snug">
                   GoFood POS: {formatRupiah(posGofood)} (Selisih:{' '}
                   {gofoodDiff > 0 ? '+' : '-'}
                   {formatRupiah(Math.abs(gofoodDiff))})
                 </p>
               ) : posGofood > 0 ? (
-                <p className="text-[10px] font-mono-num font-semibold text-emerald-700 leading-snug">
+                <p className="text-[10px] font-mono-num font-semibold text-emerald-700 dark:text-emerald-400 leading-snug">
                   ✓ Cocok dengan GoFood POS ({formatRupiah(posGofood)})
                 </p>
               ) : (
-                <p className="text-[10px] text-slate-500 leading-snug">
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
                   {gofood > 0
                     ? 'Input GoFood siap dicocokkan dengan POS.'
                     : 'Scan GoBiz / isi nominal GoFood.'}
@@ -589,29 +597,29 @@ export function LiveSummarySidebar({
             </PaymentChannelCard>
 
             {/* Right Column: Standalone Discount Bill */}
-            <div className="p-2.5 rounded-xl bg-orange-50/75 border border-orange-200/70 flex flex-col justify-between gap-2 min-w-0">
+            <div className="p-2.5 rounded-xl bg-orange-50/75 dark:bg-orange-950/35 border border-orange-200/70 dark:border-orange-800/60 flex flex-col justify-between gap-2 min-w-0">
               <div className="space-y-1.5">
                 <label
                   htmlFor="input-discount-bill"
-                  className="text-[11px] font-semibold text-orange-900 whitespace-nowrap block"
+                  className="text-[11px] font-semibold text-orange-900 dark:text-orange-200 whitespace-nowrap block"
                 >
                   Discount Bill
                 </label>
-                <div className="flex items-center gap-1 bg-white rounded-lg border border-orange-200 focus-within:border-orange-400 px-2 h-9">
-                  <span className="text-[11px] font-semibold text-orange-400 shrink-0">Rp</span>
+                <div className="flex items-center gap-1 bg-white dark:bg-slate-950/75 rounded-lg border border-orange-200 dark:border-orange-800/70 focus-within:border-orange-400 px-2 h-10 sm:h-9">
+                  <span className="text-[11px] font-semibold text-orange-400 dark:text-orange-500 shrink-0">Rp</span>
                   <SafeNumericInput
                     id="input-discount-bill"
                     ariaLabel="Nominal Discount Bill"
                     value={discountBill}
                     formatDisplay={formatThousandsID}
                     onChange={(n) => onUpdatePaymentField('tiktokGoDiscount', n)}
-                    className="w-full min-w-0 text-xs sm:text-sm font-bold font-mono-num text-orange-700 bg-transparent focus:outline-none text-right"
+                    className="w-full min-w-0 text-sm font-bold font-mono-num text-orange-700 dark:text-orange-300 bg-transparent focus:outline-none text-right"
                   />
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-orange-200/60">
-                <p className="text-[10px] text-orange-900/75 leading-snug">
+              <div className="pt-2 border-t border-orange-200/60 dark:border-orange-800/50">
+                <p className="text-[10px] text-orange-900/75 dark:text-orange-200/80 leading-snug">
                   {discountBill > 0
                     ? grossSales > 0 && netOmset === grossSales
                       ? `Tercatat ${formatRupiah(discountBill)} di struk (tidak mengurangi Omset Bersih).`
@@ -625,50 +633,54 @@ export function LiveSummarySidebar({
           {/* Row 3: Grid 2 Columns — Cash Out (left) & Cash In (right) */}
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3 items-stretch">
             {/* Cash Out */}
-            <div className="p-2.5 rounded-xl bg-red-50/75 border border-red-200/60 flex flex-col justify-between gap-1.5 min-w-0">
-              <span className="text-[11px] font-semibold text-red-800 whitespace-nowrap block">
+            <div className="p-2.5 rounded-xl bg-red-50/75 dark:bg-red-950/35 border border-red-200/60 dark:border-red-800/60 flex flex-col justify-between gap-1.5 min-w-0">
+              <span className="text-[11px] font-semibold text-red-800 dark:text-red-300 whitespace-nowrap block">
                 Cash Out
               </span>
-              <div className="flex items-center gap-1 bg-white rounded-lg border border-red-200 px-2 h-9">
-                <span className="text-[11px] font-semibold text-red-400 shrink-0">Rp</span>
+              <div className="flex items-center gap-1 bg-white dark:bg-slate-950/75 rounded-lg border border-red-200 dark:border-red-800/70 px-2 h-10 sm:h-9">
+                <span className="text-[11px] font-semibold text-red-400 dark:text-red-500 shrink-0">Rp</span>
                 <SafeNumericInput
                   ariaLabel="Nominal Cash Out"
                   value={cashOut}
                   formatDisplay={formatThousandsID}
                   onChange={(n) => onUpdatePaymentField('cashOut', n)}
-                  className="w-full min-w-0 text-xs sm:text-sm font-bold font-mono-num text-red-700 bg-transparent focus:outline-none text-right"
+                  className="w-full min-w-0 text-sm font-bold font-mono-num text-red-700 dark:text-red-300 bg-transparent focus:outline-none text-right"
                 />
               </div>
               {(cashOut > 0 || Boolean(paymentSummary.cashOutNote?.trim())) &&
                 (onUpdatePaymentNote ? (
                   <input
                     type="text"
+                    enterKeyHint="done"
                     value={paymentSummary.cashOutNote ?? ''}
                     onChange={(e) => onUpdatePaymentNote('cashOutNote', e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
                     placeholder="Keterangan (misal: gaji)..."
                     aria-label="Keterangan Cash Out"
-                    className="w-full h-7 rounded-md border border-red-200/80 bg-white px-2 text-[10px] text-red-900 placeholder:text-red-400 focus:outline-none focus:border-red-400"
+                    className="w-full h-9 sm:h-7 rounded-md border border-red-200/80 dark:border-red-800/70 bg-white dark:bg-slate-950/75 px-2 text-xs sm:text-[10px] text-red-900 dark:text-red-200 placeholder:text-red-400 dark:placeholder:text-red-500/70 focus:outline-none focus:border-red-400"
                   />
                 ) : paymentSummary.cashOutNote?.trim() ? (
-                  <p className="text-[10px] text-red-800/90 leading-snug break-words">
+                  <p className="text-[10px] text-red-800/90 dark:text-red-300 leading-snug break-words">
                     Ket: {paymentSummary.cashOutNote.trim()}
                   </p>
                 ) : null)}
             </div>
 
             {/* Cash In */}
-            <div className="p-2.5 rounded-xl bg-sky-50/80 border border-sky-200/70 flex flex-col justify-between gap-1.5 min-w-0">
-              <span className="text-[11px] font-semibold text-sky-800 whitespace-nowrap block">
+            <div className="p-2.5 rounded-xl bg-sky-50/80 dark:bg-sky-950/35 border border-sky-200/70 dark:border-sky-800/60 flex flex-col justify-between gap-1.5 min-w-0">
+              <span className="text-[11px] font-semibold text-sky-800 dark:text-sky-300 whitespace-nowrap block">
                 Cash In
               </span>
-              <div className="flex items-center gap-1 bg-white rounded-lg border border-sky-200 px-2 h-9">
-                <span className="text-[11px] font-semibold text-sky-400 shrink-0">Rp</span>
+              <div className="flex items-center gap-1 bg-white dark:bg-slate-950/75 rounded-lg border border-sky-200 dark:border-sky-800/70 px-2 h-10 sm:h-9">
+                <span className="text-[11px] font-semibold text-sky-400 dark:text-sky-500 shrink-0">Rp</span>
                 <SafeNumericInput
                   ariaLabel="Nominal Cash In"
                   value={cashIn}
                   formatDisplay={formatThousandsID}
                   onChange={(n) => onUpdatePaymentField('cashIn', n)}
-                  className="w-full min-w-0 text-xs sm:text-sm font-bold font-mono-num text-sky-700 bg-transparent focus:outline-none text-right"
+                  className="w-full min-w-0 text-sm font-bold font-mono-num text-sky-700 dark:text-sky-300 bg-transparent focus:outline-none text-right"
                 />
               </div>
             </div>
@@ -678,20 +690,20 @@ export function LiveSummarySidebar({
           <div
             className={`p-3 rounded-xl border space-y-1 ${
               expectedCash < 0
-                ? 'bg-red-50 border-red-200/70 text-red-950'
-                : 'bg-emerald-50 border-emerald-200/70 text-emerald-950'
+                ? 'bg-red-50 dark:bg-red-950/45 border-red-200/70 dark:border-red-800/65 text-red-950 dark:text-red-200'
+                : 'bg-emerald-50 dark:bg-emerald-950/45 border-emerald-200/70 dark:border-emerald-800/65 text-emerald-950 dark:text-emerald-200'
             }`}
           >
             <span
               className={`text-[11px] font-semibold block ${
-                expectedCash < 0 ? 'text-red-800' : 'text-emerald-800'
+                expectedCash < 0 ? 'text-red-800 dark:text-red-300' : 'text-emerald-800 dark:text-emerald-300'
               }`}
             >
               Cash
             </span>
             <span
               className={`text-xl font-extrabold font-mono-num mt-0.5 block ${
-                expectedCash < 0 ? 'text-red-700' : 'text-emerald-700'
+                expectedCash < 0 ? 'text-red-700 dark:text-red-300' : 'text-emerald-700 dark:text-emerald-300'
               }`}
             >
               {formatRupiah(expectedCash)}
@@ -699,7 +711,7 @@ export function LiveSummarySidebar({
             {(cashOut > 0 || cashIn > 0) && (
               <p
                 className={`text-[10px] font-mono-num leading-snug ${
-                  expectedCash < 0 ? 'text-red-800/85' : 'text-emerald-800/85'
+                  expectedCash < 0 ? 'text-red-800/85 dark:text-red-300/90' : 'text-emerald-800/85 dark:text-emerald-300/90'
                 }`}
               >
                 CASH POS {formatRupiah(metrics.netOmset - metrics.totalNonTunai)}
@@ -710,7 +722,7 @@ export function LiveSummarySidebar({
             {!hasQrDiff && negativeStockVariances.length > 0 && (
               <p
                 className={`text-[10px] leading-snug pt-0.5 ${
-                  expectedCash < 0 ? 'text-red-900/90' : 'text-emerald-900/90'
+                  expectedCash < 0 ? 'text-red-900/90 dark:text-red-200' : 'text-emerald-900/90 dark:text-emerald-200'
                 }`}
               >
                 💡 {qrBcaDretail > 0 ? 'QR BCA pas — ' : ''}kemungkinan kurang input tunai:{' '}
@@ -722,11 +734,11 @@ export function LiveSummarySidebar({
           </div>
 
           {/* Row 5: Cash Fisik / Hitungan Manual & Live Comparison */}
-          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 space-y-2">
+          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200/60 dark:border-slate-700/70 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="input-manual-cash"
-                className="text-[11px] font-semibold text-slate-700 whitespace-nowrap"
+                className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
               >
                 Cash Fisik / Hitungan Manual
               </label>
@@ -734,15 +746,15 @@ export function LiveSummarySidebar({
                 <button
                   type="button"
                   onClick={() => onUpdateManualCash(null)}
-                  className="text-[10px] font-semibold text-slate-400 hover:text-red-600 cursor-pointer"
+                  className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
                 >
                   Reset
                 </button>
               )}
             </div>
 
-            <div className="flex items-center gap-1 bg-white rounded-lg border border-slate-200 focus-within:border-slate-400 px-2.5 h-9">
-              <span className="text-[11px] font-semibold text-slate-400 shrink-0">Rp</span>
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-950/75 rounded-lg border border-slate-200 dark:border-slate-700 focus-within:border-slate-400 dark:focus-within:border-slate-500 px-2.5 h-10 sm:h-9">
+              <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 shrink-0">Rp</span>
               <SafeNumericInput
                 id="input-manual-cash"
                 ariaLabel="Cash Fisik / Hitungan Manual"
@@ -753,24 +765,24 @@ export function LiveSummarySidebar({
                 formatDisplay={formatThousandsID}
                 onChange={(n) => onUpdateManualCash?.(n)}
                 onClearNullable={() => onUpdateManualCash?.(null)}
-                className="w-full min-w-0 text-xs sm:text-sm font-bold font-mono-num text-slate-900 placeholder:font-normal placeholder:text-slate-400 bg-transparent focus:outline-none text-right"
+                className="w-full min-w-0 text-sm sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 placeholder:font-normal placeholder:text-slate-400 dark:placeholder:text-slate-500 bg-transparent focus:outline-none text-right"
               />
             </div>
 
             {!hasPrintedCash ? (
-              <p className="text-[10px] text-slate-500 leading-snug">
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
                 Isi Cash manual untuk cek kecocokan dengan Omset Bersih
               </p>
             ) : isCashMatch ? (
-              <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-bold font-mono-num leading-none">
+              <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold font-mono-num leading-none">
                 <span>✓ Pas dengan Omset Bersih ({formatRupiah(netOmset)})</span>
               </div>
             ) : (
               <div
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold font-mono-num leading-none ${
                   cashDiff < 0
-                    ? 'bg-red-100 text-red-800'
-                    : 'bg-orange-100 text-orange-800'
+                    ? 'bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300'
+                    : 'bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300'
                 }`}
               >
                 <span>
@@ -783,14 +795,14 @@ export function LiveSummarySidebar({
         </section>
 
         {/* 3. TABEL ITEM RINGKAS + FOOTNOTE MIX + STATUS SELISIH */}
-        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-4 space-y-2.5">
+        <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-3.5 sm:p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2 lg:hidden">
-            <span className="text-xs font-bold text-slate-800">Rincian Tabel Stok</span>
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Rincian Tabel Stok</span>
             <button
               type="button"
               onClick={() => setMobileTableOpen((prev) => !prev)}
               aria-expanded={mobileTableOpen}
-              className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+              className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
             >
               <span>{mobileTableOpen ? 'Tutup Tabel' : 'Lihat Tabel'}</span>
               <ChevronDown
@@ -803,14 +815,14 @@ export function LiveSummarySidebar({
           <div className={mobileTableOpen ? 'block' : 'hidden lg:block'}>
           <table className="w-full table-fixed text-xs">
             <thead>
-              <tr className="border-b border-slate-200 text-slate-500">
+              <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400">
                 <th className="py-1.5 text-left font-semibold">Item</th>
                 <th className="py-1.5 w-11 text-right font-semibold">Lama</th>
                 <th className="py-1.5 w-11 text-right font-semibold">Pakai</th>
                 <th className="py-1.5 w-11 text-right font-semibold">Sisa</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {CIMOL_CATEGORIES.filter((cat) => cat.key !== 'kuah').map((cat) => {
                 const avail = availableStock[cat.key];
                 const usedVal = effectiveSales[cat.key];
@@ -833,23 +845,23 @@ export function LiveSummarySidebar({
                 }
                 return (
                   <tr key={cat.key}>
-                    <td className="py-1.5 pr-1 font-medium text-slate-800 leading-tight">
+                    <td className="py-1.5 pr-1 font-medium text-slate-800 dark:text-slate-200 leading-tight">
                       <span>{cat.name}</span>
                       {dryHint && (
-                        <span className="block text-[10px] font-normal text-slate-500 font-mono-num">
+                        <span className="block text-[10px] font-normal text-slate-500 dark:text-slate-400 font-mono-num">
                           {dryHint}
                         </span>
                       )}
                     </td>
-                    <td className="py-1.5 w-11 text-right font-mono-num text-slate-600">
+                    <td className="py-1.5 w-11 text-right font-mono-num text-slate-600 dark:text-slate-400">
                       {oldStock[cat.key]}
                     </td>
-                    <td className="py-1.5 w-11 text-right font-mono-num text-slate-900 font-semibold">
+                    <td className="py-1.5 w-11 text-right font-mono-num text-slate-900 dark:text-slate-100 font-semibold">
                       {usedVal}
                     </td>
                     <td
                       className={`py-1.5 w-11 text-right font-mono-num ${
-                        avail === 0 ? 'text-slate-400' : 'text-slate-900 font-bold'
+                        avail === 0 ? 'text-slate-400 dark:text-slate-500' : 'text-slate-900 dark:text-slate-100 font-bold'
                       }`}
                     >
                       {avail}
@@ -859,17 +871,17 @@ export function LiveSummarySidebar({
               })}
 
               {/* Highlighted Packaging Rows */}
-              <tr className="bg-slate-50 font-semibold">
-                <td className="py-1.5 pl-1.5 pr-1 text-slate-800 rounded-l-md">Paper Bag</td>
-                <td className="py-1.5 w-11 text-right font-mono-num text-slate-600">
+              <tr className="bg-slate-50 dark:bg-slate-800/75 font-semibold">
+                <td className="py-1.5 pl-1.5 pr-1 text-slate-800 dark:text-slate-200 rounded-l-md">Paper Bag</td>
+                <td className="py-1.5 w-11 text-right font-mono-num text-slate-600 dark:text-slate-400">
                   {paperBag.old}
                 </td>
-                <td className="py-1.5 w-11 text-right font-mono-num text-slate-900">
+                <td className="py-1.5 w-11 text-right font-mono-num text-slate-900 dark:text-slate-100">
                   {paperBag.used}
                 </td>
                 <td
                   className={`py-1.5 w-11 pr-1.5 text-right font-mono-num rounded-r-md ${
-                    paperBag.available === 0 ? 'text-slate-400' : 'text-slate-900 font-bold'
+                    paperBag.available === 0 ? 'text-slate-400 dark:text-slate-500' : 'text-slate-900 dark:text-slate-100 font-bold'
                   }`}
                 >
                   {paperBag.available}
@@ -879,28 +891,28 @@ export function LiveSummarySidebar({
               {KUAH_PACKAGING_ITEMS.map((kpMeta) => {
                 const kp = kuahPackaging[kpMeta.key];
                 return (
-                  <tr key={kpMeta.key} className="bg-slate-50/70">
-                    <td className="py-1.5 pl-1.5 pr-1 font-medium text-slate-700 leading-tight">
+                  <tr key={kpMeta.key} className="bg-slate-50/70 dark:bg-slate-800/50">
+                    <td className="py-1.5 pl-1.5 pr-1 font-medium text-slate-700 dark:text-slate-300 leading-tight">
                       <span>{kpMeta.name}</span>
                       {kpMeta.key === 'paperBowl' &&
                         (kuahSummary ||
                           (effectiveSales.kuah > 0
                             ? `Cimol Kuah ${effectiveSales.kuah}`
                             : '')) && (
-                          <span className="block text-[10px] font-normal text-slate-500 font-mono-num">
+                          <span className="block text-[10px] font-normal text-slate-500 dark:text-slate-400 font-mono-num">
                             {kuahSummary || `Cimol Kuah ${effectiveSales.kuah}`}
                           </span>
                         )}
                     </td>
-                    <td className="py-1.5 w-11 text-right font-mono-num text-slate-600">
+                    <td className="py-1.5 w-11 text-right font-mono-num text-slate-600 dark:text-slate-400">
                       {kp.old}
                     </td>
-                    <td className="py-1.5 w-11 text-right font-mono-num text-slate-900 font-semibold">
+                    <td className="py-1.5 w-11 text-right font-mono-num text-slate-900 dark:text-slate-100 font-semibold">
                       {kp.used}
                     </td>
                     <td
                       className={`py-1.5 w-11 pr-1.5 text-right font-mono-num ${
-                        kp.available === 0 ? 'text-slate-400' : 'text-slate-900 font-bold'
+                        kp.available === 0 ? 'text-slate-400 dark:text-slate-500' : 'text-slate-900 dark:text-slate-100 font-bold'
                       }`}
                     >
                       {kp.available}
@@ -913,7 +925,7 @@ export function LiveSummarySidebar({
 
           {/* 1-line Mix footnote right below packaging rows */}
           {hasAnyMixSales(mixSales) && mixSales && (
-            <p className="text-xs font-mono-num text-slate-600 px-1 pt-2 leading-snug">
+            <p className="text-xs font-mono-num text-slate-600 dark:text-slate-300 px-1 pt-2 leading-snug">
               Mix Terjual: <strong>{calcMixPortions(mixSales)} porsi</strong> (
               {calcMixUnits(mixSales)} stok)
               {formatMixVariantsSummary(mixSales)
@@ -925,21 +937,21 @@ export function LiveSummarySidebar({
 
           {/* Status Selisih */}
           {varianceItems.length === 0 ? (
-            <div className="rounded-xl bg-emerald-50 px-3 py-2 flex items-center gap-2 text-xs text-emerald-800">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/45 border border-emerald-200/70 dark:border-emerald-800/60 px-3 py-2 flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span className="font-semibold">✓ Selisih: 0 (Stok Pas)</span>
             </div>
           ) : (
             <div
               role="alert"
-              className="rounded-xl bg-red-50 px-3 py-2 space-y-0.5 text-xs text-red-900"
+              className="rounded-xl bg-red-50 dark:bg-red-950/45 border border-red-200/70 dark:border-red-800/60 px-3 py-2 space-y-0.5 text-xs text-red-900 dark:text-red-200"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-red-900">
-                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span className="inline-flex items-center gap-1.5 font-semibold text-red-900 dark:text-red-200">
+                  <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
                   <span>Selisih Stok</span>
                 </span>
-                <span className="font-mono-num font-bold text-red-700 shrink-0">
+                <span className="font-mono-num font-bold text-red-700 dark:text-red-300 shrink-0">
                   {totalReadyDiff === 0
                     ? 'Ada selisih'
                     : totalReadyDiff > 0
@@ -947,7 +959,7 @@ export function LiveSummarySidebar({
                       : `${totalReadyDiff}`}
                 </span>
               </div>
-              <p className="text-[11px] font-mono-num text-red-800 leading-snug">
+              <p className="text-[11px] font-mono-num text-red-800 dark:text-red-300 leading-snug">
                 {varianceItems.map((item) => item.label).join(', ')}
               </p>
             </div>

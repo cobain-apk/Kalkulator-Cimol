@@ -1,8 +1,266 @@
-import {memo, useState} from 'react';
-import {Minus, Plus, X} from 'lucide-react';
+import {memo, useRef, useState} from 'react';
+import {ArrowRight, Check, Minus, Plus, RotateCcw, X} from 'lucide-react';
+import {useModalBehavior} from '../hooks/useModalBehavior';
 import {CategoryThumbnail} from './CategoryThumbnail';
 import {SafeNumericInput} from './SafeNumericInput';
 import type {ItemDisplayMeta} from '../types/cimol';
+
+export interface StokBaruModalStepInfo {
+  index: number;
+  total: number;
+  nextLabel?: string;
+}
+
+export interface StokBaruModalProps {
+  isOpen: boolean;
+  category: ItemDisplayMeta;
+  oldValue: number;
+  initialNewValue: number;
+  stepInfo?: StokBaruModalStepInfo;
+  onClose: () => void;
+  onConfirm: (nextNewValue: number) => void;
+  onConfirmAndNext?: (nextNewValue: number) => void;
+}
+
+function getShortNextLabel(label: string): string {
+  return label
+    .replace(/^Cimol\s+/i, '')
+    .replace(/\s*\(Kuah\)$/i, '')
+    .trim();
+}
+
+export function StokBaruModal({
+  isOpen,
+  category,
+  oldValue,
+  initialNewValue,
+  stepInfo,
+  onClose,
+  onConfirm,
+  onConfirmAndNext,
+}: StokBaruModalProps) {
+  const [prevOpen, setPrevOpen] = useState(isOpen);
+  const [prevItemKey, setPrevItemKey] = useState(category.key);
+  const [draftNewValue, setDraftNewValue] = useState(initialNewValue);
+  const inputWrapRef = useRef<HTMLDivElement | null>(null);
+
+  if (isOpen !== prevOpen || (isOpen && category.key !== prevItemKey)) {
+    setPrevOpen(isOpen);
+    setPrevItemKey(category.key);
+    setDraftNewValue(initialNewValue);
+  }
+
+  const {keyboardInset, maxSheetHeight} = useModalBehavior(isOpen, onClose);
+
+  if (!isOpen) return null;
+
+  const cleanDraft = Math.max(0, draftNewValue);
+  const previewTotal = oldValue + cleanDraft;
+  const hasNextStep = Boolean(stepInfo?.nextLabel && onConfirmAndNext);
+
+  const handleConfirm = () => {
+    onConfirm(cleanDraft);
+  };
+
+  const handleConfirmAndNext = () => {
+    if (!onConfirmAndNext) return;
+    onConfirmAndNext(cleanDraft);
+    const inputEl = inputWrapRef.current?.querySelector('input');
+    if (inputEl && document.activeElement !== inputEl) {
+      try {
+        inputEl.focus();
+      } catch {
+        // Ignore focus errors on restricted browsers
+      }
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs p-0 sm:p-4"
+      style={keyboardInset > 0 ? {paddingBottom: keyboardInset} : undefined}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={`modal-stok-baru-${category.key}`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleConfirm();
+        }}
+        style={maxSheetHeight ? {maxHeight: maxSheetHeight} : undefined}
+        className="w-full sm:max-w-sm max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-sheet-up sm:animate-pop-in"
+      >
+        <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 shrink-0" />
+
+        {/* Sticky Header with Quick Selesai + Close */}
+        <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+          <div className="min-w-0">
+            <h3
+              id={`modal-stok-baru-${category.key}`}
+              className="text-base font-bold text-slate-900 dark:text-slate-100 truncate"
+            >
+              Stok Baru — {category.name}
+            </h3>
+            <p className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+              {stepInfo && (
+                <>
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    {stepInfo.index + 1}/{stepInfo.total}
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>
+                </>
+              )}
+              Lama {oldValue} + Baru{' '}
+              <strong className="text-emerald-700 dark:text-emerald-400">{cleanDraft}</strong> ={' '}
+              <strong className="text-slate-900 dark:text-slate-100">Total {previewTotal}</strong>
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="submit"
+              className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-all"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Selesai</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup modal"
+              className="w-9 h-9 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="p-4 overflow-y-auto overscroll-contain space-y-3">
+          <div
+            ref={inputWrapRef}
+            className="flex items-center h-12 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/75 overflow-hidden"
+          >
+            <button
+              type="button"
+              onClick={() => setDraftNewValue((v) => Math.max(0, v - 1))}
+              disabled={draftNewValue <= 0}
+              aria-label={`Kurangi draft Stok Baru ${category.name}`}
+              className="w-12 h-12 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 disabled:text-slate-300 dark:disabled:text-slate-600 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+            <SafeNumericInput
+              ariaLabel={`Stok Baru ${category.name}`}
+              value={draftNewValue}
+              onChange={setDraftNewValue}
+              resetKey={category.key}
+              autoFocus={true}
+              enterKeyHint="done"
+              allowFormSubmit={true}
+              onEnter={handleConfirm}
+              className="flex-1 min-w-0 h-12 text-center text-xl font-extrabold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent border-x border-slate-200 dark:border-slate-700 focus:outline-none focus:bg-emerald-50/40 dark:focus:bg-emerald-950/35"
+            />
+            <button
+              type="button"
+              onClick={() => setDraftNewValue((v) => v + 1)}
+              aria-label={`Tambah draft Stok Baru ${category.name}`}
+              className="w-12 h-12 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 cursor-pointer transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-4 gap-2">
+            <button
+              type="button"
+              onClick={() => setDraftNewValue(0)}
+              disabled={draftNewValue <= 0}
+              className="h-11 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:active:bg-slate-600 disabled:opacity-40 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>0</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDraftNewValue((v) => Math.max(0, v - 10))}
+              disabled={draftNewValue <= 0}
+              className="h-11 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:active:bg-slate-600 disabled:opacity-40 text-xs font-bold font-mono-num text-slate-700 dark:text-slate-200 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            >
+              -10
+            </button>
+            <button
+              type="button"
+              onClick={() => setDraftNewValue((v) => v + 5)}
+              className="h-11 rounded-xl bg-emerald-50 hover:bg-emerald-100 active:bg-emerald-200 dark:bg-emerald-950/50 dark:hover:bg-emerald-950/80 dark:active:bg-emerald-900/80 dark:border dark:border-emerald-800/60 text-xs font-bold font-mono-num text-emerald-800 dark:text-emerald-300 cursor-pointer transition-colors"
+            >
+              +5
+            </button>
+            <button
+              type="button"
+              onClick={() => setDraftNewValue((v) => v + 10)}
+              className="h-11 rounded-xl bg-emerald-50 hover:bg-emerald-100 active:bg-emerald-200 dark:bg-emerald-950/50 dark:hover:bg-emerald-950/80 dark:active:bg-emerald-900/80 dark:border dark:border-emerald-800/60 text-xs font-bold font-mono-num text-emerald-800 dark:text-emerald-300 cursor-pointer transition-colors"
+            >
+              +10
+            </button>
+          </div>
+        </div>
+
+        {/* Sticky Bottom Bar */}
+        <div
+          className={`px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/85 dark:bg-slate-800/60 shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:pb-3 ${
+            hasNextStep ? 'flex items-center gap-2' : 'grid grid-cols-2 gap-2.5'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={onClose}
+            className={`h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 active:scale-[0.99] text-slate-700 dark:text-slate-200 text-sm font-semibold cursor-pointer transition-all ${
+              hasNextStep ? 'px-3.5 shrink-0' : ''
+            }`}
+          >
+            Batal
+          </button>
+          {hasNextStep && stepInfo?.nextLabel ? (
+            <>
+              <button
+                type="submit"
+                className="h-11 px-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-950/80 active:scale-[0.99] text-emerald-800 dark:text-emerald-300 text-sm font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-all shrink-0"
+              >
+                <Check className="w-4 h-4 shrink-0" />
+                <span>Oke</span>
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleConfirmAndNext}
+                className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow-xs"
+              >
+                <span className="truncate">
+                  Lanjut: {getShortNextLabel(stepInfo.nextLabel)}
+                </span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="submit"
+              className="h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow-xs"
+            >
+              <Check className="w-4 h-4" />
+              <span>Oke</span>
+            </button>
+          )}
+        </div>
+      </form>
+    </div>
+  );
+}
 
 interface OldStockItemRowProps {
   category: ItemDisplayMeta;
@@ -10,6 +268,7 @@ interface OldStockItemRowProps {
   newValue: number;
   onOldChange: (nextValue: number) => void;
   onNewChange: (nextValue: number) => void;
+  onOpenNewModal?: () => void;
   unitLabel?: string;
 }
 
@@ -19,28 +278,26 @@ export const OldStockItemRow = memo(function OldStockItemRow({
   newValue,
   onOldChange,
   onNewChange,
+  onOpenNewModal,
 }: OldStockItemRowProps) {
-  const [modalOpen, setModalOpen] = useState(false);
-  const [draftNewValue, setDraftNewValue] = useState(newValue);
+  const [localModalOpen, setLocalModalOpen] = useState(false);
 
   const combinedTotal = oldValue + newValue;
   const hasNewStock = newValue > 0;
 
-  const openModal = () => {
-    setDraftNewValue(newValue);
-    setModalOpen(true);
-  };
-
-  const handleConfirmModal = () => {
-    onNewChange(Math.max(0, draftNewValue));
-    setModalOpen(false);
+  const handleOpenModal = () => {
+    if (onOpenNewModal) {
+      onOpenNewModal();
+    } else {
+      setLocalModalOpen(true);
+    }
   };
 
   return (
     <>
       <div
         className={`space-y-2.5 py-3.5 first:pt-1.5 last:pb-1 transition-colors ${
-          hasNewStock ? 'bg-emerald-50/45 -mx-3.5 px-3.5 sm:-mx-5 sm:px-5' : ''
+          hasNewStock ? 'bg-emerald-50/45 dark:bg-emerald-950/25 -mx-3.5 px-3.5 sm:-mx-5 sm:px-5' : ''
         }`}
       >
         {/* Top Row: Thumbnail + Item Name + Right-Aligned Stepper */}
@@ -51,16 +308,16 @@ export const OldStockItemRow = memo(function OldStockItemRow({
             </div>
 
             <div className="min-w-0 flex-1 space-y-0.5">
-              <h3 className="text-[15px] sm:text-base font-bold text-slate-900 leading-snug break-words">
+              <h3 className="text-[15px] sm:text-base font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
                 {category.name}
               </h3>
-              <p className="hidden sm:block text-xs text-slate-500 whitespace-nowrap tabular-nums">
+              <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
                 {hasNewStock ? (
                   <>
-                    Lama {oldValue} <span className="text-slate-300 mx-1">·</span>{' '}
-                    <span className="font-semibold text-emerald-700">+{newValue} Baru</span>{' '}
-                    <span className="text-slate-300 mx-1">·</span>{' '}
-                    <strong className="font-semibold text-slate-800">Total {combinedTotal}</strong>
+                    Lama {oldValue} <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>{' '}
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">+{newValue} Baru</span>{' '}
+                    <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>{' '}
+                    <strong className="font-semibold text-slate-800 dark:text-slate-200">Total {combinedTotal}</strong>
                   </>
                 ) : (
                   <span>Total stok {combinedTotal}</span>
@@ -69,13 +326,13 @@ export const OldStockItemRow = memo(function OldStockItemRow({
             </div>
           </div>
 
-          <div className="flex items-center h-10 w-[114px] sm:w-[128px] rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0">
+          <div className="flex items-center h-11 sm:h-10 w-[124px] sm:w-[128px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 overflow-hidden shrink-0">
             <button
               type="button"
               onClick={() => onOldChange(Math.max(0, oldValue - 1))}
               disabled={oldValue <= 0}
               aria-label={`Kurangi Stock Lama ${category.name}`}
-              className="w-9 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed shrink-0"
+              className="w-10 sm:w-9 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 disabled:text-slate-300 dark:disabled:text-slate-600 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed shrink-0 transition-colors"
             >
               <Minus className="w-4 h-4" />
             </button>
@@ -84,14 +341,14 @@ export const OldStockItemRow = memo(function OldStockItemRow({
               ariaLabel={`Stock Lama ${category.name}`}
               value={oldValue}
               onChange={onOldChange}
-              className="flex-1 min-w-0 h-10 text-center text-sm font-bold font-mono-num text-slate-900 bg-transparent border-x border-slate-200 focus:outline-none focus:bg-red-50/40"
+              className="flex-1 min-w-0 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent border-x border-slate-200 dark:border-slate-700 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
             />
 
             <button
               type="button"
               onClick={() => onOldChange(oldValue + 1)}
               aria-label={`Tambah Stock Lama ${category.name}`}
-              className="w-9 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+              className="w-10 sm:w-9 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 cursor-pointer shrink-0 transition-colors"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -99,13 +356,13 @@ export const OldStockItemRow = memo(function OldStockItemRow({
         </div>
 
         {/* Mobile Single-Line Stock Info */}
-        <p className="sm:hidden pl-0.5 text-xs text-slate-500 truncate tabular-nums">
+        <p className="sm:hidden pl-0.5 text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
           {hasNewStock ? (
             <>
-              Lama {oldValue} <span className="text-slate-300 mx-1">·</span>{' '}
-              <span className="font-semibold text-emerald-700">+{newValue} Baru</span>{' '}
-              <span className="text-slate-300 mx-1">·</span>{' '}
-              <strong className="font-semibold text-slate-800">Total {combinedTotal}</strong>
+              Lama {oldValue} <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>{' '}
+              <span className="font-semibold text-emerald-700 dark:text-emerald-400">+{newValue} Baru</span>{' '}
+              <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>{' '}
+              <strong className="font-semibold text-slate-800 dark:text-slate-200">Total {combinedTotal}</strong>
             </>
           ) : (
             <span>Total stok {combinedTotal}</span>
@@ -116,37 +373,37 @@ export const OldStockItemRow = memo(function OldStockItemRow({
         <div className="flex items-center justify-between gap-2 sm:pl-[50px]">
           <button
             type="button"
-            onClick={openModal}
-            className={`inline-flex items-center gap-1 whitespace-nowrap text-xs px-3 h-8 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+            onClick={handleOpenModal}
+            className={`inline-flex items-center gap-1 whitespace-nowrap text-xs px-3.5 h-10 sm:h-8 rounded-xl sm:rounded-lg border transition-all active:scale-[0.98] cursor-pointer shrink-0 ${
               hasNewStock
-                ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold'
-                : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium'
+                ? 'border-emerald-300 dark:border-emerald-800/75 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 font-semibold'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium'
             }`}
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
             <span>{hasNewStock ? `Stok Baru (${newValue})` : 'Stok Baru'}</span>
           </button>
 
-          <div className="grid grid-cols-3 gap-1 w-[114px] sm:w-[128px] shrink-0">
+          <div className="grid grid-cols-3 gap-1 w-[124px] sm:w-[128px] shrink-0">
             <button
               type="button"
               onClick={() => onOldChange(Math.max(0, oldValue - 10))}
               disabled={oldValue <= 0}
-              className="h-8 rounded-lg bg-slate-100/90 hover:bg-slate-200 disabled:opacity-40 text-xs font-medium font-mono-num text-slate-700 cursor-pointer disabled:cursor-not-allowed text-center"
+              className="h-10 sm:h-8 rounded-xl sm:rounded-lg bg-slate-100/90 hover:bg-slate-200 active:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:active:bg-slate-600 disabled:opacity-40 text-xs font-semibold font-mono-num text-slate-700 dark:text-slate-200 cursor-pointer disabled:cursor-not-allowed text-center transition-colors"
             >
               -10
             </button>
             <button
               type="button"
               onClick={() => onOldChange(oldValue + 5)}
-              className="h-8 rounded-lg bg-slate-100/90 hover:bg-slate-200 text-xs font-medium font-mono-num text-slate-700 cursor-pointer text-center"
+              className="h-10 sm:h-8 rounded-xl sm:rounded-lg bg-slate-100/90 hover:bg-slate-200 active:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:active:bg-slate-600 text-xs font-semibold font-mono-num text-slate-700 dark:text-slate-200 cursor-pointer text-center transition-colors"
             >
               +5
             </button>
             <button
               type="button"
               onClick={() => onOldChange(oldValue + 10)}
-              className="h-8 rounded-lg bg-slate-100/90 hover:bg-slate-200 text-xs font-medium font-mono-num text-slate-700 cursor-pointer text-center"
+              className="h-10 sm:h-8 rounded-xl sm:rounded-lg bg-slate-100/90 hover:bg-slate-200 active:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:active:bg-slate-600 text-xs font-semibold font-mono-num text-slate-700 dark:text-slate-200 cursor-pointer text-center transition-colors"
             >
               +10
             </button>
@@ -154,101 +411,18 @@ export const OldStockItemRow = memo(function OldStockItemRow({
         </div>
       </div>
 
-      {/* Modal Pop-up Input Stok Baru */}
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={`modal-stok-baru-${category.key}`}
-        >
-          <div className="w-full max-w-xs rounded-2xl bg-white shadow-xl p-4 sm:p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h3
-                id={`modal-stok-baru-${category.key}`}
-                className="text-base font-bold text-slate-900 truncate"
-              >
-                Stok Baru — {category.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                aria-label="Tutup modal"
-                className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2.5">
-              <div className="flex items-center h-11 rounded-xl border border-slate-300 bg-white overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setDraftNewValue((v) => Math.max(0, v - 1))}
-                  disabled={draftNewValue <= 0}
-                  className="w-11 h-11 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:text-slate-300 cursor-pointer"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
-                <SafeNumericInput
-                  ariaLabel={`Stok Baru ${category.name}`}
-                  value={draftNewValue}
-                  onChange={setDraftNewValue}
-                  className="flex-1 h-11 text-center text-lg font-bold font-mono-num text-slate-900 border-x border-slate-200 focus:outline-none focus:bg-emerald-50/40"
-                />
-                <button
-                  type="button"
-                  onClick={() => setDraftNewValue((v) => v + 1)}
-                  className="w-11 h-11 flex items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDraftNewValue((v) => Math.max(0, v - 10))}
-                  disabled={draftNewValue <= 0}
-                  className="h-9 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-xs font-bold font-mono-num text-slate-700 cursor-pointer"
-                >
-                  -10
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDraftNewValue((v) => v + 5)}
-                  className="h-9 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-xs font-bold font-mono-num text-emerald-800 cursor-pointer"
-                >
-                  +5
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDraftNewValue((v) => v + 10)}
-                  className="h-9 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-xs font-bold font-mono-num text-emerald-800 cursor-pointer"
-                >
-                  +10
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmModal}
-                className="h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer"
-              >
-                Oke
-              </button>
-            </div>
-          </div>
-        </div>
+      {!onOpenNewModal && (
+        <StokBaruModal
+          isOpen={localModalOpen}
+          category={category}
+          oldValue={oldValue}
+          initialNewValue={newValue}
+          onClose={() => setLocalModalOpen(false)}
+          onConfirm={(nextVal) => {
+            onNewChange(nextVal);
+            setLocalModalOpen(false);
+          }}
+        />
       )}
     </>
   );

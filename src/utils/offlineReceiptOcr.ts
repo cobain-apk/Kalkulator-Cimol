@@ -67,8 +67,10 @@ export function classifyReceiptPaperMask(
     const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
     gray[p] = lum;
 
-    // Kertas termal cenderung netral (saturasi rendah), bukan merah pekat, dan lebih terang dari meja gelap
-    if (redExcess < 28 && sat < 52 && minC > 48) {
+    // Kertas termal & layar tablet putih netral (atau silau lampu hangat di atas area terang), tolak meja/silau merah
+    const isWarmWhiteScreenHighlight =
+      redExcess < 28 && minC > 110 && lum > 155 && sat < 110;
+    if ((redExcess < 28 && sat < 52 && minC > 48) || isWarmWhiteScreenHighlight) {
       isPaper[p] = 1;
       paperCount++;
     }

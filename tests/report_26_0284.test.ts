@@ -607,4 +607,100 @@ test('26-0284 variasi format MODIFIER dari Apps Script /exec (sebaris spasi/titi
   }
 });
 
+test('26-0286 tablet 5 foto: Ngeju Ayam BIG dipertahankan BIG & terhitung 1 Ayam Besar + 1 Mozza Besar, total 25 Bag & omset 382.500', () => {
+  const raw260286 = `[Foto 1]
+Pratinjau Settlement
+RINGKASAN
+X
+----------Shift Report Settlement----------
+OP : Jasir14
+Sales Receipt : 23
+Total Customer : 23
+ReportNo : 26-0286
+First Login : 23-12-26 15:23:02
+Start : 23-12-26 15:23:18
+End : 23-12-26 22:01:28
+Category:Bundling
+Ngeju Ayam BIG 40.000 1 40.000
+
+[Foto 2]
+Category:Bundling
+Total 1 40.000
+Category:Cimol Ayam
+CIMOL AYAM PORSI BESAR 17.000 1 17.000
+Total 1 17.000
+Category:Cimol Bojot
+CIMOL BOJOT PORSI BESAR 12.000 5 60.000
+CIMOL BOJOT PORSI KECIL 6.000 4 24.000
+Category:Cimol Mix
+
+[Foto 3]
+Total 9 84.000
+Category:Cimol Mix
+MIX BOJOT BEEF 18.000 1 18.000
+MIX MOZZA AYAM 20.000 2 40.000
+Total 3 58.000
+Category:Cimol Mozza
+CIMOL MOZZA PORSI BESAR 22.000 6 132.000
+CIMOL MOZZA PORSI KECIL 13.000 4 52.000
+Total 10 184.000
+---MODIFIER---
+Bumbu 1
+-Asin Pedas 1
+
+[Foto 4]
+-Lv 2 1
+-Lv 1 6
+Ngeju Ayam BIG Menu 1 1
+-Cimol Ayam Porsi Besar 1
+Ngeju Ayam BIG Menu 2 1
+-Cimol Mozzarella Porsi Besar 1
+Toping Untuk Porsi Besar 27
+-Tidak Pakai 2
+-Daun Jeruk 13
+-Bawang Putih Goreng 12
+Topping 1 1
+
+[Foto 5]
+---SUMMARY SALES---
+ITEM SALES 383.000
+DISCOUNT BILL (500)
+GROSS SALES 382.500
+OMSET 382.500
+---METHOD OF PAYMENT---
+CASH 134.000
+QR BCA 209.000
+TIKTOK GO 39.500
+Total 382.500
+---JENIS PEMESANAN---
+TAKE AWAY 382.500
+Total 382.500`;
+
+  const cleaned = neatSalesOcrText(raw260286);
+  const parsed = parseSalesReceiptWithRules(cleaned, parseReceiptFromText);
+  assert.equal(parsed.headerMeta?.reportNo, '26-0286');
+  assert.equal(parsed.headerMeta?.operator, 'Jasir14');
+
+  const bundlingItem = parsed.subItems.find((it) => it.category === 'bundling');
+  assert.ok(bundlingItem);
+  assert.match(bundlingItem!.name, /Ngeju Ayam BIG/i);
+  assert.equal(bundlingItem!.size, 'besar');
+
+  assert.deepEqual(parsed.detectedBreakdown.ayam, {besar: 2, kecil: 0});
+  assert.deepEqual(parsed.detectedBreakdown.bojot, {besar: 5, kecil: 4});
+  assert.deepEqual(parsed.detectedBreakdown.mozza, {besar: 7, kecil: 4});
+  assert.deepEqual(parsed.detectedBreakdown.bundlingBreakdown, {
+    ayam: {besar: 1, kecil: 0},
+    mozza: {besar: 1, kecil: 0},
+  });
+  assert.equal(parsed.mixSales.bojotBeef, 1);
+  assert.equal(parsed.mixSales.mozzaAyam, 2);
+  assert.equal(calcPaperBagFromSales(parsed.detectedBreakdown, parsed.mixSales), 25);
+  assert.equal(parsed.detectedPayments.totalOmset, 382500);
+  assert.equal(parsed.detectedPayments.totalCash, 134000);
+  assert.equal(parsed.detectedPayments.qrBca, 209000);
+  assert.equal(parsed.detectedPayments.tiktokGo, 39500);
+  assert.equal(parsed.detectedPayments.cashValidationDiff, 0);
+});
+
 

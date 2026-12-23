@@ -37,6 +37,7 @@ export const STORAGE_PRICES_KEY = 'hitung_cimol_prices_v2';
 export const STORAGE_ACTIVE_SO_ID_KEY = 'hitung_cimol_active_so_id_v1';
 export const STORAGE_OCR_MODE_KEY = 'hitung_cimol_ocr_mode_v1';
 export const STORAGE_OCR_MODE_EXPLICIT_KEY = 'hitung_cimol_ocr_mode_user_v1';
+export const STORAGE_THEME_KEY = 'hitung_cimol_theme_v1';
 export const STORAGE_SAVED_OUTLET_KEY = 'hitung_cimol_so_saved_outlet_v1';
 export const STORAGE_SAVED_PETUGAS_KEY = 'hitung_cimol_so_saved_petugas_v1';
 

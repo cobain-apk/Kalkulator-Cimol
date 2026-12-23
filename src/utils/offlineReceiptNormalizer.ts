@@ -916,7 +916,11 @@ function standardizeOfflineItemName(
       /\b(?:ngeju|double|doble)\b/i.test(cleaned) &&
       /\b(?:ayam|aw)\b/i.test(cleaned)
     ) {
-      const sizeWord = /\b(?:large|besar)\b/i.test(cleaned) ? 'LARGE' : 'SMALL';
+      const sizeWord = /\bbig\b/i.test(cleaned)
+        ? 'BIG'
+        : /\b(?:large|besar)\b/i.test(cleaned)
+          ? 'LARGE'
+          : 'SMALL';
       return `Ngeju Ayam ${sizeWord}`;
     }
     if (/\b(?:double|doble)\b/i.test(cleaned)) {
@@ -926,7 +930,11 @@ function standardizeOfflineItemName(
       return 'Double Ngeju';
     }
     if (/\b(?:beef|sapi)\b/i.test(cleaned)) {
-      const sizeWord = /\b(?:large|besar)\b/i.test(cleaned) ? 'LARGE' : 'SMALL';
+      const sizeWord = /\bbig\b/i.test(cleaned)
+        ? 'BIG'
+        : /\b(?:large|besar)\b/i.test(cleaned)
+          ? 'LARGE'
+          : 'SMALL';
       return `Ngeju Beef ${sizeWord}`;
     }
     if (
@@ -934,7 +942,11 @@ function standardizeOfflineItemName(
       !/\b(?:beef|sapi)\b/i.test(cleaned) &&
       (/\b(?:ayam|aw)\b/i.test(cleaned) || (unitPrice > 0 && unitPrice <= 24000))
     ) {
-      const sizeWord = /\b(?:large|besar)\b/i.test(cleaned) ? 'LARGE' : 'SMALL';
+      const sizeWord = /\bbig\b/i.test(cleaned)
+        ? 'BIG'
+        : /\b(?:large|besar)\b/i.test(cleaned)
+          ? 'LARGE'
+          : 'SMALL';
       return `Ngeju Ayam ${sizeWord}`;
     }
   }

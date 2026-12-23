@@ -3632,11 +3632,13 @@ function buildFallbackImpactForSubItem(item: ReceiptSubItem): string {
     return `+${q * 2} Mix, +${q} Bag`;
   }
   if (item.category === 'bundling') {
+    const mult =
+      item.size === 'besar' || /\b(?:big|large|besar|jumbo)\b/i.test(item.name) ? 2 : 1;
     if (/\b(?:beef|sapi)\b/i.test(item.name)) {
-      return `+${q} Beef, +${q} Mozza, +${q * 2} Bag`;
+      return `+${q * mult} Beef, +${q * mult} Mozza, +${q * 2} Bag`;
     }
     if (/\b(?:ayam|chicken)\b/i.test(item.name)) {
-      return `+${q} Ayam, +${q} Mozza, +${q * 2} Bag`;
+      return `+${q * mult} Ayam, +${q * mult} Mozza, +${q * 2} Bag`;
     }
     return `+${q * 2} Mozza, +${q} Bag`;
   }
@@ -4012,6 +4014,10 @@ export function sanitizeParsedReceiptResult<T extends SanitizableParsedReceipt>(
           };
         };
 
+        const fallbackSize: 'besar' | 'kecil' =
+          it.size === 'besar' || /\b(?:big|large|besar|jumbo)\b/i.test(it.name)
+            ? 'besar'
+            : 'kecil';
         const totalRemainingModPortions = bundlingModChoices.reduce((s, c) => s + c.remaining, 0);
         if (
           !isExplicitBeef &&
@@ -4036,11 +4042,11 @@ export function sanitizeParsedReceiptResult<T extends SanitizableParsedReceipt>(
             };
           }
         } else if (isExplicitBeef) {
-          applyBundlingPart('beef', 'kecil', qty);
-          applyBundlingPart('mozza', 'kecil', qty);
+          applyBundlingPart('beef', fallbackSize, qty);
+          applyBundlingPart('mozza', fallbackSize, qty);
         } else if (isExplicitAyam) {
-          applyBundlingPart('ayam', 'kecil', qty);
-          applyBundlingPart('mozza', 'kecil', qty);
+          applyBundlingPart('ayam', fallbackSize, qty);
+          applyBundlingPart('mozza', fallbackSize, qty);
         } else {
           applyBundlingPart('mozza', 'besar', qty);
         }
@@ -4640,12 +4646,47 @@ export function rebuildParsedReceiptAggregates<T extends SanitizableParsedReceip
         nextKuahVariants.mozza += parseInt(kuahM[1], 10) || 0;
       }
 
-      if (isExplicitBeef) {
-        applyBundlingPart('beef', 'kecil', qty);
-        applyBundlingPart('mozza', 'kecil', qty);
+      const fallbackSize: 'besar' | 'kecil' =
+        it.size === 'besar' || /\b(?:big|large|besar|jumbo)\b/i.test(it.name)
+          ? 'besar'
+          : 'kecil';
+
+      const parsedCats: Array<{cat: 'bojot' | 'mozza' | 'ayam' | 'beef'; units: number}> = [];
+      const catPatterns: Array<{cat: 'bojot' | 'mozza' | 'ayam' | 'beef'; rx: RegExp}> = [
+        {cat: 'bojot', rx: /\+(\d+)\s*Bojot\b/i},
+        {cat: 'mozza', rx: /\+(\d+)\s*Mozza\b/i},
+        {cat: 'ayam', rx: /\+(\d+)\s*Ayam\b/i},
+        {cat: 'beef', rx: /\+(\d+)\s*Beef\b/i},
+      ];
+      for (const {cat, rx} of catPatterns) {
+        if (cat === 'beef' && !isExplicitBeef) continue;
+        const cm = rx.exec(impText);
+        if (cm) {
+          const u = parseInt(cm[1], 10) || 0;
+          if (u > 0) parsedCats.push({cat, units: u});
+        }
+      }
+      const totalImpUnits = parsedCats.reduce((s, x) => s + x.units, 0);
+
+      if (parsedCats.length >= 2 && bagQty > 0 && totalImpUnits >= bagQty) {
+        let extraBesarBags = Math.max(0, totalImpUnits - bagQty);
+        for (const entry of parsedCats) {
+          if (parsedCats.length === 2 && extraBesarBags === bagQty) {
+            applyBundlingPart(entry.cat, 'besar', Math.max(qty, Math.round(entry.units / BESAR_WEIGHT)));
+          } else if (entry.units >= BESAR_WEIGHT && extraBesarBags > 0 && entry.units % BESAR_WEIGHT === 0) {
+            const pQty = Math.round(entry.units / BESAR_WEIGHT);
+            applyBundlingPart(entry.cat, 'besar', pQty);
+            extraBesarBags = Math.max(0, extraBesarBags - pQty);
+          } else {
+            applyBundlingPart(entry.cat, 'kecil', entry.units);
+          }
+        }
+      } else if (isExplicitBeef) {
+        applyBundlingPart('beef', fallbackSize, qty);
+        applyBundlingPart('mozza', fallbackSize, qty);
       } else if (isExplicitAyam) {
-        applyBundlingPart('ayam', 'kecil', qty);
-        applyBundlingPart('mozza', 'kecil', qty);
+        applyBundlingPart('ayam', fallbackSize, qty);
+        applyBundlingPart('mozza', fallbackSize, qty);
       } else {
         const mozzaM = /\+(\d+)\s*Mozza\b/i.exec(impText);
         const mozzaUnits = mozzaM ? parseInt(mozzaM[1], 10) : qty * BESAR_WEIGHT;
@@ -4809,7 +4850,12 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
 
   const isZoneModifierStart = (ln: string) =>
     /^(?:-+\s*)?m[o0]d[i1l]f[i1l]er(?:\s*-+)?$/i.test(ln) ||
-    /^topp?ing\s+untuk\s+porsi/i.test(ln);
+    /^(?:topp?ing(?:\s+untuk\s+porsi|\s+\d+)|bumbu\s+\d+|level\s*pedas\b)/i.test(ln) ||
+    /^[-•*+]\s*(?:lv\.?\s*\d+|level\s*\d+|asin\s*pedas|asin\s*gurih|tidak\s*pakai|daun\s*jeruk|bawang\s*putih|balado|jagung\s*bakar|barbeque|cimol\b)/i.test(
+      ln,
+    ) ||
+    (!/\d{1,3}[.,]\d{3}/.test(ln) &&
+      /\b(?:double\s+(?:ngeju|creamy)|ngeju\s+(?:ayam|beef))\b[\s\S]*\bmenu\s*\d+\b/i.test(ln));
 
   const isZoneIgnoredStart = (ln: string) =>
     /^(?:-+\s*)?(?:void(?:\s+(?:bill|item|order))?|jenis\s*pemesanan|order\s*type)(?:\s*-+)?$/i.test(
