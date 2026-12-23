@@ -4,13 +4,16 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ClipboardCheck,
   History,
   Moon,
   Package,
+  Receipt,
   RefreshCw,
   RotateCcw,
   ShoppingBag,
   Sun,
+  Upload,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -162,6 +165,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<AppView>(() =>
     hasSavedActiveSo ? 'stock-opname' : 'old-stock',
   );
+  const [historyImportTrigger, setHistoryImportTrigger] = useState(0);
 
   const [baseOldStock, setBaseOldStock] = useState<CategoryStock>(() => initialBaseOldStock);
   const [addedNewStock, setAddedNewStock] = useState<CategoryStock>(() => initialAddedNewStock);
@@ -2883,14 +2887,15 @@ export default function App() {
       ref={topRef}
       className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#090E1A] text-[#0F172A] dark:text-slate-100 pb-32 sm:pb-28 lg:pb-12"
     >
-      {/* Clean Unboxed Top Bar */}
-      <header className="bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border-b border-slate-200/70 dark:border-slate-800 no-print">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 min-h-[60px] sm:min-h-[64px] py-1.5 flex items-center justify-between gap-3">
+      {/* Unified Solid Sticky Header: Brand + Utilities, Tab Bar, & Active Tab Context Sub-Bar */}
+      <header className="sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200/75 dark:border-slate-800 no-print">
+        {/* Tier 1: Brand + Theme Switch (Left) & Online/Offline + Reset (Right) */}
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-2 pb-1.5 flex items-center justify-between gap-2">
           <div className="flex flex-col items-start justify-center gap-0.5 min-w-0">
             <button
               type="button"
               onClick={() => setActiveView('old-stock')}
-              className="text-base sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-slate-50 leading-tight whitespace-nowrap shrink-0 cursor-pointer"
+              className="text-[15px] sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-slate-50 leading-tight whitespace-nowrap shrink-0 cursor-pointer"
             >
               Hitung Cimol
             </button>
@@ -2901,7 +2906,7 @@ export default function App() {
               aria-checked={themeMode === 'dark'}
               aria-label={`Mode Tampilan ${themeMode === 'dark' ? 'Gelap' : 'Terang'}`}
               onClick={handleToggleThemeMode}
-              className="group inline-flex items-center gap-2 h-7 px-1.5 -ml-1.5 rounded-xl hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 dark:focus-visible:ring-slate-500"
+              className="group inline-flex items-center gap-1.5 h-6 px-1 -ml-1 rounded-lg hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 dark:focus-visible:ring-slate-500"
               title={
                 themeMode === 'dark'
                   ? 'Mode Gelap aktif. Ketuk untuk beralih ke Mode Terang.'
@@ -2910,21 +2915,21 @@ export default function App() {
             >
               <span
                 aria-hidden="true"
-                className={`relative inline-flex items-center w-9 h-5 p-0.5 rounded-full transition-colors duration-200 ease-out shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.18)] motion-reduce:transition-none ${
+                className={`relative inline-flex items-center w-8 h-4.5 p-0.5 rounded-full transition-colors duration-200 ease-out shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.18)] motion-reduce:transition-none ${
                   themeMode === 'dark'
                     ? 'bg-indigo-500'
                     : 'bg-amber-400'
                 }`}
               >
                 <span
-                  className={`inline-flex items-center justify-center w-4 h-4 rounded-full bg-white shadow-[0_1px_3px_rgba(15,23,42,0.24)] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-active:scale-95 ${
-                    themeMode === 'dark' ? 'translate-x-4' : 'translate-x-0'
+                  className={`inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-white shadow-[0_1px_3px_rgba(15,23,42,0.24)] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-active:scale-95 ${
+                    themeMode === 'dark' ? 'translate-x-3.5' : 'translate-x-0'
                   }`}
                 >
                   {themeMode === 'dark' ? (
-                    <Moon className="w-[9px] h-[9px] text-indigo-600 stroke-[2.5]" />
+                    <Moon className="w-[8.5px] h-[8.5px] text-indigo-600 stroke-[2.5]" />
                   ) : (
-                    <Sun className="w-[9px] h-[9px] text-amber-600 stroke-[2.5]" />
+                    <Sun className="w-[8.5px] h-[8.5px] text-amber-600 stroke-[2.5]" />
                   )}
                 </span>
               </span>
@@ -2959,7 +2964,7 @@ export default function App() {
                 });
                 setSalesPhotos((prev) => resetPhotoScanItemsForModeSwitch(prev));
               }}
-              className="group inline-flex items-center gap-2 h-9 sm:h-8 px-2 rounded-xl hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 dark:focus-visible:ring-slate-500"
+              className="group inline-flex items-center gap-1.5 sm:gap-2 h-8 px-1.5 sm:px-2 rounded-lg hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 dark:focus-visible:ring-slate-500"
               title={
                 ocrMode === 'offline'
                   ? 'Mode OCR: Offline (Tesseract.js tanpa API). Klik untuk beralih ke Online.'
@@ -3001,12 +3006,12 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setInlineResetConfirm(true)}
-                className="h-9 sm:h-8 px-2.5 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-600 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-8 px-2.5 sm:px-3 rounded-lg border border-slate-200/55 dark:border-slate-700/50 bg-slate-50/75 dark:bg-slate-800/65 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Reset
               </button>
             ) : (
-              <div className="inline-flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1.5 py-0.5">
+              <div className="inline-flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700/55 rounded-lg px-1.5 py-0.5">
                 <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 pl-1 whitespace-nowrap">
                   Yakin?
                 </span>
@@ -3023,7 +3028,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setInlineResetConfirm(false)}
-                  className="h-7 sm:h-6 px-2 rounded-md bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-100 text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
+                  className="h-7 sm:h-6 px-2 rounded-md bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 border border-slate-200/60 dark:border-slate-600/60 text-slate-700 dark:text-slate-100 text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
                 >
                   Batal
                 </button>
@@ -3031,119 +3036,85 @@ export default function App() {
             )}
           </div>
         </div>
-      </header>
 
-      <PWAInstallButton />
-
-      {/* Separated Centered Shaded Tab Switcher with Single-Color Smooth Glide */}
-      <div className="sticky top-2.5 z-30 px-2.5 sm:px-6 pt-3 pb-1 pointer-events-none no-print">
-        <nav
-          aria-label="Navigasi tab utama"
-          className="pointer-events-auto relative overflow-hidden max-w-lg sm:max-w-xl mx-auto rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-gradient-to-b from-white via-white to-slate-100/95 dark:from-slate-900 dark:via-slate-900 dark:to-slate-950/95 backdrop-blur-md p-1.5 sm:p-2 shadow-[0_10px_26px_-6px_rgba(15,23,42,0.12),0_3px_8px_-2px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.6),0_4px_10px_-2px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)]"
-        >
-          {/* Subtle Ambient Top Shader */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-9 bg-[radial-gradient(ellipse_at_top,rgba(220,38,38,0.05),transparent_72%)] dark:bg-[radial-gradient(ellipse_at_top,rgba(239,68,68,0.12),transparent_72%)]"
-          />
-
-          <div
-            ref={navListRef}
-            className="relative flex items-center justify-between gap-1 sm:gap-2"
+        {/* Tier 2: Integrated Tab Switcher (Directly inside header surface, no floating outer box) */}
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 pb-2">
+          <nav
+            aria-label="Navigasi tab utama"
+            className="max-w-xl mx-auto rounded-xl bg-slate-100/90 dark:bg-slate-800/80 p-1"
           >
-            {navIndicator && activeView !== 'stock-opname' && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-xl overflow-hidden transition-[transform,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-                style={{
-                  transform: `translateX(${navIndicator.left}px)`,
-                  width: `${navIndicator.width}px`,
-                  backgroundColor: activeNavTabTheme.bg,
-                  boxShadow: activeNavTabTheme.shadow,
-                }}
-              >
-                <span className="absolute inset-0 bg-gradient-to-b from-white/18 to-black/10" />
-              </span>
-            )}
-
-            {navItems.map((item) => {
-              const isActive = activeView === item.id;
-              return (
-                <button
-                  key={item.id}
-                  ref={(el) => {
-                    navButtonRefs.current[item.id] = el;
+            <div ref={navListRef} className="relative grid grid-cols-4 gap-1">
+              {navIndicator && activeView !== 'stock-opname' && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-lg overflow-hidden transition-[transform,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                  style={{
+                    transform: `translateX(${navIndicator.left}px)`,
+                    width: `${navIndicator.width}px`,
+                    backgroundColor: activeNavTabTheme.bg,
+                    boxShadow: activeNavTabTheme.shadow,
                   }}
-                  type="button"
-                  onClick={() => setActiveView(item.id)}
-                  style={
-                    isActive && !navIndicator
-                      ? {
-                          backgroundColor: activeNavTabTheme.bg,
-                          boxShadow: activeNavTabTheme.shadow,
-                        }
-                      : undefined
-                  }
-                  className={`relative z-10 h-10 sm:h-11 px-2.5 sm:px-5 rounded-xl text-xs sm:text-sm leading-none whitespace-nowrap shrink-0 flex items-center justify-center cursor-pointer transition-colors duration-300 motion-reduce:transition-none ${
-                    isActive
-                      ? 'text-white font-bold'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-medium'
-                  }`}
                 >
-                  <span className="sm:hidden">{item.mobileLabel}</span>
-                  <span className="hidden sm:inline">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
-      </div>
+                  <span className="absolute inset-0 bg-gradient-to-b from-white/18 to-black/10" />
+                </span>
+              )}
 
-      {/* Main Content */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-3 sm:pt-6">
-        <div className="sr-only md:not-sr-only md:mb-4 md:flex md:items-center md:justify-between md:gap-2 no-print">
-          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
-            {activeView === 'old-stock' && 'Stock Lama'}
-            {activeView === 'sales' && 'Penjualan'}
-            {activeView === 'available-stock' && 'Stock Tersedia'}
-            {activeView === 'history' && 'Arsip & Riwayat Stok'}
-          </h1>
+              {navItems.map((item) => {
+                const isActive = activeView === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    ref={(el) => {
+                      navButtonRefs.current[item.id] = el;
+                    }}
+                    type="button"
+                    onClick={() => setActiveView(item.id)}
+                    style={
+                      isActive && !navIndicator
+                        ? {
+                            backgroundColor: activeNavTabTheme.bg,
+                            boxShadow: activeNavTabTheme.shadow,
+                          }
+                        : undefined
+                    }
+                    className={`relative z-10 h-9 sm:h-10 px-1 sm:px-4 rounded-lg text-[11px] sm:text-sm leading-none whitespace-nowrap flex items-center justify-center cursor-pointer transition-colors duration-300 motion-reduce:transition-none ${
+                      isActive
+                        ? 'text-white font-bold'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-medium'
+                    }`}
+                  >
+                    <span className="sm:hidden truncate">{item.mobileLabel}</span>
+                    <span className="hidden sm:inline">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
         </div>
 
-        {activeView === 'history' ? (
-          <HistoryView
-            records={records}
-            activeSessionData={activeSessionData}
-            onDeleteRecord={handleDeleteRecord}
-            onLoadFullSession={handleLoadFullSession}
-            onUseAsOldStock={handleUseLastHistoryStock}
-            onOpenStockOpname={handleOpenStockOpname}
-            onImportRestore={handleImportRestore}
-            onStartNew={() => setActiveView('old-stock')}
-          />
-        ) : activeView === 'old-stock' ? (
-          /* TAB 1: INPUT STOCK LAMA (Clean full-width card, NO Ringkasan Langsung / Ringkasan Keuangan) */
-          <div className="max-w-3xl mx-auto">
-            <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm dark:shadow-black/25 p-3.5 sm:p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Package className="w-4 h-4 sm:w-5 sm:h-5 text-red-600 dark:text-red-400 shrink-0" />
-                  <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+        {/* Tier 3: Active Tab Context Sub-Bar (Single hairline top divider, zero double borders) */}
+        <div className="border-t border-slate-100 dark:border-slate-800/80">
+          <div className="max-w-6xl mx-auto px-3.5 sm:px-6 h-10 sm:h-11 flex items-center justify-between gap-2">
+            {activeView === 'old-stock' && (
+              <>
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                  <Package className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+                  <span className="text-[13px] sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                     Stok Awal
-                  </h2>
+                  </span>
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => setReturModalOpen(true)}
-                    className={`h-9 sm:h-8 px-2.5 rounded-xl sm:rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    className={`h-8 px-2.5 rounded-lg border text-[11.5px] sm:text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                       hasAnyReturStock(returStock)
-                        ? 'border-red-200 dark:border-red-800/70 bg-red-50 dark:bg-red-950/50 hover:bg-red-100 dark:hover:bg-red-950/70 text-red-700 dark:text-red-300'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200'
+                        ? 'border-red-200/75 dark:border-red-800/60 bg-red-50/85 dark:bg-red-950/45 hover:bg-red-100/80 dark:hover:bg-red-950/70 text-red-700 dark:text-red-300'
+                        : 'border-slate-200/55 dark:border-slate-700/50 bg-slate-50/75 dark:bg-slate-800/65 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
                     }`}
                   >
-                    <RotateCcw className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
+                    <RotateCcw className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
                     <span>Retur</span>
                   </button>
 
@@ -3157,9 +3128,9 @@ export default function App() {
                           latestRecord.kuahPackaging,
                         )
                       }
-                      className="h-9 sm:h-8 px-2.5 rounded-xl sm:rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                      className="h-8 px-2.5 rounded-lg border border-slate-200/55 dark:border-slate-700/50 bg-slate-50/75 dark:bg-slate-800/65 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11.5px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                     >
-                      <History className="w-3.5 h-3.5" />
+                      <History className="w-3.5 h-3.5 shrink-0" />
                       <span className="sm:hidden">
                         Sisa Terakhir ({sumCimolVariantStock(latestRecord.availableStock)})
                       </span>
@@ -3169,8 +3140,123 @@ export default function App() {
                     </button>
                   )}
                 </div>
-              </div>
+              </>
+            )}
 
+            {activeView === 'sales' && (
+              <>
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                  <Receipt className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+                  <span className="text-[13px] sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    Penjualan
+                  </span>
+                </div>
+
+                <div className="text-[11.5px] sm:text-xs font-mono-num text-slate-500 dark:text-slate-400 whitespace-nowrap truncate tabular-nums">
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">
+                    {salesRecon.totalCimolStock}
+                  </strong>{' '}
+                  stok
+                  <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>
+                  <strong className="font-bold text-slate-900 dark:text-slate-100">
+                    {salesRecon.totalCimolPortions}
+                  </strong>{' '}
+                  porsi
+                  <span className="text-slate-300 dark:text-slate-600 mx-1">·</span>
+                  Sisa{' '}
+                  <strong className="font-bold text-emerald-700 dark:text-emerald-400">
+                    {sumCimolVariantStock(effectiveAvailableStock)}
+                  </strong>
+                </div>
+              </>
+            )}
+
+            {activeView === 'available-stock' && (
+              <>
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                  <ClipboardCheck className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+                  <span className="text-[13px] sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    Stock Tersisa
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {availableMismatchCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleJumpToNextMismatch}
+                      className="h-8 px-2.5 rounded-lg border border-red-200/75 dark:border-red-800/60 bg-red-50/85 dark:bg-red-950/45 hover:bg-red-100/80 dark:hover:bg-red-950/70 active:scale-[0.98] text-[11.5px] sm:text-xs font-bold text-red-700 dark:text-red-300 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap tabular-nums transition-all"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5 shrink-0" />
+                      <span>Ke Selisih ({availableMismatchCount})</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleFillExpectedAvailable}
+                    className="h-8 px-2.5 rounded-lg border border-slate-200/55 dark:border-slate-700/50 bg-slate-50/75 dark:bg-slate-800/65 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11.5px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                    <span className="sm:hidden">Hitung Ulang</span>
+                    <span className="hidden sm:inline">Hitung Ulang (Lama − Jual)</span>
+                  </button>
+                </div>
+              </>
+            )}
+
+            {activeView === 'history' && (
+              <>
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                  <History className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+                  <span className="text-[13px] sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    Riwayat
+                  </span>
+                  <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                    · {records.length} catatan
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setHistoryImportTrigger((prev) => prev + 1)}
+                  className="h-8 px-2.5 rounded-lg border border-slate-200/55 dark:border-slate-700/50 bg-slate-50/75 dark:bg-slate-800/65 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11.5px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
+                  <span>Import Teks</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <PWAInstallButton />
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-3 sm:pt-5">
+        <h1 className="sr-only">
+          {activeView === 'old-stock' && 'Stock Lama'}
+          {activeView === 'sales' && 'Penjualan'}
+          {activeView === 'available-stock' && 'Stock Tersedia'}
+          {activeView === 'history' && 'Arsip & Riwayat Stok'}
+        </h1>
+
+        {activeView === 'history' ? (
+          <HistoryView
+            records={records}
+            activeSessionData={activeSessionData}
+            onDeleteRecord={handleDeleteRecord}
+            onLoadFullSession={handleLoadFullSession}
+            onUseAsOldStock={handleUseLastHistoryStock}
+            onOpenStockOpname={handleOpenStockOpname}
+            onImportRestore={handleImportRestore}
+            onStartNew={() => setActiveView('old-stock')}
+            importTrigger={historyImportTrigger}
+          />
+        ) : activeView === 'old-stock' ? (
+          /* TAB 1: INPUT STOCK LAMA (Clean full-width card, NO Ringkasan Langsung / Ringkasan Keuangan) */
+          <div className="max-w-3xl mx-auto">
+            <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/75 dark:border-slate-800 shadow-sm dark:shadow-black/25 p-3.5 sm:p-5 space-y-4">
               {hasAnyReturStock(returStock) && (
                 <div className="rounded-xl border border-red-200/80 dark:border-red-800/60 bg-red-50/70 dark:bg-red-950/40 px-3 py-2 flex items-center justify-between gap-2 text-xs text-red-800 dark:text-red-300">
                   <span className="font-mono-num leading-snug">
@@ -3636,36 +3722,8 @@ export default function App() {
                 <>
                   <section
                     ref={availableStockSectionRef}
-                    className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm dark:shadow-black/25 p-3.5 sm:p-5 space-y-3"
+                    className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/75 dark:border-slate-800 shadow-sm dark:shadow-black/25 p-3.5 sm:p-5 space-y-3"
                   >
-                    {/* Header with Ke Selisih & Hitung Ulang */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
-                      <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
-                        Stock Tersedia Sekarang
-                      </h2>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {availableMismatchCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={handleJumpToNextMismatch}
-                            className="h-10 sm:h-9 px-3 rounded-lg border border-red-200 dark:border-red-800/70 bg-red-50 dark:bg-red-950/50 hover:bg-red-100 dark:hover:bg-red-950/70 active:scale-[0.98] text-xs font-bold text-red-700 dark:text-red-300 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap tabular-nums transition-all"
-                          >
-                            <ArrowDown className="w-3.5 h-3.5 shrink-0" />
-                            <span>Ke Selisih ({availableMismatchCount})</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={handleFillExpectedAvailable}
-                          className="h-10 sm:h-9 px-3 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700/80 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          <span>Hitung Ulang (Lama − Jual)</span>
-                        </button>
-                      </div>
-                    </div>
-
                     {autofillNotice && (
                       <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/45 border border-transparent dark:border-emerald-800/60 px-3 py-2 flex items-center gap-2 text-xs font-medium text-emerald-800 dark:text-emerald-300">
                         <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -3861,7 +3919,7 @@ export default function App() {
             </div>
 
             {/* Right Live Summary Sidebar (shown on Tab 2 & Tab 3 only) */}
-            <div className="lg:col-span-4 lg:sticky lg:top-20">
+            <div className="lg:col-span-4 lg:sticky lg:top-40">
               <LiveSummarySidebar
                 activeView={activeView}
                 onNavigate={setActiveView}

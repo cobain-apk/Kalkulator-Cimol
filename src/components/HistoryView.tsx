@@ -76,6 +76,7 @@ interface HistoryViewProps {
     prependDirect?: boolean;
   }) => void;
   onStartNew: () => void;
+  importTrigger?: number;
 }
 
 export function HistoryView({
@@ -87,6 +88,7 @@ export function HistoryView({
   onOpenStockOpname,
   onImportRestore,
   onStartNew,
+  importTrigger,
 }: HistoryViewProps) {
   const importFileInputRef = useRef<HTMLInputElement | null>(null);
   const importSoImageInputRef = useRef<HTMLInputElement | null>(null);
@@ -127,6 +129,20 @@ export function HistoryView({
     });
     setSoImagePreviewName('');
   }, []);
+
+  const prevImportTriggerRef = useRef(importTrigger);
+  useEffect(() => {
+    if (
+      importTrigger !== undefined &&
+      importTrigger > 0 &&
+      importTrigger !== prevImportTriggerRef.current
+    ) {
+      prevImportTriggerRef.current = importTrigger;
+      setImportError(null);
+      clearSoImagePreview();
+      setImportModalOpen(true);
+    }
+  }, [importTrigger, clearSoImagePreview]);
 
   const closeImportModal = useCallback(() => {
     if (isImportBusy) return;
@@ -452,30 +468,32 @@ export function HistoryView({
 
   return (
     <div className="space-y-4">
-      {/* Clean Header with Import Teks Button Only */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 no-print">
-        <div>
-          <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
-            Riwayat Perhitungan
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
-            {records.length} catatan tersimpan
-          </p>
-        </div>
+      {/* Clean Header when rendered standalone without parent sticky sub-bar */}
+      {importTrigger === undefined && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 no-print">
+          <div>
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
+              Riwayat Perhitungan
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+              {records.length} catatan tersimpan
+            </p>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setImportError(null);
-            clearSoImagePreview();
-            setImportModalOpen(true);
-          }}
-          className="h-10 sm:h-9 px-3.5 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-        >
-          <Upload className="w-3.5 h-3.5" />
-          <span>Import Teks</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => {
+              setImportError(null);
+              clearSoImagePreview();
+              setImportModalOpen(true);
+            }}
+            className="h-10 sm:h-9 px-3.5 sm:px-3 rounded-xl border border-slate-200/60 dark:border-slate-700/55 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Import Teks</span>
+          </button>
+        </div>
+      )}
 
       {importToast && (
         <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/60 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
