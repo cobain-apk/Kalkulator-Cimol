@@ -13,6 +13,8 @@ import {
   RefreshCw,
   RotateCcw,
   ShoppingBag,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import {
   CIMOL_CATEGORIES,
@@ -3006,6 +3008,9 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              role="switch"
+              aria-checked={ocrMode === 'online'}
+              aria-label={`Mode OCR ${ocrMode === 'online' ? 'Online' : 'Offline'}`}
               onClick={() => {
                 setOcrMode((prev) => {
                   const nextMode = prev === 'offline' ? 'online' : 'offline';
@@ -3025,10 +3030,7 @@ export default function App() {
                 });
                 setPhotoCountError(null);
               }}
-              aria-pressed={ocrMode === 'online'}
-              className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:bg-slate-100/80 active:scale-95 ${
-                ocrMode === 'online' ? 'text-emerald-700' : 'text-amber-700'
-              }`}
+              className="group inline-flex items-center gap-2 h-9 sm:h-8 px-2 rounded-xl hover:bg-slate-100/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
               title={
                 ocrMode === 'offline'
                   ? 'Mode OCR: Offline (Tesseract.js tanpa API). Klik untuk beralih ke Online.'
@@ -3038,18 +3040,37 @@ export default function App() {
               }
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                aria-hidden="true"
+                className={`relative inline-flex items-center w-9 h-5 p-0.5 rounded-full transition-colors duration-200 ease-out shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.14)] motion-reduce:transition-none ${
                   ocrMode === 'online' ? 'bg-emerald-500' : 'bg-amber-500'
                 }`}
-              />
-              <span>{ocrMode === 'online' ? 'Online' : 'Offline'}</span>
+              >
+                <span
+                  className={`inline-flex items-center justify-center w-4 h-4 rounded-full bg-white shadow-[0_1px_3px_rgba(15,23,42,0.22)] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-active:scale-95 ${
+                    ocrMode === 'online' ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                >
+                  {ocrMode === 'online' ? (
+                    <Wifi className="w-[9px] h-[9px] text-emerald-600 stroke-[2.5]" />
+                  ) : (
+                    <WifiOff className="w-[9px] h-[9px] text-amber-600 stroke-[2.5]" />
+                  )}
+                </span>
+              </span>
+              <span
+                className={`text-[11px] sm:text-xs font-semibold transition-colors duration-200 ${
+                  ocrMode === 'online' ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                {ocrMode === 'online' ? 'Online' : 'Offline'}
+              </span>
             </button>
 
             {!inlineResetConfirm ? (
               <button
                 type="button"
                 onClick={() => setInlineResetConfirm(true)}
-                className="h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-9 sm:h-8 px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Reset
               </button>
