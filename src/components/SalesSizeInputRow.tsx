@@ -132,9 +132,9 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
               <p className="text-[15px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
                 {category.key === 'kuah' ? 'Cimol Kuah' : category.name}
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug tabular-nums truncate">
+              <div className="space-y-0.5 text-xs text-slate-500 dark:text-slate-400 leading-relaxed tabular-nums">
                 {hasStockTracking && (
-                  <>
+                  <p>
                     <span>Stok {oldStockValue}</span>
                     <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
                     {shortage > 0 ? (
@@ -142,17 +142,14 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
                     ) : (
                       <span className="font-medium text-slate-700 dark:text-slate-200">Sisa {remaining}</span>
                     )}
-                  </>
+                  </p>
                 )}
                 {kuahSubSummary && (
-                  <>
-                    {hasStockTracking && (
-                      <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
-                    )}
-                    <span className="text-slate-600 dark:text-slate-300">{kuahSubSummary}</span>
-                  </>
+                  <p className="text-slate-600 dark:text-slate-300 font-medium">
+                    {kuahSubSummary}
+                  </p>
                 )}
-              </p>
+              </div>
             </div>
           </div>
 
@@ -248,20 +245,18 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
               <p className="text-[15px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
                 {category.name}
               </p>
-              {mixSubSummary ? (
-                <p className="text-xs font-mono-num text-slate-500 dark:text-slate-400 truncate">
-                  {mixPortions} porsi · {mixSubSummary}
-                </p>
-              ) : (
-                <p className="text-xs text-slate-400 dark:text-slate-500">
-                  Ketuk untuk isi varian mix
-                </p>
-              )}
-              {mixContribSummary && (
-                <p className="text-xs font-mono-num text-emerald-700 dark:text-emerald-400 font-medium truncate">
-                  Pakai stok: {mixContribSummary}
-                </p>
-              )}
+              <div className="space-y-0.5 text-xs font-mono-num text-slate-500 dark:text-slate-400 leading-relaxed">
+                {mixSubSummary ? (
+                  <p>{mixPortions} porsi · {mixSubSummary}</p>
+                ) : (
+                  <p className="text-slate-400 dark:text-slate-500 font-sans">Ketuk untuk isi varian mix</p>
+                )}
+                {mixContribSummary && (
+                  <p className="text-emerald-700 dark:text-emerald-400 font-medium">
+                    Pakai stok: {mixContribSummary}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
 
@@ -345,9 +340,11 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
   if (isFlatCountCategory && onFlatChange) {
     return (
       <div className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <CategoryThumbnail category={category} size="xs" rounded="xl" />
-          <div className="min-w-0 space-y-0.5">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          <div className="shrink-0 pt-0.5">
+            <CategoryThumbnail category={category} size="xs" rounded="xl" />
+          </div>
+          <div className="min-w-0 flex-1 space-y-1">
             <h3 className="text-[15px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
               {category.name}
             </h3>
@@ -409,6 +406,7 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
   const extraParts: string[] = [];
   if (extraMixUnits > 0) extraParts.push(`Mix +${extraMixUnits}`);
   if (extraKuahUnits > 0) extraParts.push(`Kuah +${extraKuahUnits}`);
+  const extraLine = extraParts.length > 0 ? extraParts.join(' · ') : '';
   const detailLine = [regPortionLabel, ...extraParts].filter(Boolean).join(' · ');
 
   return (
@@ -417,16 +415,18 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
         type="button"
         onClick={() => setShowVariants((prev) => !prev)}
         aria-expanded={showVariants}
-        className="w-full text-left flex items-center justify-between gap-3 rounded-xl px-1.5 py-1 -mx-1.5 hover:bg-slate-50/90 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+        className="w-full text-left flex items-start justify-between gap-3 rounded-xl px-1.5 py-1 -mx-1.5 hover:bg-slate-50/90 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
       >
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <CategoryThumbnail category={category} size="xs" rounded="xl" />
-          <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          <div className="shrink-0 pt-0.5">
+            <CategoryThumbnail category={category} size="xs" rounded="xl" />
+          </div>
+          <div className="min-w-0 flex-1 space-y-1">
             <h3 className="text-[15px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
               {category.name}
             </h3>
             {hasStockTracking && (
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug truncate tabular-nums">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed tabular-nums">
                 <span>Stok {oldStockValue}</span>
                 <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
                 {shortage > 0 ? (
@@ -436,9 +436,14 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
                 )}
               </p>
             )}
-            {detailLine && (
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug truncate tabular-nums">
-                {detailLine}
+            {regPortionLabel && (
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed tabular-nums">
+                {regPortionLabel}
+              </p>
+            )}
+            {extraLine && (
+              <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium leading-relaxed tabular-nums">
+                {extraLine}
               </p>
             )}
           </div>

@@ -2885,7 +2885,7 @@ export default function App() {
   return (
     <div
       ref={topRef}
-      className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#090E1A] text-[#0F172A] dark:text-slate-100 pb-32 sm:pb-28 lg:pb-12"
+      className="min-h-screen flex flex-col bg-[#F6F8FA] dark:bg-[#090E1A] text-[#0F172A] dark:text-slate-100 pb-32 sm:pb-28 lg:pb-12"
     >
       {/* Unified Solid Sticky Header: Brand + Utilities, Tab Bar, & Active Tab Context Sub-Bar */}
       <header className="sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200/75 dark:border-slate-800 no-print">
