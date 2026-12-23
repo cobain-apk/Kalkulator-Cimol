@@ -395,13 +395,13 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
   const sizeVal = typeof value === 'number' ? {besar: 0, kecil: 0} : value;
   const regPortions = Math.max(0, sizeVal.besar) + Math.max(0, sizeVal.kecil);
   const sizeParts: string[] = [];
-  if (sizeVal.besar > 0) sizeParts.push(`${sizeVal.besar}B`);
-  if (sizeVal.kecil > 0) sizeParts.push(`${sizeVal.kecil}K`);
+  if (sizeVal.besar > 0) sizeParts.push(`${sizeVal.besar} Besar`);
+  if (sizeVal.kecil > 0) sizeParts.push(`${sizeVal.kecil} Kecil`);
   const regPortionLabel =
     regPortions > 0
       ? extraMixUnits > 0 || extraKuahUnits > 0
-        ? `${regPortions} porsi (${sizeParts.join('+')}) = ${baseSoldUnits} reg`
-        : `${regPortions} porsi (${sizeParts.join('+')})`
+        ? `${regPortions} porsi (${sizeParts.join(' + ')}) = ${baseSoldUnits} reg`
+        : `${regPortions} porsi (${sizeParts.join(' + ')})`
       : '';
   const extraParts: string[] = [];
   if (extraMixUnits > 0) extraParts.push(`Mix +${extraMixUnits}`);
