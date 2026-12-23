@@ -657,19 +657,43 @@ export function finalizeDetectedPayments(
   const totalMethodPayments =
     effectivePosCash > 0 ? effectivePosCash + totalNonTunai : 0;
 
-  const grossBaseline = printedGrossSales > 0 ? printedGrossSales : grossSales;
+  const itemMinusDiscountMatchesOmset =
+    itemSalesAmount > 0 &&
+    rawPrintedDiscount > 0 &&
+    printedOmset > 0 &&
+    itemSalesAmount - rawPrintedDiscount === printedOmset;
+  const itemAndPaymentsMatchOmsetNoDiscount =
+    itemSalesAmount > 0 &&
+    rawPrintedDiscount === 0 &&
+    printedOmset > 0 &&
+    itemSalesAmount === printedOmset &&
+    totalMethodPayments === printedOmset;
+  const effectivePrintedGrossSales =
+    (itemMinusDiscountMatchesOmset || itemAndPaymentsMatchOmsetNoDiscount) &&
+    printedGrossSales > 0 &&
+    printedGrossSales !== itemSalesAmount &&
+    printedGrossSales !== printedOmset
+      ? printedOmset
+      : printedGrossSales;
+
+  const grossBaseline =
+    itemMinusDiscountMatchesOmset || itemAndPaymentsMatchOmsetNoDiscount
+      ? itemSalesAmount
+      : effectivePrintedGrossSales > 0
+        ? effectivePrintedGrossSales
+        : grossSales;
   if (grossBaseline > 0 && printedOmset > 0 && grossBaseline > printedOmset) {
     tiktokGoDiscount = grossBaseline - printedOmset;
   }
 
   const omsetMatchesPrintedGross =
     printedOmset > 0 &&
-    ((printedGrossSales > 0 && printedOmset === printedGrossSales) ||
+    ((effectivePrintedGrossSales > 0 && printedOmset === effectivePrintedGrossSales) ||
       (grossSales > 0 && printedOmset === grossSales));
   const paymentsMatchOmsetOrGross =
     totalMethodPayments > 0 &&
     ((printedOmset > 0 && totalMethodPayments === printedOmset) ||
-      (printedGrossSales > 0 && totalMethodPayments === printedGrossSales) ||
+      (effectivePrintedGrossSales > 0 && totalMethodPayments === effectivePrintedGrossSales) ||
       (grossSales > 0 && totalMethodPayments === grossSales));
 
   let totalOmset = printedOmset;
@@ -677,8 +701,8 @@ export function finalizeDetectedPayments(
     totalOmset =
       printedOmset > 0
         ? printedOmset
-        : printedGrossSales > 0
-          ? printedGrossSales
+        : effectivePrintedGrossSales > 0
+          ? effectivePrintedGrossSales
           : totalMethodPayments;
   } else if (grossSales > 0) {
     const formulaOmset = Math.max(0, grossSales - tiktokGoDiscount);
@@ -705,7 +729,9 @@ export function finalizeDetectedPayments(
   return {
     grossSales,
     ...(itemSalesAmount > 0 ? {itemSalesAmount} : {}),
-    ...(printedGrossSales > 0 ? {printedGrossSales} : {}),
+    ...(effectivePrintedGrossSales > 0
+      ? {printedGrossSales: effectivePrintedGrossSales}
+      : {}),
     qrBca,
     tiktokGo,
     gofood,

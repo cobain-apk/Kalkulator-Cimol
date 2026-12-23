@@ -617,6 +617,171 @@ function fixThermalFragmentText(text: string): string {
     .replace(/\btota[l1\)]\s+settlement\s+c(?:ash|oon|ozi)\b/gi, 'Total Settlement Cash');
 }
 
+export interface OrientedReceiptStripsResult {
+  orientation: 'vertical' | 'horizontal';
+  rotationDeg: 0 | 90 | 270;
+  /** Kotak potong tiap struk pada sistem koordinat setelah rotasi upright (`rotW` x `rotH`). */
+  boxes: StripBox[];
+  rotW: number;
+  rotH: number;
+  orientedIsPaper: Uint8Array;
+  orientedGray: Uint8Array;
+}
+
+function rotateBuffer90CW(src: Uint8Array, w: number, h: number): Uint8Array {
+  const out = new Uint8Array(w * h);
+  for (let sy = 0; sy < h; sy++) {
+    const srcRow = sy * w;
+    const dx = h - 1 - sy;
+    for (let sx = 0; sx < w; sx++) {
+      out[sx * h + dx] = src[srcRow + sx];
+    }
+  }
+  return out;
+}
+
+function rotateBuffer270CW(src: Uint8Array, w: number, h: number): Uint8Array {
+  const out = new Uint8Array(w * h);
+  for (let sy = 0; sy < h; sy++) {
+    const srcRow = sy * w;
+    const dx = sy;
+    for (let sx = 0; sx < w; sx++) {
+      out[(w - 1 - sx) * h + dx] = src[srcRow + sx];
+    }
+  }
+  return out;
+}
+
+function measureStripLeftRightInkBalance(
+  gray: Uint8Array,
+  isPaper: Uint8Array,
+  fullW: number,
+  boxes: StripBox[],
+): {leftInk: number; rightInk: number} {
+  let leftInk = 0;
+  let rightInk = 0;
+  for (const box of boxes) {
+    const {w, h, bin} = binarizePaperStrip(gray, isPaper, fullW, box);
+    if (w < 20 || h < 20) continue;
+    const y0 = Math.floor(h * 0.08);
+    const y1 = Math.floor(h * 0.92);
+    const lx0 = Math.floor(w * 0.08);
+    const lx1 = Math.floor(w * 0.45);
+    const rx0 = Math.floor(w * 0.55);
+    const rx1 = Math.floor(w * 0.92);
+    for (let y = y0; y < y1; y++) {
+      const ro = y * w;
+      for (let x = lx0; x < lx1; x++) {
+        if (bin[ro + x] === 0) leftInk++;
+      }
+      for (let x = rx0; x < rx1; x++) {
+        if (bin[ro + x] === 0) rightInk++;
+      }
+    }
+  }
+  return {leftInk, rightInk};
+}
+
+/**
+ * Mendeteksi tata letak multi-struk baik berdiri (kolom kiri->kanan) maupun miring 90°
+ * (baris horizontal bertumpuk atas->bawah), lalu menentukan rotasi 0° / +90° / +270°
+ * agar teks label berada di sisi kiri (tegak) sebelum dipotong & dibaca OCR.
+ */
+export function detectOrientedReceiptStrips(
+  isPaper: Uint8Array,
+  gray: Uint8Array,
+  w: number,
+  h: number,
+  paperRatio: number,
+): OrientedReceiptStripsResult {
+  const vBoxes = detectReceiptStripBoxes(isPaper, w, h);
+  if (shouldAutoSplitMultiReceiptStrips(vBoxes, w, paperRatio)) {
+    return {
+      orientation: 'vertical',
+      rotationDeg: 0,
+      boxes: vBoxes,
+      rotW: w,
+      rotH: h,
+      orientedIsPaper: isPaper,
+      orientedGray: gray,
+    };
+  }
+
+  // Cek apakah struk disusun horizontal (foto miring 90°): rotasi 90° CW menguji pemisahan kolom
+  const rotW = h;
+  const rotH = w;
+  const rotPaper90 = rotateBuffer90CW(isPaper, w, h);
+  const rotGray90 = rotateBuffer90CW(gray, w, h);
+  const hBoxes90 = detectReceiptStripBoxes(rotPaper90, rotW, rotH);
+
+  if (shouldAutoSplitMultiReceiptStrips(hBoxes90, rotW, paperRatio)) {
+    const {leftInk, rightInk} = measureStripLeftRightInkBalance(rotGray90, rotPaper90, rotW, hBoxes90);
+    if (leftInk >= rightInk) {
+      return {
+        orientation: 'horizontal',
+        rotationDeg: 90,
+        boxes: hBoxes90,
+        rotW,
+        rotH,
+        orientedIsPaper: rotPaper90,
+        orientedGray: rotGray90,
+      };
+    }
+
+    const boxes270 = hBoxes90
+      .map((b) => ({
+        x0: rotW - 1 - b.x1,
+        y0: rotH - 1 - b.y1,
+        x1: rotW - 1 - b.x0,
+        y1: rotH - 1 - b.y0,
+        paperFraction: b.paperFraction,
+      }))
+      .sort((a, b) => a.x0 - b.x0);
+
+    return {
+      orientation: 'horizontal',
+      rotationDeg: 270,
+      boxes: boxes270,
+      rotW,
+      rotH,
+      orientedIsPaper: rotateBuffer270CW(isPaper, w, h),
+      orientedGray: rotateBuffer270CW(gray, w, h),
+    };
+  }
+
+  return {
+    orientation: 'vertical',
+    rotationDeg: 0,
+    boxes: vBoxes,
+    rotW: w,
+    rotH: h,
+    orientedIsPaper: isPaper,
+    orientedGray: gray,
+  };
+}
+
+export function mapRotatedStripCropToSource(
+  rotatedBounds: {sx: number; sy: number; sw: number; sh: number},
+  origW: number,
+  origH: number,
+  rotationDeg: 0 | 90 | 270,
+): {sx: number; sy: number; sw: number; sh: number} {
+  if (rotationDeg === 0) return rotatedBounds;
+  const {sx: rx, sy: ry, sw: rw, sh: rh} = rotatedBounds;
+  if (rotationDeg === 90) {
+    const sx = Math.max(0, Math.min(origW - 2, ry));
+    const sw = Math.max(2, Math.min(origW - sx, rh));
+    const sy = Math.max(0, Math.min(origH - 2, origH - (rx + rw)));
+    const sh = Math.max(2, Math.min(origH - sy, rw));
+    return {sx, sy, sw, sh};
+  }
+  const sx = Math.max(0, Math.min(origW - 2, origW - (ry + rh)));
+  const sw = Math.max(2, Math.min(origW - sx, rh));
+  const sy = Math.max(0, Math.min(origH - 2, rx));
+  const sh = Math.max(2, Math.min(origH - sy, rw));
+  return {sx, sy, sw, sh};
+}
+
 /**
  * Pipeline OCR Offline resolusi tinggi untuk foto struk 1–3 lembar pada latar meja
  * gelap/berwarna (seperti merah gelap): isolasi kertas netral, threshold adaptif lembut
@@ -673,10 +838,20 @@ export async function runHighResOfflineReceiptOcr(
   }
 
   const {isPaper, gray, paperRatio} = classifyReceiptPaperMask(rgba, targetW, targetH);
-  const stripBoxes =
+  const oriented =
     paperRatio > 0.85
-      ? [{x0: 0, y0: 0, x1: targetW - 1, y1: targetH - 1, paperFraction: 1}]
-      : detectReceiptStripBoxes(isPaper, targetW, targetH);
+      ? {
+          boxes: [{x0: 0, y0: 0, x1: targetW - 1, y1: targetH - 1, paperFraction: 1}],
+          rotW: targetW,
+          rotH: targetH,
+          orientedIsPaper: isPaper,
+          orientedGray: gray,
+        }
+      : detectOrientedReceiptStrips(isPaper, gray, targetW, targetH, paperRatio);
+  const stripBoxes = oriented.boxes;
+  const stripGridW = oriented.rotW;
+  const stripPaper = oriented.orientedIsPaper;
+  const stripGray = oriented.orientedGray;
 
   const worker = await createLocalTesseractWorker('eng');
 
@@ -693,7 +868,7 @@ export async function runHighResOfflineReceiptOcr(
 
     for (let i = 0; i < stripBoxes.length; i++) {
       const box = stripBoxes[i];
-      const {w: sw, h: sh, bin, flatGray} = binarizePaperStrip(gray, isPaper, targetW, box);
+      const {w: sw, h: sh, bin, flatGray} = binarizePaperStrip(stripGray, stripPaper, stripGridW, box);
       const angle = findStripSkewAngle(sw, sh, bin, 10, 0.5);
       skewAngles.push(angle);
       const straightened = rotateAndCropGrayBilinear(sw, sh, flatGray, angle, 28);
@@ -903,11 +1078,15 @@ export async function splitMultiReceiptStripsForOnline(
     detCtx.drawImage(loaded.drawable, 0, 0, detW, detH);
 
     const {data: rgba} = detCtx.getImageData(0, 0, detW, detH);
-    const {isPaper, paperRatio} = classifyReceiptPaperMask(rgba, detW, detH);
-    const boxes = detectReceiptStripBoxes(isPaper, detW, detH);
-    if (!shouldAutoSplitMultiReceiptStrips(boxes, detW, paperRatio)) {
+    const {isPaper, gray, paperRatio} = classifyReceiptPaperMask(rgba, detW, detH);
+    const oriented = detectOrientedReceiptStrips(isPaper, gray, detW, detH, paperRatio);
+    const boxes = oriented.boxes;
+    if (!shouldAutoSplitMultiReceiptStrips(boxes, oriented.rotW, paperRatio)) {
       return null;
     }
+
+    const rotOrigW = oriented.rotationDeg === 0 ? origW : origH;
+    const rotOrigH = oriented.rotationDeg === 0 ? origH : origW;
 
     // Bebaskan buffer kanvas deteksi sebelum mulai memotong strip resolusi penuh
     detectCanvas.width = 0;
@@ -923,6 +1102,9 @@ export async function splitMultiReceiptStripsForOnline(
       sy: number,
       sw: number,
       sh: number,
+      uprightSrcW: number,
+      uprightSrcH: number,
+      rotationDeg: 0 | 90 | 270,
       targetMaxW: number,
       targetMaxH: number,
       targetMaxBytes: number,
@@ -930,9 +1112,9 @@ export async function splitMultiReceiptStripsForOnline(
       stripIdx: number,
       includePreview: boolean,
     ): OnlineAutoStripResult | null => {
-      const ratio = Math.min(1, targetMaxW / sw, targetMaxH / sh);
-      const outW = Math.max(1, Math.round(sw * ratio));
-      const outH = Math.max(1, Math.round(sh * ratio));
+      const ratio = Math.min(1, targetMaxW / uprightSrcW, targetMaxH / uprightSrcH);
+      const outW = Math.max(1, Math.round(uprightSrcW * ratio));
+      const outH = Math.max(1, Math.round(uprightSrcH * ratio));
       const sCanvas = document.createElement('canvas');
       sCanvas.width = outW;
       sCanvas.height = outH;
@@ -944,10 +1126,22 @@ export async function splitMultiReceiptStripsForOnline(
         sCtx.fillStyle = '#FFFFFF';
         sCtx.fillRect(0, 0, outW, outH);
         const supportsCssFilter = typeof sCtx.filter === 'string';
+        sCtx.save();
         if (supportsCssFilter) {
           sCtx.filter = 'contrast(1.12) brightness(1.02)';
         }
-        sCtx.drawImage(loaded!.drawable, sx, sy, sw, sh, 0, 0, outW, outH);
+        if (rotationDeg === 90) {
+          sCtx.translate(outW, 0);
+          sCtx.rotate(Math.PI / 2);
+          sCtx.drawImage(loaded!.drawable, sx, sy, sw, sh, 0, 0, outH, outW);
+        } else if (rotationDeg === 270) {
+          sCtx.translate(0, outH);
+          sCtx.rotate(-Math.PI / 2);
+          sCtx.drawImage(loaded!.drawable, sx, sy, sw, sh, 0, 0, outH, outW);
+        } else {
+          sCtx.drawImage(loaded!.drawable, sx, sy, sw, sh, 0, 0, outW, outH);
+        }
+        sCtx.restore();
         if (supportsCssFilter) {
           sCtx.filter = 'none';
         }
@@ -969,13 +1163,19 @@ export async function splitMultiReceiptStripsForOnline(
     };
 
     for (let i = 0; i < boxes.length; i++) {
-      const {sx, sy, sw, sh} = computeSafeOnlineStripCropBounds(
+      const rotatedBounds = computeSafeOnlineStripCropBounds(
         boxes,
         i,
+        rotOrigW,
+        rotOrigH,
+        oriented.rotW,
+        oriented.rotH,
+      );
+      const {sx, sy, sw, sh} = mapRotatedStripCropToSource(
+        rotatedBounds,
         origW,
         origH,
-        detW,
-        detH,
+        oriented.rotationDeg,
       );
 
       const primary = renderStrip(
@@ -983,6 +1183,9 @@ export async function splitMultiReceiptStripsForOnline(
         sy,
         sw,
         sh,
+        rotatedBounds.sw,
+        rotatedBounds.sh,
+        oriented.rotationDeg,
         maxStripWidth,
         maxStripHeight,
         maxBytesPerStrip,
@@ -995,6 +1198,9 @@ export async function splitMultiReceiptStripsForOnline(
         sy,
         sw,
         sh,
+        rotatedBounds.sw,
+        rotatedBounds.sh,
+        oriented.rotationDeg,
         compactMaxStripWidth,
         compactMaxStripHeight,
         compactMaxBytesPerStrip,

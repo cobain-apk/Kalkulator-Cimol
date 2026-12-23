@@ -2292,25 +2292,28 @@ export function SalesPhotoOcrPanel({
   const showHeaderSummaryCard = Boolean(hasScannedReceipt);
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-4 space-y-3">
+    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5 space-y-3.5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <h3 className="text-sm sm:text-base font-bold text-slate-900">
-          Foto / PDF Penjualan ke Teks
-        </h3>
-        <div className="flex items-center justify-between sm:justify-end gap-2">
-          {(photos.length > 0 || ocrText.trim()) && (
-            <button
-              type="button"
-              onClick={handleClearPhotos}
-              disabled={isBusy}
-              className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-red-50 text-xs font-semibold text-slate-600 hover:text-red-700 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 active:scale-95 transition-transform duration-100"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Hapus File</span>
-            </button>
-          )}
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="min-w-0 space-y-0.5">
+          <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
+            Scan Struk Penjualan
+          </h3>
+          <p className="text-xs text-slate-500 leading-snug">
+            Foto struk atau PDF Z-Report untuk isi penjualan otomatis
+          </p>
         </div>
+        {(photos.length > 0 || ocrText.trim()) && (
+          <button
+            type="button"
+            onClick={handleClearPhotos}
+            disabled={isBusy}
+            className="h-8 px-2.5 rounded-xl bg-slate-100 hover:bg-red-50 text-xs font-semibold text-slate-600 hover:text-red-700 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 active:scale-95 transition-all"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Hapus File</span>
+          </button>
+        )}
       </div>
 
       {/* Hidden native inputs */}
@@ -2350,7 +2353,7 @@ export function SalesPhotoOcrPanel({
             nativeCameraInputRef.current?.click();
           }}
           disabled={isBusy}
-          className="h-11 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
+          className="h-11 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed shadow-[0_4px_12px_-3px_rgba(220,38,38,0.28)] active:scale-[0.99] transition-all"
         >
           {isBusy ? (
             <>
@@ -2372,9 +2375,9 @@ export function SalesPhotoOcrPanel({
             galleryInputRef.current?.click();
           }}
           disabled={isBusy}
-          className="h-11 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
+          className="h-11 px-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.99] transition-all"
         >
-          <ImagePlus className="w-4 h-4 shrink-0" />
+          <ImagePlus className="w-4 h-4 shrink-0 text-slate-600" />
           <span>Pilih Galeri</span>
         </button>
       </div>
@@ -2913,50 +2916,50 @@ export function SalesPhotoOcrPanel({
       })()}
 
       {/* Clear divider separating upload from OCR text & Sinkronisasi */}
-      <div className="pt-3 border-t border-slate-100 space-y-2.5">
-        {/* Info Header Struk: Outlet/Daerah & Tanggal/Waktu Shift */}
+      <div className="pt-3 border-t border-slate-100 space-y-3">
+        {/* Info Header Struk: Outlet/Daerah & Tanggal/Waktu Shift (Clean unboxed metadata) */}
         {showHeaderSummaryCard && (
-          <div className="rounded-xl bg-slate-50/90 border border-slate-200/80 px-3 py-2.5 space-y-1.5">
+          <div className="px-0.5 space-y-1.5">
             <div className="flex items-start gap-2 text-xs">
               <MapPin className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
-              <div className="min-w-0 flex-1 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                <span className="text-slate-500 font-medium">Outlet / Daerah:</span>
+              <div className="min-w-0 flex-1 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <span className={displayOutletLabel ? 'font-bold text-slate-900' : 'text-slate-400 italic'}>
                   {displayOutletLabel || 'Outlet belum diisi'}
                 </span>
                 {isShowingRetainedData ? (
-                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold whitespace-nowrap">
-                    Data Sesi Sebelumnya
-                  </span>
+                  <>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span className="text-amber-700 font-semibold">Data Sesi Sebelumnya</span>
+                  </>
                 ) : outletSourceKind === 'receipt' && hasValidSyncedReceipt ? (
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-semibold whitespace-nowrap">
-                    Terdeteksi dari Struk
-                  </span>
+                  <>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span className="text-emerald-700 font-medium">Terdeteksi dari Struk</span>
+                  </>
                 ) : outletSourceKind === 'manual' ? (
-                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold whitespace-nowrap">
-                    Outlet Tersimpan (Manual)
-                  </span>
+                  <>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span className="text-amber-700 font-medium">Outlet Tersimpan (Manual)</span>
+                  </>
                 ) : null}
               </div>
             </div>
             {displayShiftDateTime && (
               <div className="flex items-start gap-2 text-xs">
-                <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
-                <div className="min-w-0 flex-1 leading-snug">
-                  <span className="text-slate-500 font-medium">Tanggal &amp; Waktu Shift: </span>
-                  <span className="font-bold text-slate-900 font-mono-num">
+                <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 leading-snug text-slate-600">
+                  <span className="font-semibold text-slate-800 font-mono-num">
                     {displayShiftDateTime}
                   </span>
                   {(activeHeaderMeta?.operator || activeHeaderMeta?.reportNo) && (
-                    <span className="text-[11px] font-medium text-slate-500 ml-1.5">
-                      (
+                    <span className="text-[11px] text-slate-500 ml-1.5">
+                      ·{' '}
                       {[
-                        activeHeaderMeta.operator ? `OP: ${activeHeaderMeta.operator}` : null,
-                        activeHeaderMeta.reportNo ? `No: ${activeHeaderMeta.reportNo}` : null,
+                        activeHeaderMeta.operator ? `OP ${activeHeaderMeta.operator}` : null,
+                        activeHeaderMeta.reportNo ? `#${activeHeaderMeta.reportNo}` : null,
                       ]
                         .filter(Boolean)
                         .join(' · ')}
-                      )
                     </span>
                   )}
                 </div>
@@ -2966,7 +2969,7 @@ export function SalesPhotoOcrPanel({
         )}
 
         {/* Accordion: Hasil Teks dari Foto */}
-        <div className="rounded-xl bg-slate-50 overflow-hidden">
+        <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 overflow-hidden">
           <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
@@ -3417,44 +3420,46 @@ export function SalesPhotoOcrPanel({
                   <div
                     role={hasAnyWarning ? 'alert' : 'status'}
                     aria-live="polite"
-                    className={`rounded-xl p-3.5 text-xs space-y-2.5 border ${
+                    className={`rounded-2xl p-3.5 sm:p-4 text-xs space-y-2.5 border ${
                       hasAnyWarning
                         ? hasMoneyOrStockError
-                          ? 'bg-red-50/70 border-red-200 text-slate-900'
-                          : 'bg-amber-50/90 border-amber-200 text-slate-900'
-                        : 'bg-emerald-50/70 border-emerald-200/90 text-slate-900'
+                          ? 'bg-red-50/75 border-red-200 text-slate-900'
+                          : 'bg-amber-50/85 border-amber-200 text-slate-900'
+                        : 'bg-emerald-50/65 border-emerald-200/90 text-slate-900'
                     }`}
                   >
-                    {/* 1. Header status tebal paling atas */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-black/5">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold tracking-tight text-white shadow-xs ${
-                          hasAnyWarning
-                            ? hasMoneyOrStockError
-                              ? 'bg-red-600'
-                              : 'bg-amber-500'
-                            : 'bg-emerald-600'
-                        }`}
-                      >
-                        {hasAnyWarning ? (
-                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        ) : (
-                          <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.75]" />
-                        )}
-                        <span>{headerLabel}</span>
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono-num">
+                    {/* 1. Header status bersih tanpa bertumpuk badge */}
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-black/8">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-6 h-6 rounded-lg inline-flex items-center justify-center text-white shrink-0 ${
+                            hasAnyWarning
+                              ? hasMoneyOrStockError
+                                ? 'bg-red-600'
+                                : 'bg-amber-500'
+                              : 'bg-emerald-600'
+                          }`}
+                        >
+                          {hasAnyWarning ? (
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5 stroke-[2.75]" />
+                          )}
+                        </span>
+                        <span className="text-xs sm:text-[13px] font-extrabold tracking-tight text-slate-900 truncate">
+                          {headerLabel}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono-num">
                         {hasDraftState && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-amber-200 text-amber-950 font-sans font-bold uppercase tracking-wide">
+                          <span className="font-sans font-bold text-amber-800 uppercase">
                             Draft
                           </span>
                         )}
                         {effectiveReceiptQty !== null && (
                           <span
-                            className={`px-1.5 py-0.5 rounded-md font-bold ${
-                              hasQtyMismatch
-                                ? 'bg-red-100 text-red-800 border border-red-200'
-                                : 'bg-white/80 text-emerald-800 border border-emerald-200/80'
+                            className={`font-bold ${
+                              hasQtyMismatch ? 'text-red-700' : 'text-emerald-800'
                             }`}
                           >
                             {hasQtyMismatch
@@ -3465,338 +3470,324 @@ export function SalesPhotoOcrPanel({
                       </div>
                     </div>
 
-                    {/* 2. Item + Pembayaran (termasuk Discount Bill & Settlement Cash) */}
-                    {(hasItemBlock || hasPaymentRow) && (
-                      <div className="space-y-2.5 font-mono-num">
-                        {hasItemBlock && (
-                          <div className="space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-sans font-bold shrink-0 ${
-                                  hasItemSalesMismatch || hasQtyMismatch
-                                    ? 'bg-red-100 text-red-800 border border-red-200'
-                                    : 'bg-emerald-100 text-emerald-800 border border-emerald-200/80'
-                                }`}
-                              >
-                                {hasItemSalesMismatch || hasQtyMismatch ? (
-                                  <AlertTriangle className="w-3 h-3 shrink-0" />
-                                ) : (
-                                  <Check className="w-3 h-3 shrink-0 stroke-[2.75]" />
-                                )}
-                                <span>
-                                  {hasItemSalesMismatch || hasQtyMismatch
-                                    ? 'Item Selisih'
-                                    : 'Item Cocok'}
-                                </span>
-                              </span>
-                              <span className="text-xs font-bold text-slate-900">
-                                {formatRupiah(itemSalesReceipt)}
-                              </span>
-                            </div>
-                            <p
-                              className={`text-xs leading-snug ${
+                    {/* 2. Checklist terstruktur 3 baris (Item, Pembayaran, Stok & Kemasan) */}
+                    <div className="divide-y divide-black/6">
+                      {hasItemBlock && (
+                        <div className="py-2 first:pt-0 last:pb-0 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1.5 font-bold ${
                                 hasItemSalesMismatch || hasQtyMismatch
-                                  ? 'text-red-700 font-semibold'
-                                  : 'text-slate-600'
+                                  ? 'text-red-700'
+                                  : 'text-emerald-800'
                               }`}
                             >
-                              Subtotal kategori {formatRupiah(effectiveCheckOmset)}{' '}
-                              {hasItemSalesMismatch ? '≠' : '=='} ITEM SALES{' '}
-                              {formatRupiah(itemSalesReceipt)} (selisih{' '}
-                              {formatRupiah(itemSubtotalDiff)})
-                              {effectiveReceiptQty !== null && !hasQtyMismatch
-                                ? ` • ${effectivePortions} porsi cocok`
-                                : ''}
-                            </p>
+                              {hasItemSalesMismatch || hasQtyMismatch ? (
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
+                              )}
+                              <span>
+                                {hasItemSalesMismatch || hasQtyMismatch
+                                  ? 'Item Selisih'
+                                  : 'Item Cocok'}
+                              </span>
+                            </span>
+                            <span className="font-mono-num font-extrabold text-slate-900">
+                              {formatRupiah(itemSalesReceipt)}
+                            </span>
                           </div>
-                        )}
+                          <p
+                            className={`text-[11px] font-mono-num pl-5 leading-snug ${
+                              hasItemSalesMismatch || hasQtyMismatch
+                                ? 'text-red-700 font-semibold'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            Subtotal {formatRupiah(effectiveCheckOmset)}{' '}
+                            {hasItemSalesMismatch ? '≠' : '=='} ITEM SALES{' '}
+                            {formatRupiah(itemSalesReceipt)}
+                            {itemSubtotalDiff > 0 ? ` (selisih ${formatRupiah(itemSubtotalDiff)})` : ''}
+                            {effectiveReceiptQty !== null && !hasQtyMismatch
+                              ? ` · ${effectivePortions} porsi`
+                              : ''}
+                          </p>
+                        </div>
+                      )}
 
-                        {hasPaymentRow && (
-                          <div className="space-y-1">
-                            {paymentParts.length > 0 && (
-                              <>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span
-                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-sans font-bold shrink-0 ${
-                                      paymentMatchStatus === false
-                                        ? 'bg-red-100 text-red-800 border border-red-200'
-                                        : paymentMatchStatus === true
-                                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200/80'
-                                          : 'bg-slate-200/70 text-slate-700'
-                                    }`}
-                                  >
-                                    {paymentMatchStatus === false ? (
-                                      <AlertTriangle className="w-3 h-3 shrink-0" />
-                                    ) : paymentMatchStatus === true ? (
-                                      <Check className="w-3 h-3 shrink-0 stroke-[2.75]" />
-                                    ) : null}
-                                    <span>
-                                      {paymentMatchStatus === false
-                                        ? 'Pembayaran Selisih'
-                                        : paymentMatchStatus === true
-                                          ? 'Pembayaran Cocok'
-                                          : 'Pembayaran'}
-                                    </span>
-                                  </span>
-                                  <span className="text-xs font-bold text-slate-900">
-                                    {formatRupiah(
-                                      payTargetOmset > 0 ? payTargetOmset : payTotalSum,
-                                    )}
-                                  </span>
-                                </div>
-                                <p
-                                  className={`text-xs leading-snug ${
+                      {hasPaymentRow && (
+                        <div className="py-2 first:pt-0 last:pb-0 space-y-0.5">
+                          {paymentParts.length > 0 && (
+                            <>
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 font-bold ${
                                     paymentMatchStatus === false
-                                      ? 'text-red-700 font-semibold'
-                                      : 'text-slate-600'
+                                      ? 'text-red-700'
+                                      : paymentMatchStatus === true
+                                        ? 'text-emerald-800'
+                                        : 'text-slate-700'
                                   }`}
                                 >
-                                  {paymentParts.join(' + ')} = {formatRupiah(payTotalSum)}
-                                  {payTargetOmset > 0
-                                    ? ` ${paymentMatchStatus === false ? '≠' : '=='} OMSET ${formatRupiah(payTargetOmset)}`
-                                    : ''}
-                                </p>
-                              </>
-                            )}
-                            {payDiscountBill > 0 && (
-                              <p className="text-xs text-slate-600 leading-snug">
-                                Discount Bill:{' '}
-                                {itemSalesReceipt > 0 &&
-                                payTargetOmset > 0 &&
-                                discountDiffFromItemSales === payDiscountBill
-                                  ? `ITEM SALES ${formatRupiah(itemSalesReceipt)} - OMSET ${formatRupiah(payTargetOmset)} = `
-                                  : ''}
-                                <span className="font-semibold text-slate-800">
-                                  {formatRupiah(payDiscountBill)}
+                                  {paymentMatchStatus === false ? (
+                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                  ) : paymentMatchStatus === true ? (
+                                    <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
+                                  ) : null}
+                                  <span>
+                                    {paymentMatchStatus === false
+                                      ? 'Pembayaran Selisih'
+                                      : paymentMatchStatus === true
+                                        ? 'Pembayaran Cocok'
+                                        : 'Pembayaran'}
+                                  </span>
                                 </span>
+                                <span className="font-mono-num font-extrabold text-slate-900">
+                                  {formatRupiah(
+                                    payTargetOmset > 0 ? payTargetOmset : payTotalSum,
+                                  )}
+                                </span>
+                              </div>
+                              <p
+                                className={`text-[11px] font-mono-num pl-5 leading-snug ${
+                                  paymentMatchStatus === false
+                                    ? 'text-red-700 font-semibold'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                {paymentParts.join(' + ')}
+                                {payTargetOmset > 0 && paymentMatchStatus === false
+                                  ? ` ≠ ${formatRupiah(payTargetOmset)}`
+                                  : ''}
+                              </p>
+                            </>
+                          )}
+                          {payDiscountBill > 0 && (
+                            <p className="text-[11px] font-mono-num pl-5 text-slate-600 leading-snug">
+                              Discount Bill:{' '}
+                              {itemSalesReceipt > 0 &&
+                              payTargetOmset > 0 &&
+                              discountDiffFromItemSales === payDiscountBill
+                                ? `${formatRupiah(itemSalesReceipt)} - ${formatRupiah(payTargetOmset)} = `
+                                : ''}
+                              <span className="font-semibold text-slate-800">
+                                {formatRupiah(payDiscountBill)}
+                              </span>
+                            </p>
+                          )}
+                          {(payCashOut > 0 || payCashIn > 0) && (
+                            <p className="text-[11px] font-mono-num pl-5 text-slate-600 leading-snug">
+                              Settlement Cash: CASH {formatRupiah(payCash)}
+                              {payCashOut > 0
+                                ? ` - Cash Out ${formatRupiah(payCashOut)}${
+                                    payCashOutNote?.trim() ? ` (${payCashOutNote.trim()})` : ''
+                                  }`
+                                : ''}
+                              {payCashIn > 0 ? ` + Cash In ${formatRupiah(payCashIn)}` : ''} ={' '}
+                              <span className="font-semibold text-slate-800">
+                                {formatRupiah(paySettlementCash)}
+                              </span>
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {hasStockPackagingBlock && liveSummary && (() => {
+                        const hasPaperBagLine =
+                          liveSummary.paperBagAuto > 0 || liveSummary.effectivePaperBagUsed > 0;
+                        const hasPaperBowlLine = liveSummary.paperBowlAuto > 0;
+                        return (
+                          <div className="py-2 first:pt-0 last:pb-0 space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`inline-flex items-center gap-1.5 font-bold ${
+                                  hasStockPackagingMismatch
+                                    ? 'text-red-700'
+                                    : 'text-emerald-800'
+                                }`}
+                              >
+                                {hasStockPackagingMismatch ? (
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                ) : (
+                                  <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
+                                )}
+                                <span>
+                                  {hasStockPackagingMismatch
+                                    ? 'Stok & Kemasan Selisih'
+                                    : 'Stok & Kemasan Cocok'}
+                                </span>
+                              </span>
+                              {liveSummary.totalCimolStock > 0 && (
+                                <span className="font-mono-num font-extrabold text-slate-900">
+                                  {liveSummary.totalCimolStock} stok / {liveSummary.totalCimolPortions}{' '}
+                                  porsi
+                                </span>
+                              )}
+                            </div>
+                            {liveSummary.totalCimolStock > 0 && (
+                              <p
+                                className={`text-[11px] font-mono-num pl-5 leading-snug ${
+                                  hasInternalStockDiff
+                                    ? 'text-red-700 font-semibold'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                {liveSummary.regStock} reg + {liveSummary.mixStock} mix
+                                {liveSummary.kuahStock > 0 ? ` + ${liveSummary.kuahStock} kuah` : ''}
+                                {hasInternalStockDiff
+                                  ? ` (selisih internal ${liveSummary.internalStockDiff > 0 ? '+' : ''}${liveSummary.internalStockDiff} stok)`
+                                  : ''}
                               </p>
                             )}
-                            {(payCashOut > 0 || payCashIn > 0) && (
-                              <p className="text-xs text-slate-600 leading-snug">
-                                Settlement Cash: CASH {formatRupiah(payCash)}
-                                {payCashOut > 0
-                                  ? ` - Cash Out ${formatRupiah(payCashOut)}${
-                                      payCashOutNote?.trim() ? ` (${payCashOutNote.trim()})` : ''
-                                    }`
-                                  : ''}
-                                {payCashIn > 0 ? ` + Cash In ${formatRupiah(payCashIn)}` : ''} ={' '}
-                                <span className="font-semibold text-slate-800">
-                                  {formatRupiah(paySettlementCash)}
-                                </span>
+                            {(hasPaperBagLine || hasPaperBowlLine) && (
+                              <p
+                                className={`text-[11px] font-mono-num pl-5 leading-snug ${
+                                  hasBagManualMismatch
+                                    ? 'text-red-700 font-semibold'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                {hasPaperBagLine && (
+                                  <span>
+                                    Paper Bag{' '}
+                                    <span
+                                      className={
+                                        hasBagManualMismatch
+                                          ? 'font-bold text-red-800'
+                                          : 'font-semibold text-slate-800'
+                                      }
+                                    >
+                                      {liveSummary.effectivePaperBagUsed}
+                                    </span>
+                                    {liveSummary.paperBagAuto > 0
+                                      ? ` (${liveSummary.regPortions} reg + ${liveSummary.mixPortions} mix${
+                                          hasBagManualMismatch
+                                            ? ` ≠ otomatis ${liveSummary.paperBagAuto}`
+                                            : ''
+                                        })`
+                                      : ''}
+                                  </span>
+                                )}
+                                {hasPaperBowlLine && (
+                                  <span>
+                                    {hasPaperBagLine ? ' · ' : ''}Paper Bowl{' '}
+                                    <span className="font-semibold text-slate-800">
+                                      {liveSummary.paperBowlAuto}
+                                    </span>
+                                  </span>
+                                )}
                               </p>
                             )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    {/* Selisih & Peringatan (internal, qty, Paper Bag manual, BLUR_WARNING, [CEK STRUK]) */}
+                    {(hasInternalStockDiff ||
+                      hasQtyMismatch ||
+                      hasBagManualMismatch ||
+                      hasDiagnosticWarning ||
+                      showMergedIssues) && (
+                      <div className="pt-2 border-t border-amber-200/80 space-y-1.5 text-xs font-sans text-amber-950">
+                        {hasInternalStockDiff && liveSummary && (
+                          <p className="font-semibold font-mono-num text-amber-900">
+                            Selisih internal kategori vs total Pakai:{' '}
+                            {liveSummary.internalStockDiff > 0 ? '+' : ''}
+                            {liveSummary.internalStockDiff} stok
+                          </p>
+                        )}
+                        {hasQtyMismatch && (
+                          <p className="font-semibold font-mono-num text-amber-900">
+                            Selisih Qty vs Struk: input {effectivePortions} porsi vs struk{' '}
+                            {effectiveReceiptQty} porsi
+                          </p>
+                        )}
+                        {hasBagManualMismatch && liveSummary && (
+                          <p className="font-semibold font-mono-num text-amber-900">
+                            Paper Bag manual ({liveSummary.effectivePaperBagUsed}) ≠ otomatis (
+                            {liveSummary.paperBagAuto} = {liveSummary.regPortions} reg +{' '}
+                            {liveSummary.mixPortions} mix)
+                          </p>
+                        )}
+                        {hasDiagnosticWarning && !isBusy && (
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-center justify-between gap-1">
+                              <span className="font-bold">BLUR_WARNING / Kualitas OCR:</span>
+                              <span className="text-[11px] font-mono-num text-amber-800">
+                                {[
+                                  nonDraftDiag?.model,
+                                  nonDraftDiag?.finishReason,
+                                  formatAttemptsSummary(nonDraftDiag?.attempts),
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            </div>
+                            {blurWarnings.length > 0 && (
+                              <ul className="list-disc pl-4 space-y-0.5 text-amber-900">
+                                {blurWarnings.map((w, idx) => (
+                                  <li key={`bw-${idx}`}>{w}</li>
+                                ))}
+                              </ul>
+                            )}
+                            {reviewItems.length > 0 && (
+                              <ul className="list-disc pl-4 space-y-0.5 font-mono-num text-amber-900">
+                                {reviewItems.map((item, idx) => (
+                                  <li key={`ri-${idx}`}>{item}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                        {showMergedIssues && (
+                          <div className="space-y-1">
+                            <p className="font-bold">
+                              {hasOnlyModifierNote
+                                ? 'Catatan komposisi bundling (Menu 1/2 di MODIFIER belum terbaca):'
+                                : 'Item terpotong / belum terbaca ([CEK STRUK]):'}
+                            </p>
+                            <ul className="space-y-1 text-amber-900">
+                              {mergedIssues.map((issue) => (
+                                <li
+                                  key={issue.id}
+                                  className="flex flex-wrap items-center justify-between gap-1.5"
+                                >
+                                  <span className="font-mono-num">
+                                    <strong>{issue.rawName}</strong> — {issue.reason}
+                                  </span>
+                                  {hasExplicitKuahOrBowlKeyword &&
+                                    onQuickAddKuah &&
+                                    issue.suggestedKuahVariant &&
+                                    issue.suggestedQty && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const variant = issue.suggestedKuahVariant!;
+                                          const qty = issue.suggestedQty!;
+                                          const unitPrice = issue.suggestedPrice ?? 15000;
+                                          onQuickAddKuah(variant, qty, unitPrice);
+                                          setSyncedKuahVariants((prev) => ({
+                                            ...prev,
+                                            [variant]: (prev[variant] ?? 0) + qty,
+                                          }));
+                                          setSyncedSubItemsQty((prev) => prev + qty);
+                                          setSyncedItemsOmset((prev) => prev + qty * unitPrice);
+                                        }}
+                                        className="px-2 py-0.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                      >
+                                        +{issue.suggestedQty} Kuah{' '}
+                                        {issue.suggestedKuahVariant.charAt(0).toUpperCase() +
+                                          issue.suggestedKuahVariant.slice(1)}
+                                      </button>
+                                    )}
+                                </li>
+                              ))}
+                            </ul>
                           </div>
                         )}
                       </div>
                     )}
-
-                    {/* 3. Stok & Kemasan saja (dengan badge Cocok/Selisih + alasan singkat & hitungan manual) */}
-                    {hasStockPackagingBlock && liveSummary && (() => {
-                      const hasPaperBagLine =
-                        liveSummary.paperBagAuto > 0 || liveSummary.effectivePaperBagUsed > 0;
-                      const hasPaperBowlLine = liveSummary.paperBowlAuto > 0;
-                      return (
-                        <div className="pt-2.5 border-t border-black/5 space-y-1 font-mono-num leading-snug">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-sans font-bold shrink-0 ${
-                                hasStockPackagingMismatch
-                                  ? 'bg-red-100 text-red-800 border border-red-200'
-                                  : 'bg-emerald-100 text-emerald-800 border border-emerald-200/80'
-                              }`}
-                            >
-                              {hasStockPackagingMismatch ? (
-                                <AlertTriangle className="w-3 h-3 shrink-0" />
-                              ) : (
-                                <Check className="w-3 h-3 shrink-0 stroke-[2.75]" />
-                              )}
-                              <span>
-                                {hasStockPackagingMismatch
-                                  ? 'Stok & Kemasan Selisih'
-                                  : 'Stok & Kemasan Cocok'}
-                              </span>
-                            </span>
-                            {liveSummary.totalCimolStock > 0 && (
-                              <span className="text-xs font-bold text-slate-900">
-                                {liveSummary.totalCimolStock} stok / {liveSummary.totalCimolPortions}{' '}
-                                porsi
-                              </span>
-                            )}
-                          </div>
-                          {liveSummary.totalCimolStock > 0 && (
-                            <p
-                              className={`text-xs ${
-                                hasInternalStockDiff
-                                  ? 'text-red-700 font-semibold'
-                                  : 'text-slate-600'
-                              }`}
-                            >
-                              Stok: {liveSummary.regStock} reg + {liveSummary.mixStock} mix
-                              {liveSummary.kuahStock > 0 ? ` + ${liveSummary.kuahStock} kuah` : ''} ={' '}
-                              <span
-                                className={
-                                  hasInternalStockDiff
-                                    ? 'font-bold text-red-800'
-                                    : 'font-semibold text-slate-800'
-                                }
-                              >
-                                {liveSummary.totalCimolStock} stok / {liveSummary.totalCimolPortions}{' '}
-                                porsi
-                              </span>
-                              {hasInternalStockDiff
-                                ? ` (selisih internal ${liveSummary.internalStockDiff > 0 ? '+' : ''}${liveSummary.internalStockDiff} stok)`
-                                : ' (sesuai rekap item)'}
-                            </p>
-                          )}
-                          {(hasPaperBagLine || hasPaperBowlLine) && (
-                            <p
-                              className={`text-xs ${
-                                hasBagManualMismatch
-                                  ? 'text-red-700 font-semibold'
-                                  : 'text-slate-600'
-                              }`}
-                            >
-                              {hasPaperBagLine && (
-                                <span>
-                                  Paper Bag{' '}
-                                  <span
-                                    className={
-                                      hasBagManualMismatch
-                                        ? 'font-bold text-red-800'
-                                        : 'font-semibold text-slate-800'
-                                    }
-                                  >
-                                    {liveSummary.effectivePaperBagUsed}
-                                  </span>
-                                  {liveSummary.paperBagAuto > 0
-                                    ? ` (${liveSummary.regPortions} reg + ${liveSummary.mixPortions} mix${
-                                        hasBagManualMismatch
-                                          ? ` ≠ otomatis ${liveSummary.paperBagAuto}`
-                                          : ` = ${liveSummary.paperBagAuto}`
-                                      })`
-                                    : ''}
-                                </span>
-                              )}
-                              {hasPaperBowlLine && (
-                                <span>
-                                  {hasPaperBagLine ? ' • ' : ''}Paper Bowl{' '}
-                                  <span className="font-semibold text-slate-800">
-                                    {liveSummary.paperBowlAuto}
-                                  </span>
-                                  {' (sesuai kuah)'}
-                                </span>
-                              )}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })()}
-
-                  {/* Selisih & Peringatan (internal, qty, Paper Bag manual, BLUR_WARNING, [CEK STRUK]) */}
-                  {(hasInternalStockDiff ||
-                    hasQtyMismatch ||
-                    hasBagManualMismatch ||
-                    hasDiagnosticWarning ||
-                    showMergedIssues) && (
-                    <div className="pt-2 border-t border-amber-200/80 space-y-1.5 text-xs font-sans text-amber-950">
-                      {hasInternalStockDiff && liveSummary && (
-                        <p className="font-semibold font-mono-num text-amber-900">
-                          Selisih internal kategori vs total Pakai:{' '}
-                          {liveSummary.internalStockDiff > 0 ? '+' : ''}
-                          {liveSummary.internalStockDiff} stok
-                        </p>
-                      )}
-                      {hasQtyMismatch && (
-                        <p className="font-semibold font-mono-num text-amber-900">
-                          Selisih Qty vs Struk: input {effectivePortions} porsi vs struk{' '}
-                          {effectiveReceiptQty} porsi
-                        </p>
-                      )}
-                      {hasBagManualMismatch && liveSummary && (
-                        <p className="font-semibold font-mono-num text-amber-900">
-                          Paper Bag manual ({liveSummary.effectivePaperBagUsed}) ≠ otomatis (
-                          {liveSummary.paperBagAuto} = {liveSummary.regPortions} reg +{' '}
-                          {liveSummary.mixPortions} mix)
-                        </p>
-                      )}
-                      {hasDiagnosticWarning && !isBusy && (
-                        <div className="space-y-0.5">
-                          <div className="flex flex-wrap items-center justify-between gap-1">
-                            <span className="font-bold">BLUR_WARNING / Kualitas OCR:</span>
-                            <span className="text-[11px] font-mono-num text-amber-800">
-                              {[
-                                nonDraftDiag?.model,
-                                nonDraftDiag?.finishReason,
-                                formatAttemptsSummary(nonDraftDiag?.attempts),
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </span>
-                          </div>
-                          {blurWarnings.length > 0 && (
-                            <ul className="list-disc pl-4 space-y-0.5 text-amber-900">
-                              {blurWarnings.map((w, idx) => (
-                                <li key={`bw-${idx}`}>{w}</li>
-                              ))}
-                            </ul>
-                          )}
-                          {reviewItems.length > 0 && (
-                            <ul className="list-disc pl-4 space-y-0.5 font-mono-num text-amber-900">
-                              {reviewItems.map((item, idx) => (
-                                <li key={`ri-${idx}`}>{item}</li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
-                      )}
-                      {showMergedIssues && (
-                        <div className="space-y-1">
-                          <p className="font-bold">
-                            {hasOnlyModifierNote
-                              ? 'Catatan komposisi bundling (Menu 1/2 di MODIFIER belum terbaca):'
-                              : 'Item terpotong / belum terbaca ([CEK STRUK]):'}
-                          </p>
-                          <ul className="space-y-1 text-amber-900">
-                            {mergedIssues.map((issue) => (
-                              <li
-                                key={issue.id}
-                                className="flex flex-wrap items-center justify-between gap-1.5"
-                              >
-                                <span className="font-mono-num">
-                                  <strong>{issue.rawName}</strong> — {issue.reason}
-                                </span>
-                                {hasExplicitKuahOrBowlKeyword &&
-                                  onQuickAddKuah &&
-                                  issue.suggestedKuahVariant &&
-                                  issue.suggestedQty && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const variant = issue.suggestedKuahVariant!;
-                                        const qty = issue.suggestedQty!;
-                                        const unitPrice = issue.suggestedPrice ?? 15000;
-                                        onQuickAddKuah(variant, qty, unitPrice);
-                                        setSyncedKuahVariants((prev) => ({
-                                          ...prev,
-                                          [variant]: (prev[variant] ?? 0) + qty,
-                                        }));
-                                        setSyncedSubItemsQty((prev) => prev + qty);
-                                        setSyncedItemsOmset((prev) => prev + qty * unitPrice);
-                                      }}
-                                      className="px-2 py-0.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
-                                    >
-                                      +{issue.suggestedQty} Kuah{' '}
-                                      {issue.suggestedKuahVariant.charAt(0).toUpperCase() +
-                                        issue.suggestedKuahVariant.slice(1)}
-                                    </button>
-                                  )}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  )}
                   </div>
                 );
               })()}

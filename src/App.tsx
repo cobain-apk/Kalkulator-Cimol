@@ -97,7 +97,6 @@ import type {
   PaperBagStock,
   ParsedStockOpnameData,
   PhotoScanItem,
-  PhysicalPhotoCountResult,
   PortionPrices,
   ReceiptHeaderMeta,
   ReceiptSubItem,
@@ -112,7 +111,6 @@ import {OldStockItemRow} from './components/OldStockItemRow';
 import {ReturModal} from './components/ReturModal';
 import {SalesSizeInputRow} from './components/SalesSizeInputRow';
 import {SalesPhotoOcrPanel} from './components/SalesPhotoOcrPanel';
-import {MiniPhotoScanPreview} from './components/MiniPhotoScanPreview';
 import {LiveSummarySidebar} from './components/LiveSummarySidebar';
 import {ReconciliationReport} from './components/ReconciliationReport';
 import {HistoryView} from './components/HistoryView';
@@ -591,7 +589,6 @@ export default function App() {
   const offlineToastTimerRef = useRef<number | null>(null);
 
   const prevAppOcrModeRef = useRef<HybridOcrSource>(ocrMode);
-  const physicalScanEpochRef = useRef<number>(0);
   const lastSaveActionAtRef = useRef<number>(0);
   const soExitActionLockRef = useRef<boolean>(false);
 
@@ -612,15 +609,7 @@ export default function App() {
     }
     if (prevAppOcrModeRef.current !== ocrMode) {
       prevAppOcrModeRef.current = ocrMode;
-      physicalScanEpochRef.current += 1;
-      setIsCountingFromPhoto(false);
-      setPhotoCountError(null);
       setSalesPhotos((prev) => resetPhotoScanItemsForModeSwitch(prev));
-      setPhysicalPhotos((prev) => {
-        const next = resetPhotoScanItemsForModeSwitch(prev);
-        physicalPhotosRef.current = next;
-        return next;
-      });
     }
   }, [ocrMode]);
 
@@ -690,20 +679,6 @@ export default function App() {
     }, 4000);
     return () => window.clearTimeout(timer);
   }, [inlineResetConfirm]);
-
-  // Tab 3 optional "Hitung dari Foto" state
-  const [photoCountMenuOpen, setPhotoCountMenuOpen] = useState(false);
-  const [physicalPhotos, setPhysicalPhotos] = useState<PhotoScanItem[]>([]);
-  const physicalPhotosRef = useRef<PhotoScanItem[]>(physicalPhotos);
-  physicalPhotosRef.current = physicalPhotos;
-  const [isCountingFromPhoto, setIsCountingFromPhoto] = useState(false);
-  const [isPreparingPhysicalPhotos, setIsPreparingPhysicalPhotos] = useState(false);
-  const physicalPrepLockRef = useRef<boolean>(false);
-  const physicalScanLockRef = useRef<boolean>(false);
-  const [photoCountError, setPhotoCountError] = useState<string | null>(null);
-  const physicalCamInputRef = useRef<HTMLInputElement | null>(null);
-  const physicalGalleryInputRef = useRef<HTMLInputElement | null>(null);
-  const isPhysicalPhotoBusy = isCountingFromPhoto || isPreparingPhysicalPhotos;
 
   useEffect(() => {
     setAvailableStock((prev) => ({
@@ -1841,239 +1816,6 @@ export default function App() {
     showAutofillNotice('Stock tersedia dihitung ulang dari Stock Lama − Terjual.', 3000);
   };
 
-  const handleAddPhysicalPhotos = async (fileList: FileList | File[]) => {
-    if (physicalPrepLockRef.current || physicalScanLockRef.current) return;
-    const imageFiles = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
-    if (imageFiles.length === 0) return;
-    physicalPrepLockRef.current = true;
-    setIsPreparingPhysicalPhotos(true);
-    setPhotoCountMenuOpen(false);
-    setPhotoCountError(null);
-    setAutofillNotice(null);
-    try {
-      const preparedList: Array<{label: string; dataUrl: string; mimeType: string}> = [];
-      await processSalesOcrSequentially(imageFiles, async (file) => {
-        const prepared = await prepareSalesOcrImage(file, {
-          fileName: file.name || 'stok-fisik.jpg',
-          mimeType: file.type || 'image/jpeg',
-        });
-        preparedList.push({
-          label: file.name || 'Foto Stok Fisik',
-          dataUrl: prepared.dataUrl,
-          mimeType: prepared.mimeType,
-        });
-      });
-      const newItems: PhotoScanItem[] = preparedList.map((entry, idx) => ({
-        id: `phys-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
-        label: entry.label,
-        dataUrl: entry.dataUrl,
-        mimeType: entry.mimeType,
-        status: 'ready',
-      }));
-      const next = [...physicalPhotosRef.current, ...newItems];
-      physicalPhotosRef.current = next;
-      setPhysicalPhotos(next);
-    } catch (err) {
-      setPhotoCountError(
-        err instanceof Error ? err.message : 'Gagal memuat foto stok fisik.',
-      );
-    } finally {
-      physicalPrepLockRef.current = false;
-      setIsPreparingPhysicalPhotos(false);
-    }
-  };
-
-  const handleRotatePhysicalPhoto = async (photoId: string) => {
-    if (isPhysicalPhotoBusy || physicalPrepLockRef.current || physicalScanLockRef.current) return;
-    const target = physicalPhotosRef.current.find((p) => p.id === photoId);
-    if (!target) return;
-    physicalPrepLockRef.current = true;
-    setIsPreparingPhysicalPhotos(true);
-    setPhotoCountError(null);
-    setAutofillNotice(null);
-    try {
-      const rotated = await rotateSalesOcrImage90(
-        target.dataUrl,
-        true,
-        target.fileName || 'stok-fisik.jpg',
-      );
-      const next = physicalPhotosRef.current.map((item) =>
-        item.id === photoId
-          ? {
-              ...item,
-              dataUrl: rotated.dataUrl,
-              mimeType: rotated.mimeType,
-              status: 'ready' as const,
-              error: undefined,
-            }
-          : item,
-      );
-      physicalPhotosRef.current = next;
-      setPhysicalPhotos(next);
-    } catch (err) {
-      setPhotoCountError(err instanceof Error ? err.message : 'Gagal memutar foto.');
-    } finally {
-      physicalPrepLockRef.current = false;
-      setIsPreparingPhysicalPhotos(false);
-    }
-  };
-
-  const handleRemovePhysicalPhoto = (photoId: string) => {
-    if (isPhysicalPhotoBusy || physicalPrepLockRef.current || physicalScanLockRef.current) return;
-    const next = physicalPhotosRef.current.filter((item) => item.id !== photoId);
-    physicalPhotosRef.current = next;
-    setPhysicalPhotos(next);
-  };
-
-  const runPhysicalPhotoScan = async (targets: PhotoScanItem[]) => {
-    if (
-      targets.length === 0 ||
-      isCountingFromPhoto ||
-      physicalScanLockRef.current ||
-      physicalPrepLockRef.current
-    ) {
-      return;
-    }
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      triggerOfflineOcrToast();
-      return;
-    }
-    physicalScanLockRef.current = true;
-    const epoch = physicalScanEpochRef.current;
-    const targetIds = new Set(targets.map((t) => t.id));
-    setIsCountingFromPhoto(true);
-    setPhotoCountError(null);
-    setAutofillNotice(null);
-
-    const analyzingList = physicalPhotosRef.current.map((item) =>
-      targetIds.has(item.id)
-        ? {...item, status: 'analyzing' as const, error: undefined}
-        : item,
-    );
-    physicalPhotosRef.current = analyzingList;
-    setPhysicalPhotos(analyzingList);
-
-    const accumulated: Partial<Record<CimolCategoryKey | 'paperBag', number>> = {};
-    let hadSuccess = false;
-
-    try {
-      for (const target of targets) {
-        if (physicalScanEpochRef.current !== epoch) return;
-        try {
-          const prepared = await prepareSalesOcrImage(target.dataUrl, {
-            fileName: target.fileName || 'stok-fisik.jpg',
-            mimeType: target.mimeType || 'image/jpeg',
-            force: !isSalesOcrAlreadyPrepared(target.dataUrl),
-          });
-          if (typeof navigator !== 'undefined' && !navigator.onLine) {
-            throw new Error(
-              'Koneksi internet diperlukan untuk hitung stok fisik online. Data stok di layar tetap aman.',
-            );
-          }
-          if (!isOnlineGeminiEndpointAvailable()) {
-            throw new Error(getMissingGeminiProxyErrorMessage());
-          }
-          const targetUrl = resolveApiUrl('/api/count-physical-stock');
-          const res = await executeProxyFetch(targetUrl, '/api/count-physical-stock', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-              endpoint: '/api/count-physical-stock',
-              imageBase64: prepared.dataUrl,
-              mimeType: prepared.mimeType,
-              apiKeys: getApiKeysPayload(),
-            }),
-          });
-          const data = (await res.json().catch(() => null)) as
-            | (Partial<PhysicalPhotoCountResult> & {
-                ok?: boolean;
-                error?: string;
-                truncated?: boolean;
-                finishReason?: string;
-                data?: Partial<PhysicalPhotoCountResult> &
-                  Partial<Record<CimolCategoryKey | 'paperBag', number>>;
-              })
-            | null;
-          if (physicalScanEpochRef.current !== epoch) return;
-          if (!res.ok || data?.ok === false || data?.truncated === true) {
-            const failMsg =
-              data?.truncated === true
-                ? `Hasil hitung stok fisik terpotong (${data.finishReason || 'truncated'}) — data stok lama tetap dipertahankan.`
-                : data?.error || res.status;
-            throw new Error(
-              formatOcrServerError(
-                failMsg,
-                'Gagal menghitung stok fisik dari foto.',
-                targetUrl,
-              ),
-            );
-          }
-          const nestedData = data?.data;
-          const detected: Partial<Record<CimolCategoryKey | 'paperBag', number>> =
-            data?.detectedCounts ??
-            (nestedData && typeof nestedData === 'object'
-              ? nestedData.detectedCounts ?? nestedData
-              : {});
-          for (const cat of CIMOL_CATEGORIES) {
-            const count = detected[cat.key];
-            if (typeof count === 'number' && Number.isFinite(count) && count >= 0) {
-              accumulated[cat.key] = (accumulated[cat.key] ?? 0) + Math.round(count);
-            }
-          }
-          if (typeof detected.paperBag === 'number' && detected.paperBag >= 0) {
-            accumulated.paperBag = (accumulated.paperBag ?? 0) + Math.round(detected.paperBag);
-          }
-          hadSuccess = true;
-          const doneList = physicalPhotosRef.current.map((item) =>
-            item.id === target.id ? {...item, status: 'done' as const, error: undefined} : item,
-          );
-          physicalPhotosRef.current = doneList;
-          setPhysicalPhotos(doneList);
-        } catch (err) {
-          if (physicalScanEpochRef.current !== epoch) return;
-          const msg = formatOcrServerError(
-            err,
-            'Gagal membaca foto stok fisik.',
-            resolveApiUrl('/api/count-physical-stock'),
-          );
-          setPhotoCountError(msg);
-          const errList = physicalPhotosRef.current.map((item) =>
-            item.id === target.id ? {...item, status: 'error' as const, error: msg} : item,
-          );
-          physicalPhotosRef.current = errList;
-          setPhysicalPhotos(errList);
-        }
-      }
-
-      if (physicalScanEpochRef.current !== epoch) return;
-      if (hadSuccess) {
-        const updatedNames: string[] = [];
-        for (const cat of CIMOL_CATEGORIES) {
-          const count = accumulated[cat.key];
-          if (typeof count === 'number' && count >= 0) {
-            handleUpdateAvailableStock(cat.key, count);
-            updatedNames.push(`${cat.name}: ${count}`);
-          }
-        }
-
-        if (typeof accumulated.paperBag === 'number' && accumulated.paperBag >= 0) {
-          setManualPaperBagAvailable(true);
-          setPaperBagAvailable(accumulated.paperBag);
-          updatedNames.push(`Paper Bag: ${accumulated.paperBag}`);
-        }
-
-        if (updatedNames.length > 0) {
-          showAutofillNotice(`Terbaca dari foto: ${updatedNames.join(', ')}`, 4000);
-        } else {
-          showAutofillNotice('Tidak ada item stok yang terdeteksi jelas di foto.', 3500);
-        }
-      }
-    } finally {
-      physicalScanLockRef.current = false;
-      setIsCountingFromPhoto(false);
-    }
-  };
-
   const handleUseLastHistoryStock = (
     stockToUse: CategoryStock,
     pbAvail = 0,
@@ -2109,7 +1851,6 @@ export default function App() {
     ocrTextRef.current = '';
     setOcrText('');
     setSalesPhotos([]);
-    setPhysicalPhotos([]);
     setReceiptDate(null);
     setStockOpnameDate(null);
     setSelectedSoRecordId(null);
@@ -2214,7 +1955,6 @@ export default function App() {
     ocrTextRef.current = nextLoadedOcr;
     setOcrText(nextLoadedOcr);
     setSalesPhotos([]);
-    setPhysicalPhotos([]);
     setReceiptDate(rec.soDate ?? null);
     setStockOpnameDate(rec.soDate ?? null);
     setActiveSessionRecordId(rec.id);
@@ -2339,7 +2079,6 @@ export default function App() {
 
         if (!hasAnySales || result.prependDirect) {
           setSalesPhotos([]);
-          setPhysicalPhotos([]);
           if (processedRecords.length === 0 || !processedRecords[0].ocrText?.trim()) {
             ocrTextRef.current = '';
             setOcrText('');
@@ -2613,7 +2352,6 @@ export default function App() {
     ocrTextRef.current = '';
     setOcrText('');
     setSalesPhotos([]);
-    setPhysicalPhotos([]);
     setReceiptDate(null);
     setStockOpnameDate(null);
     setOutletName('');
@@ -3023,12 +2761,6 @@ export default function App() {
                   return nextMode;
                 });
                 setSalesPhotos((prev) => resetPhotoScanItemsForModeSwitch(prev));
-                setPhysicalPhotos((prev) => {
-                  const next = resetPhotoScanItemsForModeSwitch(prev);
-                  physicalPhotosRef.current = next;
-                  return next;
-                });
-                setPhotoCountError(null);
               }}
               className="group inline-flex items-center gap-2 h-9 sm:h-8 px-2 rounded-xl hover:bg-slate-100/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
               title={
@@ -3494,14 +3226,24 @@ export default function App() {
                     );
                   })()}
 
-                  <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-5 space-y-3">
-                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-                      <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                        Jumlah Penjualan Sekarang
-                      </h2>
-                      <span className="text-xs font-mono-num font-bold text-slate-700">
-                        Pakai: {salesRecon.totalCimolStock} stok ({salesRecon.totalCimolPortions} porsi)
-                      </span>
+                  <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                      <div>
+                        <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                          Jumlah Penjualan Sekarang
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                          Ketuk baris menu untuk ubah Besar / Kecil atau varian
+                        </p>
+                      </div>
+                      <div className="text-right tabular-nums">
+                        <span className="text-sm font-extrabold font-mono-num text-slate-900">
+                          {salesRecon.totalCimolStock} stok
+                        </span>
+                        <span className="block text-[11px] font-mono-num text-slate-500">
+                          {salesRecon.totalCimolPortions} porsi · Sisa {sumCimolVariantStock(effectiveAvailableStock)}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="divide-y divide-slate-100">
@@ -3547,39 +3289,47 @@ export default function App() {
                         mixSales={mixSales}
                         onChangeMixSales={handleUpdateMixSales}
                       />
+                    </div>
 
-                      {/* Frozen & Air Mineral */}
-                      {CIMOL_CATEGORIES.filter(
-                        (cat) => cat.key === 'frozen' || cat.key === 'airMineral',
-                      ).map((category) => (
-                        <SalesSizeInputRow
-                          key={category.key}
-                          category={category}
-                          value={salesBreakdown[category.key as 'frozen' | 'airMineral']}
-                          oldStockValue={oldStock[category.key]}
-                          onChange={noopSizeChange}
-                          onFlatChange={
-                            flatSalesHandlers[category.key as 'frozen' | 'airMineral']
+                    {/* Produk Tambahan & Kemasan */}
+                    <div className="pt-3 border-t border-slate-100 space-y-1">
+                      <p className="text-xs font-semibold text-slate-500 flex items-center gap-1.5 pb-1">
+                        <Package className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Produk Tambahan &amp; Kemasan</span>
+                      </p>
+                      <div className="divide-y divide-slate-100">
+                        {CIMOL_CATEGORIES.filter(
+                          (cat) => cat.key === 'frozen' || cat.key === 'airMineral',
+                        ).map((category) => (
+                          <SalesSizeInputRow
+                            key={category.key}
+                            category={category}
+                            value={salesBreakdown[category.key as 'frozen' | 'airMineral']}
+                            oldStockValue={oldStock[category.key]}
+                            onChange={noopSizeChange}
+                            onFlatChange={
+                              flatSalesHandlers[category.key as 'frozen' | 'airMineral']
+                            }
+                          />
+                        ))}
+
+                        {/* Kemasan Terpakai: Paper Bag */}
+                        <StepperInputRow
+                          category={PAPER_BAG_META}
+                          value={effectivePaperBagUsed}
+                          thumbnailSize="xs"
+                          thumbnailRounded="xl"
+                          cardMode={false}
+                          onChange={handlePaperBagUsedChange}
+                          contextLine={`Stok ${paperBagOld} · Sisa ${effectivePaperBagAvailable}`}
+                          extraLine={
+                            salesRecon.paperBagAuto > 0
+                              ? `Otomatis ${salesRecon.paperBagAuto} (${salesRecon.regPortions} reg + ${salesRecon.mixPortions} mix)`
+                              : undefined
                           }
+                          actionButton={paperBagActionButton}
                         />
-                      ))}
-
-                      {/* Kemasan Terpakai: Paper Bag */}
-                      <StepperInputRow
-                        category={PAPER_BAG_META}
-                        value={effectivePaperBagUsed}
-                        thumbnailSize="xs"
-                        thumbnailRounded="xl"
-                        cardMode={false}
-                        onChange={handlePaperBagUsedChange}
-                        contextLine={`Stok ${paperBagOld} · Sisa ${effectivePaperBagAvailable}`}
-                        extraLine={
-                          salesRecon.paperBagAuto > 0
-                            ? `Otomatis ${salesRecon.paperBagAuto} (${salesRecon.regPortions} reg + ${salesRecon.mixPortions} mix)`
-                            : undefined
-                        }
-                        actionButton={paperBagActionButton}
-                      />
+                      </div>
                     </div>
 
                     <div className="hidden lg:block pt-3 border-t border-slate-100 space-y-3">
@@ -3656,134 +3406,26 @@ export default function App() {
               {activeView === 'available-stock' && (
                 <>
                   <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-5 space-y-3">
-                    {/* Hidden photo count inputs */}
-                    <input
-                      ref={physicalCamInputRef}
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files.length > 0) {
-                          void handleAddPhysicalPhotos(e.target.files);
-                        }
-                        e.target.value = '';
-                      }}
-                    />
-                    <input
-                      ref={physicalGalleryInputRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files.length > 0) {
-                          void handleAddPhysicalPhotos(e.target.files);
-                        }
-                        e.target.value = '';
-                      }}
-                    />
-
-                    {/* Header with Hitung Ulang & Optional Hitung dari Foto */}
+                    {/* Header with Hitung Ulang */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
                       <h2 className="text-sm sm:text-base font-bold text-slate-900">
                         Stock Tersedia Sekarang
                       </h2>
 
-                      <div className="flex flex-wrap items-center gap-1.5 relative">
-                        <button
-                          type="button"
-                          onClick={handleFillExpectedAvailable}
-                          className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          <span>Hitung Ulang (Lama − Jual)</span>
-                        </button>
-
-                        <div className="relative">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isPhysicalPhotoBusy) return;
-                              if (typeof navigator !== 'undefined' && !navigator.onLine) {
-                                setPhotoCountMenuOpen(false);
-                                triggerOfflineOcrToast();
-                                return;
-                              }
-                              setPhotoCountMenuOpen((prev) => !prev);
-                            }}
-                            disabled={isPhysicalPhotoBusy}
-                            className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
-                          >
-                            {isPhysicalPhotoBusy ? (
-                              <>
-                                <Loader2 className="w-3.5 h-3.5 animate-spin text-red-600" />
-                                <span>
-                                  {isPreparingPhysicalPhotos ? 'Menyiapkan foto...' : 'Membaca foto...'}
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <Camera className="w-3.5 h-3.5 text-red-600" />
-                                <span>Hitung dari Foto</span>
-                                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-                              </>
-                            )}
-                          </button>
-
-                          {photoCountMenuOpen && !isPhysicalPhotoBusy && (
-                            <div className="absolute right-0 mt-1 w-40 rounded-xl bg-white border border-slate-200 shadow-lg p-1 z-20 space-y-0.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPhotoCountMenuOpen(false);
-                                  physicalCamInputRef.current?.click();
-                                }}
-                                className="w-full h-9 px-2.5 rounded-lg hover:bg-slate-50 text-left text-xs font-semibold text-slate-800 flex items-center gap-2 cursor-pointer"
-                              >
-                                <Camera className="w-3.5 h-3.5 text-red-600" />
-                                <span>Kamera Bawaan</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPhotoCountMenuOpen(false);
-                                  physicalGalleryInputRef.current?.click();
-                                }}
-                                className="w-full h-9 px-2.5 rounded-lg hover:bg-slate-50 text-left text-xs font-semibold text-slate-800 flex items-center gap-2 cursor-pointer"
-                              >
-                                <ImagePlus className="w-3.5 h-3.5 text-slate-600" />
-                                <span>Pilih Galeri</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={handleFillExpectedAvailable}
+                        className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Hitung Ulang (Lama − Jual)</span>
+                      </button>
                     </div>
-
-                    <MiniPhotoScanPreview
-                      disabled={isPhysicalPhotoBusy}
-                      photos={physicalPhotos}
-                      onRotate={(id) => void handleRotatePhysicalPhoto(id)}
-                      onRemove={handleRemovePhysicalPhoto}
-                      onScanAll={() =>
-                        void runPhysicalPhotoScan(
-                          physicalPhotosRef.current.filter((p) => p.status !== 'done'),
-                        )
-                      }
-                      onRetryOne={(photo) => void runPhysicalPhotoScan([photo])}
-                    />
 
                     {autofillNotice && (
                       <div className="rounded-xl bg-emerald-50 px-3 py-2 flex items-center gap-2 text-xs font-medium text-emerald-800">
                         <Check className="w-4 h-4 text-emerald-600 shrink-0" />
                         <span>{autofillNotice}</span>
-                      </div>
-                    )}
-
-                    {photoCountError && (
-                      <div className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-                        {photoCountError}
                       </div>
                     )}
 

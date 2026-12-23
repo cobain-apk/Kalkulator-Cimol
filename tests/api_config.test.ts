@@ -596,8 +596,10 @@ test('Kontrak Code.gs: buildProxyFetchInit menormalkan images[] multi-foto + api
   assert.match(panelSource, /images:\s*entries\.map/);
   assert.match(panelSource, /Draft · Tidak Disinkronkan/);
   assert.match(panelSource, /if\s*\(diag\?\.isDraft\)/);
-  assert.match(appSource, /endpoint:\s*'\/api\/count-physical-stock'/);
-  assert.match(appSource, /apiKeys:\s*getApiKeysPayload\(\)/);
+  assert.match(panelSource, /apiKeys:\s*getApiKeysPayload\(\)/);
+  // Audit batasan ketat: App.tsx tidak boleh memanggil endpoint online di luar sales
+  assert.doesNotMatch(appSource, /endpoint:\s*'\/api\/count-physical-stock'/);
+  assert.doesNotMatch(appSource, /endpoint:\s*'\/api\/ocr-bca'/);
 });
 
 test('Timeout fetch per percobaan memakai AbortController (HTTP 408), info model/attempt gagal tampil, dan fitur potong cepat tersedia', async () => {
@@ -705,4 +707,175 @@ test('SW precache ringan tanpa 6 core Tesseract sekaligus, caching on-demand tet
   );
   assert.match(soSource, /adaptivePixelRatio = isLowMemoryMobile \? 1\.5 : 2;/);
 });
+
+test('Code.gs: validasi sintaks, multi-foto /api/ocr-sales dengan fallback key & diagnostik lengkap, serta /api/count-physical-stock', async () => {
+  const vm = await import('node:vm');
+  const codeGsSource = fs.readFileSync(path.resolve(process.cwd(), 'Code.gs'), 'utf8');
+
+  let fetchCallUrls: string[] = [];
+  let fetchPayloads: Array<Record<string, unknown>> = [];
+  let mockFetchQueue: Array<{code: number; body: string}> = [];
+
+  const sandbox: Record<string, unknown> = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Array,
+    Object,
+    RegExp,
+    parseInt,
+    isFinite,
+    encodeURIComponent,
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k: string) => {
+          if (k === 'GEMINI_API_KEY') return 'prop-key-1';
+          if (k === 'GEMINI_BACKUP_API_KEY') return 'prop-key-2';
+          return null;
+        },
+      }),
+    },
+    ContentService: {
+      MimeType: {JSON: 'application/json'},
+      createTextOutput: (txt: string) => ({
+        setMimeType: () => ({
+          getContent: () => txt,
+        }),
+      }),
+    },
+    UrlFetchApp: {
+      fetch: (url: string, init: {payload?: string}) => {
+        fetchCallUrls.push(url);
+        if (init?.payload) {
+          fetchPayloads.push(JSON.parse(init.payload));
+        }
+        const next = mockFetchQueue.shift() ?? {code: 500, body: '{}'};
+        return {
+          getResponseCode: () => next.code,
+          getContentText: () => next.body,
+        };
+      },
+    },
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(codeGsSource, sandbox);
+
+  const doGet = sandbox.doGet as () => {getContent: () => string};
+  const doPost = sandbox.doPost as (e: {postData: {contents: string}}) => {getContent: () => string};
+
+  // 1. doGet healthcheck
+  const health = JSON.parse(doGet().getContent());
+  assert.equal(health.ok, true);
+  assert.equal(health.geminiConfigured, true);
+  assert.ok(health.supportedEndpoints.includes('/api/ocr-sales'));
+
+  // 2. Multi-foto /api/ocr-sales: attempt 1 (key client) kena 429, fallback ke key script property sukses dengan diagnostik lengkap
+  fetchCallUrls = [];
+  fetchPayloads = [];
+  mockFetchQueue = [
+    {code: 429, body: JSON.stringify({error: {message: 'RESOURCE_EXHAUSTED'}})},
+    {
+      code: 200,
+      body: JSON.stringify({
+        candidates: [
+          {
+            finishReason: 'STOP',
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    rawText: '[Foto 1]\nReportNo : 26-0283\nITEM SALES 569.000\nOMSET 564.000',
+                    needsReview: true,
+                    blurWarnings: ['Sudut kanan bawah agak tipis'],
+                    reviewItems: ['[CEK STRUK] Pastikan nominal GROSS SALES 564.000'],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    },
+  ];
+
+  const multiOut = JSON.parse(
+    doPost({
+      postData: {
+        contents: JSON.stringify({
+          endpoint: '/api/ocr-sales',
+          apiKeys: {primaryApiKey: 'client-key-A'},
+          images: [
+            {imageBase64: 'data:image/jpeg;base64,AAAAAAAAAAAAAAAAAAAA', mimeType: 'image/jpeg'},
+            {imageBase64: 'data:image/jpeg;base64,BBBBBBBBBBBBBBBBBBBB', mimeType: 'image/jpeg'},
+          ],
+        }),
+      },
+    }).getContent(),
+  );
+  assert.equal(multiOut.ok, true);
+  assert.equal(multiOut.status, 200);
+  assert.match(multiOut.rawText, /ReportNo : 26-0283/);
+  assert.equal(multiOut.needsReview, true);
+  assert.equal(multiOut.truncated, false);
+  assert.deepEqual(multiOut.blurWarnings, ['Sudut kanan bawah agak tipis']);
+  assert.equal(multiOut.attempts.length, 2);
+  assert.equal(fetchCallUrls.length, 2);
+  assert.match(fetchCallUrls[0], /key=client-key-A/);
+  assert.match(fetchCallUrls[1], /key=prop-key-1/);
+
+  // 3. MAX_TOKENS truncated -> status 422 dengan partial rawText & truncated: true
+  mockFetchQueue = [
+    {
+      code: 200,
+      body: JSON.stringify({
+        candidates: [
+          {
+            finishReason: 'MAX_TOKENS',
+            content: {
+              parts: [{text: '{"rawText":"Category:Cimol Bojot\\nCIMOL BOJOT PORSI BESAR 12.000 5'}],
+            },
+          },
+        ],
+      }),
+    },
+  ];
+  const truncOut = JSON.parse(
+    doPost({
+      postData: {
+        contents: JSON.stringify({
+          endpoint: '/api/ocr-sales',
+          imageBase64: 'AAAAAAAAAAAAAAAAAAAA',
+          mimeType: 'image/jpeg',
+        }),
+      },
+    }).getContent(),
+  );
+  assert.equal(truncOut.ok, true);
+  assert.equal(truncOut.truncated, true);
+  assert.equal(truncOut.finishReason, 'MAX_TOKENS');
+  assert.equal(truncOut.needsReview, true);
+  assert.match(truncOut.rawText, /CIMOL BOJOT PORSI BESAR/);
+
+  // 4. Endpoint di luar Sales OCR (misal /api/count-physical-stock yang sekarang berjalan offline) mengembalikan error 404 yang bersih
+  const unknownOut = JSON.parse(
+    doPost({
+      postData: {
+        contents: JSON.stringify({
+          endpoint: '/api/count-physical-stock',
+          imageBase64: 'CCCCCCCCCCCCCCCCCCCC',
+          mimeType: 'image/jpeg',
+        }),
+      },
+    }).getContent(),
+  );
+  assert.equal(unknownOut.ok, false);
+  assert.equal(unknownOut.status, 404);
+  assert.match(unknownOut.error, /Endpoint tidak dikenal/);
+});
+
+
 

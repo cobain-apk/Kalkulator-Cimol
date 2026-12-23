@@ -473,7 +473,8 @@ export function computeSalesOcrCanvasDimensions(
 ): {width: number; height: number} {
   const safeW = Math.max(1, Math.round(srcWidth));
   const safeH = Math.max(1, Math.round(srcHeight));
-  const cappedMaxW = Math.min(SALES_OCR_MAX_WIDTH, Math.max(1, Math.round(maxWidth || SALES_OCR_MAX_WIDTH)));
+  const upperWidthCap = Math.max(SALES_OCR_MAX_WIDTH, SALES_OCR_MAX_LONG_EDGE);
+  const cappedMaxW = Math.min(upperWidthCap, Math.max(1, Math.round(maxWidth || SALES_OCR_MAX_WIDTH)));
   const cappedMaxH = Math.max(1, Math.round(maxHeight || SALES_OCR_MAX_HEIGHT));
   const cappedMaxPixels = Math.max(10_000, Math.round(maxPixels || SALES_OCR_MAX_PIXELS));
 
@@ -907,10 +908,15 @@ export async function prepareSalesOcrImage(
     }
 
     const isQuarterTurn = rotationDeg === 90 || rotationDeg === 270;
+    const isLandscapeInput = sw > sh;
+    const effectiveMaxWidth =
+      options.maxWidth === undefined && isLandscapeInput
+        ? Math.max(maxWidth, maxLongEdge ?? SALES_OCR_MAX_LONG_EDGE)
+        : maxWidth;
     const {width: drawW, height: drawH} = computeSalesOcrCanvasDimensions(
       sw,
       sh,
-      maxWidth,
+      effectiveMaxWidth,
       maxHeight,
       maxPixels,
       maxLongEdge,

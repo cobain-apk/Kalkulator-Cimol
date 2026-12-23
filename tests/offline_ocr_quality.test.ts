@@ -475,6 +475,158 @@ test('Auto-crop multi-strip OCR online: pisahkan 3 struk sempit meja merah, abai
   }
 });
 
+test('Deteksi multi-strip horizontal (+90°/+270°), ukuran kanvas landscape 1440px, dan koreksi noda GROSS SALES pada 26-0283', async () => {
+  const {
+    classifyReceiptPaperMask,
+    detectOrientedReceiptStrips,
+    shouldAutoSplitMultiReceiptStrips,
+    mapRotatedStripCropToSource,
+  } = await import('../src/utils/offlineReceiptOcr');
+  const {
+    computeSalesOcrCanvasDimensions,
+    SALES_OCR_MAX_LONG_EDGE,
+  } = await import('../src/utils/salesOcrCanvas');
+  const {parseReceiptFromText} = await import('../src/utils/receiptParser');
+  const {parseSalesReceiptWithRules} = await import('../src/constants/categories');
+
+  // 1. Foto landscape 4096x3072 harus mempertahankan sisi panjang hingga 1440px (bukan terpotong 1000x750)
+  const landscapeDim = computeSalesOcrCanvasDimensions(
+    4096,
+    3072,
+    SALES_OCR_MAX_LONG_EDGE,
+    2200,
+    2_000_000,
+    SALES_OCR_MAX_LONG_EDGE,
+  );
+  assert.equal(landscapeDim.width, 1440);
+  assert.equal(landscapeDim.height, 1080);
+
+  // 2. Simulasi kanvas landscape 360x270 dengan 3 strip kertas horizontal (rotasi -90° / +90°)
+  const buildHorizontalStripsRgba = (inkSide: 'bottomHalfIn90' | 'topHalfIn90') => {
+    const W = 360;
+    const H = 270;
+    const rgba = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) {
+      rgba[i * 4] = 85;
+      rgba[i * 4 + 1] = 22;
+      rgba[i * 4 + 2] = 22;
+      rgba[i * 4 + 3] = 255;
+    }
+    const yRanges: Array<[number, number]> = [
+      [25, 92],
+      [98, 165],
+      [172, 238],
+    ];
+    for (const [y0, y1] of yRanges) {
+      for (let y = y0; y <= y1; y++) {
+        for (let x = 40; x <= 320; x++) {
+          const idx = (y * W + x) * 4;
+          rgba[idx] = 242;
+          rgba[idx + 1] = 240;
+          rgba[idx + 2] = 236;
+          // Di rotasi +90° CW: y besar menjadi x kecil (sisi kiri strip).
+          const isInkRow =
+            inkSide === 'bottomHalfIn90'
+              ? y >= Math.floor(y0 + (y1 - y0) * 0.58) && y <= y1 - 5
+              : y >= y0 + 5 && y <= Math.floor(y0 + (y1 - y0) * 0.35);
+          if (isInkRow && x % 4 === 0) {
+            rgba[idx] = 35;
+            rgba[idx + 1] = 35;
+            rgba[idx + 2] = 35;
+          }
+        }
+      }
+    }
+    return {rgba, W, H};
+  };
+
+  const sim90 = buildHorizontalStripsRgba('bottomHalfIn90');
+  const mask90 = classifyReceiptPaperMask(sim90.rgba, sim90.W, sim90.H);
+  const oriented90 = detectOrientedReceiptStrips(
+    mask90.isPaper,
+    mask90.gray,
+    sim90.W,
+    sim90.H,
+    mask90.paperRatio,
+  );
+  assert.equal(oriented90.orientation, 'horizontal');
+  assert.equal(oriented90.rotationDeg, 90);
+  assert.equal(oriented90.boxes.length, 3);
+  assert.equal(shouldAutoSplitMultiReceiptStrips(oriented90.boxes, oriented90.rotW, mask90.paperRatio), true);
+
+  const mapped90 = mapRotatedStripCropToSource({sx: 35, sy: 40, sw: 60, sh: 260}, sim90.W, sim90.H, 90);
+  assert.ok(mapped90.sx >= 0 && mapped90.sy >= 0);
+  assert.ok(mapped90.sx + mapped90.sw <= sim90.W && mapped90.sy + mapped90.sh <= sim90.H);
+
+  const sim270 = buildHorizontalStripsRgba('topHalfIn90');
+  const mask270 = classifyReceiptPaperMask(sim270.rgba, sim270.W, sim270.H);
+  const oriented270 = detectOrientedReceiptStrips(
+    mask270.isPaper,
+    mask270.gray,
+    sim270.W,
+    sim270.H,
+    mask270.paperRatio,
+  );
+  assert.equal(oriented270.orientation, 'horizontal');
+  assert.equal(oriented270.rotationDeg, 270);
+  assert.equal(oriented270.boxes.length, 3);
+
+  const mapped270 = mapRotatedStripCropToSource({sx: 35, sy: 40, sw: 60, sh: 260}, sim270.W, sim270.H, 270);
+  assert.ok(mapped270.sx >= 0 && mapped270.sy >= 0);
+  assert.ok(mapped270.sx + mapped270.sw <= sim270.W && mapped270.sy + mapped270.sh <= sim270.H);
+
+  // 3. Report 26-0283 dengan noda angka 6->8 pada GROSS SALES (584.000 terbaca padahal ITEM SALES 569k - DISCOUNT 5k = OMSET 564k)
+  const raw260283SmudgedGross = [
+    'CIMOL BOJOT AA ALUN ALUN BEKASI',
+    'OP : Jasir14',
+    'ReportNo : 26-0283',
+    'Start : 20-12-26 16:42:05',
+    'End : 20-12-26 22:17:06',
+    'Category:Cimol Ayam',
+    'CIMOL AYAM PORSI BESAR 22.000 1 22.000',
+    'CIMOL AYAM PORSI KECIL 11.000 1 11.000',
+    'Category:Cimol Beef',
+    'CIMOL BEEF PORSI KECIL 11.000 1 11.000',
+    'Category:Cimol Bojot',
+    'CIMOL BOJOT PORSI BESAR 12.000 8 96.000',
+    'CIMOL BOJOT PORSI KECIL 6.000 6 36.000',
+    'Category:Cimol Mix',
+    'MIX BOJOT BEEF 17.000 2 34.000',
+    'MIX BOJOT MOZZA 17.000 3 51.000',
+    'MIX MOZZA AYAM 22.000 2 44.000',
+    'Category:Cimol Mozza',
+    'CIMOL MOZZA PORSI BESAR 22.000 7 154.000',
+    'CIMOL MOZZA PORSI KECIL 11.000 10 110.000',
+    '---SUMMARY SALES---',
+    'ITEM SALES 569.000',
+    'DISCOUNT BILL (5.000)',
+    'GROSS SALES 584.000',
+    'OMSET 564.000',
+    '---METHOD OF PAYMENT---',
+    'CASH 137.000',
+    'QR BCA 398.000',
+    'TIKTOK GO 29.000',
+    'Total 564.000',
+    '---Cash In Cash Out---',
+    'Cash Out 22.000',
+    'GAS -22.000',
+    'Total Omset 564.000',
+    'Total Qty Item Penjualan 41',
+    'Total Settlement Cash 115.000',
+    'Selisih Uang -0',
+  ].join('\n');
+
+  const parsed260283 = parseSalesReceiptWithRules(raw260283SmudgedGross, parseReceiptFromText);
+  assert.equal(parsed260283.parsedItemsOmset, 569000);
+  assert.equal(parsed260283.totalItemSoldReceipt, 41);
+  assert.equal(parsed260283.detectedPayments.itemSalesAmount, 569000);
+  assert.equal(parsed260283.detectedPayments.tiktokGoDiscount, 5000, 'Diskon harus tetap 5.000 (tidak tertimpa 584k - 564k = 20k)');
+  assert.equal(parsed260283.detectedPayments.printedGrossSales, 564000, 'Noda GROSS SALES 584.000 dikoreksi ke OMSET 564.000');
+  assert.equal(parsed260283.detectedPayments.totalOmset, 564000);
+  assert.equal(parsed260283.detectedPayments.cashValidationDiff, 0);
+});
+
+
 
 
 
