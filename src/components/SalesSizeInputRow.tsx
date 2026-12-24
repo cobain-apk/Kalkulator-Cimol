@@ -157,20 +157,20 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
             <div className="text-right tabular-nums leading-none">
               <span
                 className={`text-lg font-extrabold font-mono-num ${
-                  kuahTotal > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-300 dark:text-slate-600'
+                  kuahTotal > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400 dark:text-slate-600'
                 }`}
               >
                 {kuahTotal}
               </span>
-              <span className="block text-[10px] font-medium text-slate-400 dark:text-slate-500 mt-0.5">
+              <span className="block text-[10px] font-medium text-slate-500 dark:text-slate-500 mt-0.5">
                 bowl
               </span>
             </div>
             <span
               className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
                 showVariants
-                  ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-800/75 dark:bg-red-950/50 dark:text-red-300'
-                  : 'border-slate-200 bg-slate-50/80 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
+                  ? 'border-red-200/90 bg-red-50 text-red-700 dark:border-red-800/75 dark:bg-red-950/50 dark:text-red-300'
+                  : 'border-slate-300/75 bg-white text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
               }`}
             >
               <span>{showVariants ? 'Tutup' : 'Isi'}</span>
@@ -184,7 +184,7 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
         </button>
 
         {showVariants && (
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 px-3 py-1 divide-y divide-slate-200/60 dark:divide-slate-700/60 animate-fade-up">
+          <div className="rounded-xl bg-[#F4F6F9] dark:bg-slate-800/55 border border-slate-200/85 dark:border-slate-700/60 px-3 py-1 divide-y divide-slate-200/70 dark:divide-slate-700/50 animate-fade-up">
             {KUAH_VARIANT_OPTIONS.map((opt) => {
               const count = kuahVariants[opt.key] ?? 0;
               return (
@@ -264,20 +264,20 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
             <div className="text-right tabular-nums leading-none">
               <span
                 className={`text-lg font-extrabold font-mono-num ${
-                  mixUnits > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-300 dark:text-slate-600'
+                  mixUnits > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400 dark:text-slate-600'
                 }`}
               >
                 {mixUnits}
               </span>
-              <span className="block text-[10px] font-medium text-slate-400 dark:text-slate-500 mt-0.5">
+              <span className="block text-[10px] font-medium text-slate-500 dark:text-slate-500 mt-0.5">
                 stok
               </span>
             </div>
             <span
               className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
                 showVariants
-                  ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-800/75 dark:bg-red-950/50 dark:text-red-300'
-                  : 'border-slate-200 bg-slate-50/80 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
+                  ? 'border-red-200/90 bg-red-50 text-red-700 dark:border-red-800/75 dark:bg-red-950/50 dark:text-red-300'
+                  : 'border-slate-300/75 bg-white text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
               }`}
             >
               <span>{showVariants ? 'Tutup' : 'Isi'}</span>
@@ -291,7 +291,7 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
         </button>
 
         {showVariants && (
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 px-3 py-1 divide-y divide-slate-200/60 dark:divide-slate-700/60 animate-fade-up">
+          <div className="rounded-xl bg-[#F4F6F9] dark:bg-slate-800/55 border border-slate-200/85 dark:border-slate-700/60 px-3 py-1 divide-y divide-slate-200/70 dark:divide-slate-700/50 animate-fade-up">
             {MIX_VARIANT_OPTIONS.map((opt) => {
               const count = mixSales[opt.key] ?? 0;
               return (
@@ -362,13 +362,13 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
           </div>
         </div>
 
-        <div className="flex items-center h-11 sm:h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 overflow-hidden shrink-0 shadow-2xs">
+        <div className="flex items-center h-11 sm:h-10 rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-slate-100/75 dark:bg-slate-950/70 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none overflow-hidden shrink-0">
           <button
             type="button"
             onClick={() => onFlatChange(Math.max(0, flatCount - 1))}
             disabled={flatCount <= 0}
             aria-label={`Kurangi ${category.name}`}
-            className="w-10 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 disabled:text-slate-300 dark:disabled:text-slate-600 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            className="w-10 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 disabled:text-slate-300 dark:disabled:text-slate-600 cursor-pointer disabled:cursor-not-allowed transition-colors"
           >
             <Minus className="w-4 h-4" />
           </button>
@@ -376,13 +376,13 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
             ariaLabel={`Jumlah ${category.name}`}
             value={flatCount}
             onChange={onFlatChange}
-            className="w-11 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent border-x border-slate-200 dark:border-slate-700 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
+            className="w-11 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-white dark:bg-transparent border-x border-slate-200/90 dark:border-slate-700/80 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
           />
           <button
             type="button"
             onClick={() => onFlatChange(flatCount + 1)}
             aria-label={`Tambah ${category.name}`}
-            className="w-10 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 cursor-pointer transition-colors"
+            className="w-10 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 cursor-pointer transition-colors"
           >
             <Plus className="w-4 h-4" />
           </button>
@@ -407,7 +407,6 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
   if (extraMixUnits > 0) extraParts.push(`Mix +${extraMixUnits}`);
   if (extraKuahUnits > 0) extraParts.push(`Kuah +${extraKuahUnits}`);
   const extraLine = extraParts.length > 0 ? extraParts.join(' · ') : '';
-  const detailLine = [regPortionLabel, ...extraParts].filter(Boolean).join(' · ');
 
   return (
     <div className="py-3 first:pt-1 last:pb-1 space-y-2.5">
@@ -453,20 +452,20 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
           <div className="text-right tabular-nums leading-none">
             <span
               className={`text-lg font-extrabold font-mono-num ${
-                totalSoldUnits > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-300 dark:text-slate-600'
+                totalSoldUnits > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400 dark:text-slate-600'
               }`}
             >
               {totalSoldUnits}
             </span>
-            <span className="block text-[10px] font-medium text-slate-400 dark:text-slate-500 mt-0.5">
+            <span className="block text-[10px] font-medium text-slate-500 dark:text-slate-500 mt-0.5">
               stok
             </span>
           </div>
           <span
             className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
               showVariants
-                ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-800/75 dark:bg-red-950/50 dark:text-red-300'
-                : 'border-slate-200 bg-slate-50/80 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
+                ? 'border-red-200/90 bg-red-50 text-red-700 dark:border-red-800/75 dark:bg-red-950/50 dark:text-red-300'
+                : 'border-slate-300/75 bg-white text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
             }`}
           >
             <span>{showVariants ? 'Tutup' : 'Isi'}</span>
@@ -481,7 +480,7 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
 
       {/* Besar (x2) & Kecil (x1) — tersembunyi default sampai diklik */}
       {showVariants && (
-        <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 p-2.5 animate-fade-up">
+        <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-[#F4F6F9] dark:bg-slate-800/55 border border-slate-200/85 dark:border-slate-700/60 p-3 animate-fade-up">
           {/* Besar */}
           <div className="flex flex-col gap-1.5 min-w-0">
             <div className="flex items-baseline justify-between gap-1 px-0.5">
@@ -493,7 +492,7 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
               </span>
             </div>
 
-            <div className="flex items-center h-11 sm:h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 overflow-hidden shadow-2xs">
+            <div className="flex items-center h-11 sm:h-10 rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-slate-100/75 dark:bg-slate-950/70 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none overflow-hidden">
               <button
                 type="button"
                 onClick={() => onChange({...sizeVal, besar: Math.max(0, sizeVal.besar - 1)})}
@@ -507,7 +506,7 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
                 ariaLabel={`Jumlah ${category.name} Besar`}
                 value={sizeVal.besar}
                 onChange={(nextBesar) => onChange({...sizeVal, besar: nextBesar})}
-                className="flex-1 min-w-0 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent border-x border-slate-200 dark:border-slate-700 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
+                className="flex-1 min-w-0 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-white dark:bg-transparent border-x border-slate-200/75 dark:border-slate-700/80 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
               />
               <button
                 type="button"
@@ -531,7 +530,7 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
               </span>
             </div>
 
-            <div className="flex items-center h-11 sm:h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 overflow-hidden shadow-2xs">
+            <div className="flex items-center h-11 sm:h-10 rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-slate-100/75 dark:bg-slate-950/70 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none overflow-hidden">
               <button
                 type="button"
                 onClick={() => onChange({...sizeVal, kecil: Math.max(0, sizeVal.kecil - 1)})}
@@ -545,7 +544,7 @@ export const SalesSizeInputRow = memo(function SalesSizeInputRow({
                 ariaLabel={`Jumlah ${category.name} Kecil`}
                 value={sizeVal.kecil}
                 onChange={(nextKecil) => onChange({...sizeVal, kecil: nextKecil})}
-                className="flex-1 min-w-0 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent border-x border-slate-200 dark:border-slate-700 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
+                className="flex-1 min-w-0 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-white dark:bg-transparent border-x border-slate-200/75 dark:border-slate-700/80 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
               />
               <button
                 type="button"

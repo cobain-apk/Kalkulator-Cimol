@@ -2316,7 +2316,7 @@ export function SalesPhotoOcrPanel({
   const showHeaderSummaryCard = Boolean(hasScannedReceipt);
 
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-3.5">
+    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/85 dark:border-slate-800 shadow-[0_1px_3px_rgba(15,23,42,0.05),0_1px_2px_-1px_rgba(15,23,42,0.03)] dark:shadow-none p-4 sm:p-5 space-y-3.5">
       {/* Header */}
       <div className="flex items-start justify-between gap-2.5">
         <div className="min-w-0 space-y-0.5">
@@ -2399,7 +2399,7 @@ export function SalesPhotoOcrPanel({
             galleryInputRef.current?.click();
           }}
           disabled={isBusy}
-          className="h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.99] transition-all"
+          className="h-11 px-3 rounded-xl border border-slate-300/75 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.99] transition-all"
         >
           <ImagePlus className="w-4 h-4 shrink-0 text-slate-600 dark:text-slate-300" />
           <span>Pilih Galeri</span>
@@ -2940,7 +2940,7 @@ export function SalesPhotoOcrPanel({
       })()}
 
       {/* Clear divider separating upload from OCR text & Sinkronisasi */}
-      <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+      <div className="pt-3 border-t border-slate-200/75 dark:border-slate-800 space-y-3">
         {/* Info Header Struk: Outlet/Daerah & Tanggal/Waktu Shift (Clean unboxed metadata) */}
         {showHeaderSummaryCard && (
           <div className="px-0.5 space-y-1.5">
@@ -2993,7 +2993,7 @@ export function SalesPhotoOcrPanel({
         )}
 
         {/* Accordion: Hasil Teks dari Foto */}
-        <div className="rounded-xl bg-slate-50/80 dark:bg-slate-800/75 border border-slate-200/70 dark:border-slate-700/70 overflow-hidden">
+        <div className="rounded-xl bg-[#F4F6F9] dark:bg-slate-800/75 border border-slate-200/80 dark:border-slate-700/70 overflow-hidden">
           <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
@@ -3066,7 +3066,7 @@ export function SalesPhotoOcrPanel({
                   }
                 }}
                 placeholder="Tempel atau edit teks struk penjualan di sini, lalu tekan Sinkronisasi..."
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 p-2.5 text-xs font-mono-num text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-red-500"
+                className="w-full rounded-lg border border-slate-300/80 dark:border-slate-700 bg-white dark:bg-slate-950/75 p-2.5 text-xs font-mono-num text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-red-500"
               />
             </div>
           )}
@@ -3080,7 +3080,7 @@ export function SalesPhotoOcrPanel({
           className={`w-full h-11 sm:h-10 px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
             isDirty
               ? 'bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-950/70 active:bg-amber-200 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-800/70'
-              : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 active:bg-slate-300 text-slate-800 dark:text-slate-100'
+              : 'bg-slate-100 dark:bg-slate-800 border border-slate-200/85 dark:border-slate-700/70 hover:bg-slate-200/80 dark:hover:bg-slate-700 active:bg-slate-300 text-slate-800 dark:text-slate-100'
           }`}
         >
           <RefreshCw className={`w-4 h-4 shrink-0 ${isBusy ? 'animate-spin text-red-600 dark:text-red-400' : ''}`} />
@@ -3325,7 +3325,7 @@ export function SalesPhotoOcrPanel({
           return (
             <div className="space-y-2 pt-0.5">
               {(activeImpacts.length > 0 || hasReceiptTotal) && (
-                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200/70 dark:border-slate-700/70 overflow-hidden">
+                <div className="rounded-xl bg-[#F4F6F9] dark:bg-slate-800/75 border border-slate-200/80 dark:border-slate-700/70 overflow-hidden">
                   <button
                     type="button"
                     onClick={() => setIsItemImpactsOpen((prev) => !prev)}

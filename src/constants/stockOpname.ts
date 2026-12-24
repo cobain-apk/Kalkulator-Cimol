@@ -251,7 +251,6 @@ function buildFresh12PermanentRows(
     ? (pbEntry.baseOld ?? 0) > 0 ||
       (pbEntry.addedNew ?? 0) > 0 ||
       pbEntry.old > 0 ||
-      pbEntry.used > 0 ||
       pbEntry.available > 0
     : false;
   const bowlBase = pbHasValues
@@ -287,7 +286,6 @@ function buildFresh12PermanentRows(
         ? (kpEntry.baseOld ?? 0) > 0 ||
           (kpEntry.addedNew ?? 0) > 0 ||
           kpEntry.old > 0 ||
-          kpEntry.used > 0 ||
           kpEntry.available > 0
         : false;
       const baseVal = kpHasOwnValues

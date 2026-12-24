@@ -245,10 +245,10 @@ export function PaymentChannelCard({
   };
 
   return (
-    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200/60 dark:border-slate-700/70 flex flex-col justify-between gap-2 min-w-0">
-      <div className="space-y-1.5">
+    <div className="p-3 rounded-xl bg-[#F4F6F9] dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/55 flex flex-col justify-between gap-2.5 min-w-0">
+      <div className="space-y-2">
         <div className="flex items-center justify-between gap-1">
-          <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+          <span className="text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
             {title}
           </span>
 
@@ -283,7 +283,7 @@ export function PaymentChannelCard({
               type="button"
               onClick={() => setMenuOpen((prev) => !prev)}
               disabled={isScanning || isPreparing}
-              className="h-7 sm:h-6 px-2 sm:px-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-0.5 cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+              className="h-8 sm:h-7 px-2 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300/75 dark:border-slate-700/70 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none text-[11px] sm:text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
             >
               {isScanning || isPreparing ? (
                 <>
@@ -328,7 +328,7 @@ export function PaymentChannelCard({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 bg-white dark:bg-slate-950/75 rounded-lg border border-slate-200 dark:border-slate-700 focus-within:border-slate-400 dark:focus-within:border-slate-500 px-2 h-10 sm:h-9">
+        <div className="flex items-center gap-1 bg-white dark:bg-slate-950/70 rounded-lg border border-slate-300/80 dark:border-slate-700/75 focus-within:border-red-400/80 dark:focus-within:border-red-500/70 px-2.5 h-10 sm:h-9 transition-colors">
           <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 shrink-0">Rp</span>
           <SafeNumericInput
             ariaLabel={inputAriaLabel}
@@ -352,23 +352,23 @@ export function PaymentChannelCard({
         />
       </div>
 
-      <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70 space-y-1.5">
+      <div className="pt-2 border-t border-slate-200/75 dark:border-slate-700/55 space-y-1.5">
         {ocrSource && (
           <div className="flex items-center justify-between gap-1">
             <span
-              className={`px-1.5 py-0.5 rounded-md text-[9px] font-bold tracking-tight inline-flex items-center gap-1 ${
+              className={`text-[10.5px] font-semibold inline-flex items-center gap-1 ${
                 ocrSource === 'offline'
-                  ? 'bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/70'
-                  : 'bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70'
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : 'text-emerald-700 dark:text-emerald-400'
               }`}
             >
-              {ocrSource === 'offline' ? '📴 Offline OCR' : '⚡ AI Online'}
+              {ocrSource === 'offline' ? 'Offline OCR' : 'AI Online'}
             </span>
           </div>
         )}
-        {scanError && <p className="text-[10px] text-red-600 dark:text-red-400 leading-tight">{scanError}</p>}
+        {scanError && <p className="text-[11px] text-red-600 dark:text-red-400 leading-snug">{scanError}</p>}
         {scanNotice && (
-          <p className="text-[10px] text-amber-700 dark:text-amber-300 leading-tight font-medium">{scanNotice}</p>
+          <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-snug font-medium">{scanNotice}</p>
         )}
         {children}
       </div>

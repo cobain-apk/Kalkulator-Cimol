@@ -856,7 +856,107 @@ test('Perkuahan SO (Bumbu Kaldu..Sendok): enforceImportedSoPayloadMath anti-koru
   }
 });
 
+test('buildDefaultSoRows mewariskan stok Paper Bowl ke 5 baris perkuahan saat perkuahan belum punya stok sendiri', async () => {
+  const {buildDefaultSoRows} = await import('../src/constants/stockOpname');
+  const baseStock = {bojot: 0, mozza: 0, ayam: 0, beef: 0, kuah: 0, frozen: 0, airMineral: 0};
 
+  // Kasus 1: Paper Bowl = 11, penjualan kuah = 3, perkuahan hanya terisi used=3 otomatis
+  const rowsFromBowl = buildDefaultSoRows({
+    oldStock: baseStock,
+    baseOldStock: baseStock,
+    addedNewStock: baseStock,
+    sales: {...baseStock, kuah: 3},
+    availableStock: baseStock,
+    kuahPackaging: {
+      paperBowl: {baseOld: 11, addedNew: 0, old: 11, used: 3, available: 8},
+      bumbuKaldu: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      bumbuKejuPedas: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      chiliOil: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      pilusCikur: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      sendok: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+    },
+  });
+  for (const name of ['Bumbu Kaldu', 'Bumbu Keju Pedas', 'Chili Oil', 'Pilus Cikur', 'Sendok']) {
+    const row = rowsFromBowl.find((r) => r.name === name);
+    assert.ok(row, `Baris hilang: ${name}`);
+    assert.deepEqual(
+      [row.stockSisaKemarin, row.stockDcHariIni, row.penjualan, row.stockFisik],
+      [11, 0, 3, 8],
+      `${name} harus mengikuti stok Paper Bowl 11|0|3|8`,
+    );
+  }
 
+  // Kasus 2: Paper Bowl hanya stok baru 11, penjualan kuah = 2, perkuahan kosong kecuali used=2
+  const rowsFromNewBowl = buildDefaultSoRows({
+    oldStock: baseStock,
+    baseOldStock: baseStock,
+    addedNewStock: baseStock,
+    sales: {...baseStock, kuah: 2},
+    availableStock: baseStock,
+    kuahPackaging: {
+      paperBowl: {baseOld: 0, addedNew: 11, old: 11, used: 2, available: 9},
+      bumbuKaldu: {baseOld: 0, addedNew: 0, old: 0, used: 2, available: 0},
+      bumbuKejuPedas: {baseOld: 0, addedNew: 0, old: 0, used: 2, available: 0},
+      chiliOil: {baseOld: 0, addedNew: 0, old: 0, used: 2, available: 0},
+      pilusCikur: {baseOld: 0, addedNew: 0, old: 0, used: 2, available: 0},
+      sendok: {baseOld: 0, addedNew: 0, old: 0, used: 2, available: 0},
+    },
+  });
+  for (const name of ['Bumbu Kaldu', 'Bumbu Keju Pedas', 'Chili Oil', 'Pilus Cikur', 'Sendok']) {
+    const row = rowsFromNewBowl.find((r) => r.name === name);
+    assert.ok(row);
+    assert.deepEqual(
+      [row.stockSisaKemarin, row.stockDcHariIni, row.penjualan, row.stockFisik],
+      [0, 11, 2, 9],
+    );
+  }
 
+  // Kasus 3: Perkuahan dengan stok mandiri tetap dipertahankan
+  const rowsIndependent = buildDefaultSoRows({
+    oldStock: baseStock,
+    baseOldStock: baseStock,
+    addedNewStock: baseStock,
+    sales: {...baseStock, kuah: 3},
+    availableStock: baseStock,
+    kuahPackaging: {
+      paperBowl: {baseOld: 11, addedNew: 0, old: 11, used: 3, available: 8},
+      bumbuKaldu: {baseOld: 20, addedNew: 0, old: 20, used: 5, available: 15},
+      bumbuKejuPedas: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      chiliOil: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      pilusCikur: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      sendok: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+    },
+  });
+  const kaldu = rowsIndependent.find((r) => r.name === 'Bumbu Kaldu');
+  const sendok = rowsIndependent.find((r) => r.name === 'Sendok');
+  assert.deepEqual(
+    [kaldu?.stockSisaKemarin, kaldu?.stockDcHariIni, kaldu?.penjualan, kaldu?.stockFisik],
+    [20, 0, 5, 15],
+  );
+  assert.deepEqual(
+    [sendok?.stockSisaKemarin, sendok?.stockDcHariIni, sendok?.penjualan, sendok?.stockFisik],
+    [11, 0, 3, 8],
+  );
 
+  // Kasus 4: Paper Bowl kosong kecuali used=3, fallback ke stok kategori kuah (11|0|3|8)
+  const rowsFromKuahFallback = buildDefaultSoRows({
+    oldStock: {...baseStock, kuah: 11},
+    baseOldStock: {...baseStock, kuah: 11},
+    addedNewStock: baseStock,
+    sales: {...baseStock, kuah: 3},
+    availableStock: {...baseStock, kuah: 8},
+    kuahPackaging: {
+      paperBowl: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      bumbuKaldu: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      bumbuKejuPedas: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      chiliOil: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      pilusCikur: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+      sendok: {baseOld: 0, addedNew: 0, old: 0, used: 3, available: 0},
+    },
+  });
+  const chili = rowsFromKuahFallback.find((r) => r.name === 'Chili Oil');
+  assert.deepEqual(
+    [chili?.stockSisaKemarin, chili?.stockDcHariIni, chili?.penjualan, chili?.stockFisik],
+    [11, 0, 3, 8],
+  );
+});

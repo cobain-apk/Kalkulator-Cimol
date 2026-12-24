@@ -33,20 +33,20 @@ export function ReconciliationReport({
   onSaveAndViewHistory,
 }: ReconciliationReportProps) {
   return (
-    <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-3.5 sm:p-4 space-y-3">
+    <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/85 dark:border-slate-800 shadow-[0_1px_3px_rgba(15,23,42,0.05),0_1px_2px_-1px_rgba(15,23,42,0.03)] dark:shadow-none p-4 space-y-3">
       <input
         type="text"
         value={sessionNote}
         onChange={(e) => onSessionNoteChange(e.target.value)}
         placeholder="Catatan sesi (misal: Shift Sore)"
-        className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/75 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-red-500"
+        className="w-full h-11 px-3.5 rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-[#F4F6F9] dark:bg-slate-950/70 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-950 focus:border-red-400 dark:focus:border-red-500/80 transition-colors"
       />
 
       {/* Desktop-only save button (mobile uses sticky bottom CTA "Simpan & Lihat Riwayat") */}
       <button
         type="button"
         onClick={() => onSaveAndViewHistory(sessionNote.trim() || 'Hitungan Harian')}
-        className="hidden lg:flex w-full h-11 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-red-600 dark:hover:bg-red-700 text-white text-sm font-semibold items-center justify-center gap-2 cursor-pointer transition-colors"
+        className="hidden lg:flex w-full h-11 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold items-center justify-center gap-2 cursor-pointer transition-colors shadow-[0_4px_12px_-3px_rgba(220,38,38,0.28)]"
       >
         <BookmarkCheck className="w-4 h-4" />
         <span>Simpan &amp; Lihat Riwayat</span>

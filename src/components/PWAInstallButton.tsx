@@ -106,7 +106,7 @@ export function PWAInstallButton() {
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="w-full h-11 sm:h-9 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-red-600 dark:hover:bg-red-700 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+                className="w-full h-11 sm:h-9 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
               >
                 Mengerti
               </button>

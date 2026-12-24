@@ -91,7 +91,7 @@ export function ReturModal({
     >
       <div
         style={maxSheetHeight ? {maxHeight: maxSheetHeight} : undefined}
-        className="w-full sm:max-w-lg max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-sheet-up sm:animate-pop-in"
+        className="w-full sm:max-w-lg max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/65 dark:border-slate-800 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.22)] dark:shadow-2xl overflow-hidden animate-sheet-up sm:animate-pop-in"
       >
         <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 shrink-0" />
 

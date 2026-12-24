@@ -32,7 +32,7 @@ export function SoUnsavedExitModal({
     >
       <div
         style={maxSheetHeight ? {maxHeight: maxSheetHeight} : undefined}
-        className="w-full sm:max-w-sm max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-sheet-up sm:animate-pop-in"
+        className="w-full sm:max-w-sm max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.22)] dark:shadow-2xl border border-slate-200/65 dark:border-slate-800 overflow-hidden animate-sheet-up sm:animate-pop-in"
       >
         <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 shrink-0" />
         <div className="p-5 overflow-y-auto overscroll-contain space-y-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5">
@@ -109,7 +109,7 @@ export function OcrOverwriteConfirmModal({
     >
       <div
         style={maxSheetHeight ? {maxHeight: maxSheetHeight} : undefined}
-        className="w-full sm:max-w-md max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-sheet-up sm:animate-pop-in"
+        className="w-full sm:max-w-md max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.22)] dark:shadow-2xl border border-slate-200/65 dark:border-slate-800 overflow-hidden animate-sheet-up sm:animate-pop-in"
       >
         <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 shrink-0" />
         <div className="p-5 overflow-y-auto overscroll-contain flex-1 space-y-4">
@@ -189,7 +189,7 @@ export function SaveRiskConfirmModal({
     >
       <div
         style={maxSheetHeight ? {maxHeight: maxSheetHeight} : undefined}
-        className="w-full sm:max-w-md max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-sheet-up sm:animate-pop-in"
+        className="w-full sm:max-w-md max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.22)] dark:shadow-2xl border border-slate-200/65 dark:border-slate-800 overflow-hidden animate-sheet-up sm:animate-pop-in"
       >
         <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 shrink-0" />
         <div className="p-5 overflow-y-auto overscroll-contain flex-1 space-y-4">

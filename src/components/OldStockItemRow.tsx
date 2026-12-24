@@ -301,8 +301,8 @@ export const OldStockItemRow = memo(function OldStockItemRow({
   return (
     <>
       <div
-        className={`py-3.5 first:pt-1.5 last:pb-1 transition-colors ${
-          hasNewStock ? 'bg-emerald-50/45 dark:bg-emerald-950/25 -mx-3.5 px-3.5 sm:-mx-5 sm:px-5' : ''
+        className={`py-4 first:pt-1.5 last:pb-1 transition-colors ${
+          hasNewStock ? 'bg-emerald-50/35 dark:bg-emerald-950/20 -mx-4 px-4 sm:-mx-5 sm:px-5' : ''
         }`}
       >
         {/* Top Row: Thumbnail + Item Name + Right-Aligned Stepper */}
@@ -331,13 +331,13 @@ export const OldStockItemRow = memo(function OldStockItemRow({
             </div>
           </div>
 
-          <div className="flex items-center h-11 sm:h-10 w-[124px] sm:w-[128px] rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-950/75 overflow-hidden shrink-0">
+          <div className="flex items-center h-11 sm:h-10 w-[124px] sm:w-[128px] rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-slate-100/75 dark:bg-slate-950/70 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none overflow-hidden shrink-0">
             <button
               type="button"
               onClick={() => onOldChange(Math.max(0, safeOldValue - 1))}
               disabled={safeOldValue <= 0}
               aria-label={`Kurangi Stock Lama ${category.name}`}
-              className="w-10 sm:w-9 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 disabled:text-slate-300 dark:disabled:text-slate-600 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed shrink-0 transition-colors"
+              className="w-10 sm:w-9 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 disabled:text-slate-300 dark:disabled:text-slate-600 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed shrink-0 transition-colors"
             >
               <Minus className="w-4 h-4" />
             </button>
@@ -346,14 +346,14 @@ export const OldStockItemRow = memo(function OldStockItemRow({
               ariaLabel={`Stock Lama ${category.name}`}
               value={safeOldValue}
               onChange={onOldChange}
-              className="flex-1 min-w-0 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-transparent border-x border-slate-200/80 dark:border-slate-700/80 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
+              className="flex-1 min-w-0 h-11 sm:h-10 text-center text-base sm:text-sm font-bold font-mono-num text-slate-900 dark:text-slate-100 bg-white dark:bg-transparent border-x border-slate-200/90 dark:border-slate-700/80 focus:outline-none focus:bg-red-50/40 dark:focus:bg-red-950/30"
             />
 
             <button
               type="button"
               onClick={() => onOldChange(safeOldValue + 1)}
               aria-label={`Tambah Stock Lama ${category.name}`}
-              className="w-10 sm:w-9 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 cursor-pointer shrink-0 transition-colors"
+              className="w-10 sm:w-9 h-11 sm:h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700 cursor-pointer shrink-0 transition-colors"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -381,8 +381,8 @@ export const OldStockItemRow = memo(function OldStockItemRow({
             onClick={handleOpenModal}
             className={`inline-flex items-center gap-1 whitespace-nowrap text-xs px-3.5 h-10 sm:h-8 rounded-xl sm:rounded-lg border transition-all active:scale-[0.98] cursor-pointer shrink-0 ${
               hasNewStock
-                ? 'border-emerald-300/70 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 font-semibold'
-                : 'border-slate-200/60 dark:border-slate-700/55 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium'
+                ? 'border-emerald-300/80 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/45 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/75 text-emerald-800 dark:text-emerald-300 font-semibold'
+                : 'border-slate-300/75 dark:border-slate-700/55 bg-white dark:bg-slate-800/70 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none'
             }`}
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
@@ -394,21 +394,21 @@ export const OldStockItemRow = memo(function OldStockItemRow({
               type="button"
               onClick={() => onOldChange(Math.max(0, safeOldValue - 10))}
               disabled={safeOldValue <= 0}
-              className="h-10 sm:h-8 rounded-xl sm:rounded-lg bg-slate-100/90 hover:bg-slate-200 active:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:active:bg-slate-600 disabled:opacity-40 text-xs font-semibold font-mono-num text-slate-700 dark:text-slate-200 cursor-pointer disabled:cursor-not-allowed text-center transition-colors"
+              className="h-10 sm:h-8 rounded-xl sm:rounded-lg bg-slate-100 hover:bg-slate-200/85 active:bg-slate-300/70 border border-slate-200/75 dark:border-transparent dark:bg-slate-800 dark:hover:bg-slate-700 dark:active:bg-slate-600 disabled:opacity-40 text-xs font-semibold font-mono-num text-slate-700 dark:text-slate-200 cursor-pointer disabled:cursor-not-allowed text-center transition-colors"
             >
               -10
             </button>
             <button
               type="button"
               onClick={() => onOldChange(safeOldValue + 5)}
-              className="h-10 sm:h-8 rounded-xl sm:rounded-lg bg-slate-100/90 hover:bg-slate-200 active:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:active:bg-slate-600 text-xs font-semibold font-mono-num text-slate-700 dark:text-slate-200 cursor-pointer text-center transition-colors"
+              className="h-10 sm:h-8 rounded-xl sm:rounded-lg bg-slate-100 hover:bg-slate-200/85 active:bg-slate-300/70 border border-slate-200/75 dark:border-transparent dark:bg-slate-800 dark:hover:bg-slate-700 dark:active:bg-slate-600 text-xs font-semibold font-mono-num text-slate-700 dark:text-slate-200 cursor-pointer text-center transition-colors"
             >
               +5
             </button>
             <button
               type="button"
               onClick={() => onOldChange(safeOldValue + 10)}
-              className="h-10 sm:h-8 rounded-xl sm:rounded-lg bg-slate-100/90 hover:bg-slate-200 active:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:active:bg-slate-600 text-xs font-semibold font-mono-num text-slate-700 dark:text-slate-200 cursor-pointer text-center transition-colors"
+              className="h-10 sm:h-8 rounded-xl sm:rounded-lg bg-slate-100 hover:bg-slate-200/85 active:bg-slate-300/70 border border-slate-200/75 dark:border-transparent dark:bg-slate-800 dark:hover:bg-slate-700 dark:active:bg-slate-600 text-xs font-semibold font-mono-num text-slate-700 dark:text-slate-200 cursor-pointer text-center transition-colors"
             >
               +10
             </button>

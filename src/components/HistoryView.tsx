@@ -503,7 +503,7 @@ export function HistoryView({
       )}
 
       {records.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-8 text-center">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/85 dark:border-slate-800 shadow-[0_1px_3px_rgba(15,23,42,0.05),0_1px_2px_-1px_rgba(15,23,42,0.03)] dark:shadow-none p-8 text-center">
           <div className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto text-slate-500 dark:text-slate-400">
             <History className="w-5 h-5" />
           </div>
@@ -537,7 +537,7 @@ export function HistoryView({
             return (
               <div
                 key={rec.id}
-                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-3.5 sm:p-4 space-y-3"
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/85 dark:border-slate-800 shadow-[0_1px_3px_rgba(15,23,42,0.05),0_1px_2px_-1px_rgba(15,23,42,0.03)] dark:shadow-none p-4 space-y-3"
               >
                 {/* Collapsed Header */}
                 <div className="flex items-start justify-between gap-2">
@@ -552,11 +552,12 @@ export function HistoryView({
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {varianceItems.length === 0 ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs font-bold shrink-0">
-                        ✓ Pas (0)
+                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 text-xs font-semibold shrink-0">
+                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                        <span>Pas</span>
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 text-xs font-bold shrink-0">
+                      <span className="inline-flex items-center gap-1 text-red-700 dark:text-red-400 text-xs font-semibold shrink-0">
                         <AlertTriangle className="w-3.5 h-3.5" />
                         <span>Selisih</span>
                       </span>
@@ -571,7 +572,7 @@ export function HistoryView({
                         })
                       }
                       aria-label={`Hapus catatan tanggal ${soDateDisplay}`}
-                      className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg bg-red-50 dark:bg-red-950/50 hover:bg-red-100 dark:hover:bg-red-900/60 text-red-500 dark:text-red-400 hover:text-red-600 dark:hover:text-red-300 inline-flex items-center justify-center cursor-pointer transition-colors no-print"
+                      className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg bg-slate-100/90 dark:bg-slate-800/80 hover:bg-red-50 dark:hover:bg-red-950/60 text-slate-400 hover:text-red-600 dark:hover:text-red-400 inline-flex items-center justify-center cursor-pointer transition-colors no-print"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -580,17 +581,17 @@ export function HistoryView({
 
                 {/* 2 Highlighted Metrics: Omset Bersih & Cash */}
                 <div className="grid grid-cols-2 gap-2.5">
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/75 px-3 py-2.5">
-                    <span className="text-xs text-slate-500 dark:text-slate-400 block">Omset Bersih</span>
+                  <div className="rounded-xl bg-[#F4F6F9] dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/50 px-3 py-2.5">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">Omset Bersih</span>
                     <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 font-mono-num">
                       {formatRupiah(metrics.netOmset)}
                     </span>
                   </div>
                   <div
-                    className={`rounded-xl px-3 py-2.5 ${
+                    className={`rounded-xl border px-3 py-2.5 ${
                       metrics.expectedCash < 0
-                        ? 'bg-red-50 dark:bg-red-950/45'
-                        : 'bg-emerald-50 dark:bg-emerald-950/45'
+                        ? 'bg-red-50/75 border-red-200/80 dark:bg-red-950/35 dark:border-red-800/50'
+                        : 'bg-emerald-50/75 border-emerald-200/80 dark:bg-emerald-950/35 dark:border-emerald-800/50'
                     }`}
                   >
                     <span
@@ -627,7 +628,7 @@ export function HistoryView({
                     <button
                       type="button"
                       onClick={() => onLoadFullSession(rec)}
-                      className="h-9 px-1.5 sm:px-2 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 text-[10px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                      className="h-9 px-1.5 sm:px-2 rounded-lg border border-slate-300/75 dark:border-slate-700/80 bg-white dark:bg-slate-800/75 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none text-[10px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
                     >
                       <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                       <span className="truncate">Muat Sesi Ini</span>
@@ -642,7 +643,7 @@ export function HistoryView({
                           rec.kuahPackaging,
                         )
                       }
-                      className="h-9 px-1.5 sm:px-2 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 text-[10px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                      className="h-9 px-1.5 sm:px-2 rounded-lg border border-slate-300/75 dark:border-slate-700/80 bg-white dark:bg-slate-800/75 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none text-[10px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
                     >
                       <ArrowUpRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                       <span className="truncate">Pakai Sisa Stok</span>
@@ -656,7 +657,7 @@ export function HistoryView({
                       className={`h-9 px-1.5 sm:px-2 rounded-lg border text-[10px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors active:scale-[0.99] min-w-0 ${
                         copiedId === rec.id
                           ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/45 text-emerald-700 dark:text-emerald-300'
-                          : 'border-slate-200/80 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                          : 'border-slate-300/75 dark:border-slate-700/80 bg-white dark:bg-slate-800/75 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none text-slate-700 dark:text-slate-200'
                       }`}
                     >
                       {copiedId === rec.id ? (
@@ -674,7 +675,7 @@ export function HistoryView({
                     <button
                       type="button"
                       onClick={() => onOpenStockOpname(rec.id)}
-                      className="h-10 sm:h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                      className="h-10 sm:h-9 px-2.5 rounded-xl border border-slate-300/75 dark:border-slate-700/65 bg-white dark:bg-slate-800/70 hover:bg-slate-50 dark:hover:bg-slate-700/80 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
                     >
                       <Printer className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
                       <span className="truncate">Stock Opname / JPG</span>
@@ -683,7 +684,7 @@ export function HistoryView({
                     <button
                       type="button"
                       onClick={() => toggleExpanded(rec.id)}
-                      className="h-10 sm:h-9 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
+                      className="h-10 sm:h-9 px-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-[0.99] min-w-0"
                     >
                       <Eye className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">{isExpanded ? 'Tutup' : 'Detail'}</span>
@@ -693,12 +694,12 @@ export function HistoryView({
 
                 {/* Expanded Detail */}
                 {isExpanded && (
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                  <div className="pt-3 border-t border-slate-200/75 dark:border-slate-800 space-y-3">
                     {/* Uniform Ringkasan Keuangan Layout */}
                     <div className="space-y-2">
-                      <div className="p-2.5 rounded-xl bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 dark:from-slate-800 dark:via-slate-800/95 dark:to-slate-900 dark:border dark:border-slate-700/80 text-white flex items-center justify-between gap-2">
+                      <div className="p-2.5 rounded-xl bg-gradient-to-br from-slate-50 via-white to-slate-100/95 border border-slate-200/90 text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:from-slate-800 dark:via-slate-800/95 dark:to-slate-900 dark:border-slate-700/80 dark:text-white dark:shadow-none flex items-center justify-between gap-2">
                         <div>
-                          <span className="text-[10px] text-slate-300 block">
+                          <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-300 block">
                             Omset Bersih
                           </span>
                           <span className="text-sm font-extrabold font-mono-num">
@@ -706,14 +707,14 @@ export function HistoryView({
                           </span>
                         </div>
                         {totalOmsetBeforeDisc > 0 && (
-                          <span className="text-[11px] text-slate-300 font-mono-num text-right">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-300 font-mono-num text-right">
                             Total Omset: {formatRupiah(totalOmsetBeforeDisc)}
                           </span>
                         )}
                       </div>
 
                       <div className="grid grid-cols-2 gap-3 text-xs items-stretch">
-                        <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200/60 dark:border-slate-700/70 flex flex-col justify-between gap-1.5 min-w-0">
+                        <div className="p-2.5 rounded-xl bg-[#F4F6F9] dark:bg-slate-800/75 border border-slate-200/80 dark:border-slate-700/70 flex flex-col justify-between gap-1.5 min-w-0">
                           <div>
                             <span className="text-[10px] text-slate-500 dark:text-slate-400 block">QR BCA</span>
                             <span className="font-bold font-mono-num text-slate-900 dark:text-slate-100 block mt-0.5">
@@ -738,7 +739,7 @@ export function HistoryView({
                           )}
                         </div>
 
-                        <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200/60 dark:border-slate-700/70 flex flex-col justify-between gap-1.5 min-w-0">
+                        <div className="p-2.5 rounded-xl bg-[#F4F6F9] dark:bg-slate-800/75 border border-slate-200/80 dark:border-slate-700/70 flex flex-col justify-between gap-1.5 min-w-0">
                           <div>
                             <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
                               TikTok Go
@@ -767,7 +768,7 @@ export function HistoryView({
                       </div>
 
                       <div className="grid grid-cols-2 gap-3 text-xs items-stretch">
-                        <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200/60 dark:border-slate-700/70 flex flex-col justify-between gap-1.5 min-w-0">
+                        <div className="p-2.5 rounded-xl bg-[#F4F6F9] dark:bg-slate-800/75 border border-slate-200/80 dark:border-slate-700/70 flex flex-col justify-between gap-1.5 min-w-0">
                           <div>
                             <span className="text-[10px] text-slate-500 dark:text-slate-400 block">GoFood</span>
                             <span className="font-bold font-mono-num text-slate-900 dark:text-slate-100 block mt-0.5">
@@ -787,12 +788,12 @@ export function HistoryView({
                           ) : null}
                         </div>
 
-                        <div className="p-2.5 rounded-xl bg-orange-50/75 dark:bg-orange-950/35 border border-orange-200/70 dark:border-orange-800/60 flex flex-col justify-between gap-1.5 min-w-0">
+                        <div className="p-2.5 rounded-xl bg-[#F4F6F9] dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 flex flex-col justify-between gap-1.5 min-w-0">
                           <div>
-                            <span className="text-[10px] text-orange-800 dark:text-orange-300 font-medium block">
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium block">
                               Discount Bill
                             </span>
-                            <span className="font-bold font-mono-num text-orange-700 dark:text-orange-400 block mt-0.5">
+                            <span className="font-bold font-mono-num text-amber-700 dark:text-amber-300 block mt-0.5">
                               {formatRupiah(metrics.discountBill)}
                             </span>
                           </div>
@@ -803,9 +804,9 @@ export function HistoryView({
                         metrics.cashIn > 0 ||
                         Boolean(rec.paymentSummary?.cashOutNote?.trim())) && (
                         <div className="grid grid-cols-2 gap-2.5 sm:gap-3 text-[11px] items-stretch">
-                          <div className="p-2 rounded-xl bg-red-50/75 dark:bg-red-950/35 border border-red-200/50 dark:border-red-900/50 flex flex-col justify-center gap-0.5 min-w-0">
+                          <div className="p-2 rounded-xl bg-[#F4F6F9] dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 flex flex-col justify-center gap-0.5 min-w-0">
                             <div className="flex items-center justify-between gap-1">
-                              <span className="text-red-800 dark:text-red-300 font-medium whitespace-nowrap">
+                              <span className="text-slate-600 dark:text-slate-300 font-medium whitespace-nowrap">
                                 Cash Out
                               </span>
                               <span className="font-bold font-mono-num text-red-700 dark:text-red-400">
@@ -813,13 +814,13 @@ export function HistoryView({
                               </span>
                             </div>
                             {rec.paymentSummary?.cashOutNote?.trim() && (
-                              <span className="text-[10px] text-red-700/90 dark:text-red-300/90 leading-snug break-words">
+                              <span className="text-[10px] text-slate-600 dark:text-slate-400 leading-snug break-words">
                                 Ket: {rec.paymentSummary.cashOutNote.trim()}
                               </span>
                             )}
                           </div>
-                          <div className="p-2 rounded-xl bg-sky-50/80 dark:bg-sky-950/35 border border-sky-200/50 dark:border-sky-900/50 flex items-center justify-between gap-1 min-w-0">
-                            <span className="text-sky-800 dark:text-sky-300 font-medium whitespace-nowrap">
+                          <div className="p-2 rounded-xl bg-[#F4F6F9] dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 flex items-center justify-between gap-1 min-w-0">
+                            <span className="text-slate-600 dark:text-slate-300 font-medium whitespace-nowrap">
                               Cash In
                             </span>
                             <span className="font-bold font-mono-num text-sky-700 dark:text-sky-400">
@@ -830,10 +831,10 @@ export function HistoryView({
                       )}
 
                       <div
-                        className={`px-2.5 py-2 rounded-xl flex items-center justify-between text-xs ${
+                        className={`px-2.5 py-2 rounded-xl border flex items-center justify-between text-xs ${
                           metrics.expectedCash < 0
-                            ? 'bg-red-50 dark:bg-red-950/45'
-                            : 'bg-emerald-50 dark:bg-emerald-950/45'
+                            ? 'bg-red-50/75 border-red-200/80 dark:bg-red-950/45 dark:border-red-800/50'
+                            : 'bg-emerald-50/75 border-emerald-200/80 dark:bg-emerald-950/45 dark:border-emerald-800/50'
                         }`}
                       >
                         <span

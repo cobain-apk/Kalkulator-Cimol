@@ -27,6 +27,12 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Typecheck
+        run: bun run lint
+
+      - name: Run tests
+        run: bun test
+
       - name: Build app
         env:
           VITE_GEMINI_PROXY_URL: ${{ vars.VITE_GEMINI_PROXY_URL || secrets.VITE_GEMINI_PROXY_URL || 'https://script.google.com/macros/s/AKfycbzcl78T0PAReIAY-gR7K5BK0Pg5ynY2xoM91irlOkDwqc4F0KsKV89fwMFKD0w0UgXrVA/exec' }}
