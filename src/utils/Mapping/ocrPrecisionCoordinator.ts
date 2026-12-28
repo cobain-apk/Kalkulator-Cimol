@@ -155,19 +155,33 @@ export function harmonizeSectionLinesAcrossStrips(
     const rawText = entry?.text ?? '';
     const fallbackRole = entry?.section ?? (sIdx === 0 ? 'items' : sIdx === 1 ? 'modifier' : 'summary');
     let currentRole = fallbackRole;
+    let prevRole: StripSectionRole | null = null;
 
     const rawLines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     for (const line of rawLines) {
       if (/^---?\s*modifier\s*---?$/i.test(line)) {
         currentRole = 'modifier';
+        prevRole = 'modifier';
         continue;
       }
       if (/^---?\s*summary\s*sales\s*---?$/i.test(line)) {
         currentRole = 'summary';
+        prevRole = 'summary';
         continue;
       }
 
-      const detectedRole = classifyCanonicalLineRole(line, currentRole);
+      let detectedRole = classifyCanonicalLineRole(line, currentRole);
+      if (
+        prevRole === 'items' &&
+        detectedRole === 'modifier' &&
+        !/^[-—*•]/.test(line) &&
+        !/\d{1,3}(?:[.,]\d{3})+/.test(line) &&
+        /^(?:t\s+(?:ayam|beef|m[o0]zz?a?|mot+a)|a\s+(?:ayam|beef)|am|ef|eef|jot|ot|t|zz?a|za|a|ayam|beef|m[o0]zz?a?(?:rel+a)?|bojot|porsi\b|besar\b|kecil\b|kuah\b|keju\b|frozen\b|small\b|large\b)/i.test(
+          line,
+        )
+      ) {
+        detectedRole = 'items';
+      }
       const normalizedLine = normalizeOnlineReceiptLineTypos(line);
 
       if (detectedRole === 'items') {
@@ -177,6 +191,7 @@ export function harmonizeSectionLinesAcrossStrips(
       } else {
         summaryLines.push(normalizedLine);
       }
+      prevRole = detectedRole;
     }
   }
 

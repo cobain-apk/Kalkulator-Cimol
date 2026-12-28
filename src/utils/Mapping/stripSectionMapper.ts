@@ -68,16 +68,19 @@ export function getStripRoleLabel(role: StripSectionRole): string {
 }
 
 const MODIFIER_LINE_RX =
-  /^(?:[-—*•]\s*)?(?:[A-Za-z]|bumbu|top(?:p)?ing|level|daun|bawang|asin|jagung|barbeque|tidak\s*pakai|menu\s*[12]\s*:|lv\s*\d)\b/i;
+  /^(?:[-—*•]\s*[A-Za-z]|(?:bumbu|top(?:p)?ing|level|daun|bawang|asin|jagung|barbeque|tidak\s*pakai|menu\s*[12]\s*:|lv\s*\d)\b)/i;
 
 const SUMMARY_LINE_RX =
   /^(?:(?:---?\s*)?summary\s*sales(?:---?)?|item\s*sales|g[rw][o0]ss\s*sales|discount\s*b[il1]{1,2}|method\s*of\s*payment|jenis\s*pemesanan|qr\s*bca|tiktok\s*(?:go|60)|gofood|dine\s*in|take\s*away|cash\b|total\s*settlement|jumlah\s*uang|selisih\s*uang|total\s*omset|total\s*qty)/i;
 
 const ITEMS_HEADER_OR_MENU_RX =
-  /^(?:shift\s*report|sales\s*receipt|report\s*no|operator|kasir|first\s*login|total\s*customer|category\s*:|cimol\b|mix\b|ngeju\b|double\b|air\s*mineral|bundling|paket\b)/i;
+  /^(?:category\s*:|(?:shift\s*report|sales\s*receipt|report\s*no|operator|kasir|first\s*login|total\s*customer|cimol\b|mix\b|ngeju\b|double\b|air\s*mineral|bundling|paket\b))/i;
 
 const HAS_MENU_PRICE_PATTERN =
   /\b\d{1,3}(?:\.\d{3})+\s+\d{1,3}\s+\d{1,3}(?:\.\d{3})+\b/;
+
+const WRAPPED_ITEM_TAIL_RX =
+  /^(?:t\s+(?:ayam|beef|m[o0]zz?a?|mot+a)|a\s+(?:ayam|beef)|am|ef|eef|jot|ot|t|zz?a|za|a|ayam|beef|m[o0]zz?a?(?:rel+a)?|bojot|porsi\b|besar\b|kecil\b|kuah\b|keju\b|frozen\b|small\b|large\b)/i;
 
 /**
  * Mengklasifikasikan satu baris teks ke seksi kanonikal yang tepat:
@@ -93,11 +96,11 @@ export function classifyCanonicalLineRole(
   if (SUMMARY_LINE_RX.test(trimmed)) {
     return 'summary';
   }
-  if (MODIFIER_LINE_RX.test(trimmed)) {
-    return 'modifier';
-  }
   if (ITEMS_HEADER_OR_MENU_RX.test(trimmed) || HAS_MENU_PRICE_PATTERN.test(trimmed)) {
     return 'items';
+  }
+  if (MODIFIER_LINE_RX.test(trimmed)) {
+    return 'modifier';
   }
   return contextRole;
 }
@@ -129,18 +132,30 @@ export function assembleMappedStripSections(
     if (!rawText) continue;
 
     let activeRole = seg.section;
+    let prevRole: StripSectionRole | null = null;
     const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     for (const ln of lines) {
       if (/^---?\s*modifier\s*---?$/i.test(ln)) {
         activeRole = 'modifier';
+        prevRole = 'modifier';
         continue;
       }
       if (/^---?\s*summary\s*sales\s*---?$/i.test(ln)) {
         activeRole = 'summary';
+        prevRole = 'summary';
         continue;
       }
 
-      const role = classifyCanonicalLineRole(ln, activeRole);
+      let role = classifyCanonicalLineRole(ln, activeRole);
+      if (
+        prevRole === 'items' &&
+        role === 'modifier' &&
+        !/^[-—*•]/.test(ln) &&
+        !/\d{1,3}(?:[.,]\d{3})+/.test(ln) &&
+        WRAPPED_ITEM_TAIL_RX.test(ln)
+      ) {
+        role = 'items';
+      }
       if (role === 'items') {
         itemsPart.push(ln);
       } else if (role === 'modifier') {
@@ -148,6 +163,7 @@ export function assembleMappedStripSections(
       } else {
         summaryPart.push(ln);
       }
+      prevRole = role;
     }
   }
 

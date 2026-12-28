@@ -236,5 +236,54 @@ test('Mapping/ocrPrecisionCoordinator: harmonisasi seksi, klasifikasi baris, dan
     tracker.push(val + idx);
   });
   assert.deepEqual(tracker, [10, 21, 32]);
+
+  // Regression: wrapped Mix flavor tails MUST stay in items (never ripped into ---MODIFIER---)
+  for (const tail of ['T AYAM', 'T BEEF', 'T MOZZA', 'A AYAM', 'A BEEF', 'JOT PORSI BESAR', 'ZZA PORSI KECIL']) {
+    assert.equal(classifyCanonicalLineRole(tail, 'items'), 'items', `"${tail}" harus tetap di items`);
+  }
+  assert.equal(classifyCanonicalLineRole('-Cimol Mozzarella Porsi Besar 1', 'modifier'), 'modifier');
+
+  const assembledMix = assembleMappedStripSections([
+    {
+      section: 'items',
+      conf: 90,
+      text: [
+        'Category:Cimol Mix',
+        'MIX BOJO 17.000 1 17.000',
+        'T AYAM',
+        'MIX BOJO 17.000 2 34.000',
+        'T BEEF',
+        'MIX BOJO 17.000 3 51.000',
+        'T MOZZA',
+        'MIX MOZZ 22.000 2 44.000',
+        'A AYAM',
+        'MIX MOZZ 22.000 1 22.000',
+        'A BEEF',
+        'Total 9 168.000',
+      ].join('\n'),
+    },
+    {section: 'modifier', conf: 86, text: 'Bumbu Porsi Kecil 5\n-Asin Pedas 5'},
+    {section: 'summary', conf: 88, text: 'SUMMARY SALES\nITEM SALES 168.000'},
+  ]);
+
+  const modPos = assembledMix.assembledText.indexOf('---MODIFIER---');
+  for (const tail of ['T AYAM', 'T BEEF', 'T MOZZA', 'A AYAM', 'A BEEF']) {
+    const pos = assembledMix.assembledText.indexOf(tail);
+    assert.ok(pos >= 0 && pos < modPos, `"${tail}" wajib berada sebelum ---MODIFIER---`);
+  }
+
+  const {normalizeOfflineReceiptText} = await import('../src/utils/offlineReceiptNormalizer');
+  const {parseSalesReceiptWithRules} = await import('../src/constants/categories');
+  const {parseReceiptFromText} = await import('../src/utils/receiptParser');
+  const parsedMix = parseSalesReceiptWithRules(
+    normalizeOfflineReceiptText(assembledMix.assembledText),
+    parseReceiptFromText,
+  );
+  assert.equal(parsedMix.mixSales.bojotAyam, 1);
+  assert.equal(parsedMix.mixSales.bojotBeef, 2);
+  assert.equal(parsedMix.mixSales.bojotMozza, 3);
+  assert.equal(parsedMix.mixSales.mozzaAyam, 2);
+  assert.equal(parsedMix.mixSales.mozzaBeef, 1);
+  assert.equal(parsedMix.parsedItemsOmset, 168000);
 });
 

@@ -2099,11 +2099,13 @@ function isContinuationBlockedLine(trimmedLine: string, prevName: string): boole
 }
 
 function joinWrappedItemName(prevName: string, continuation: string): string {
-  const prevTrimmed = prevName.trim();
+  const prevTrimmed = prevName.trim().replace(/([A-Za-z])-(?!-)$/, '$1');
   const nextTrimmed = continuation.trim();
   if (!prevTrimmed) return nextTrimmed;
   const prevLastWord = prevTrimmed.split(/\s+/).pop() ?? '';
-  const nextFirstWord = nextTrimmed.split(/\s+/)[0] ?? '';
+  const nextMatch = /^(\S+)(?:\s+([\s\S]+))?$/.exec(nextTrimmed);
+  const nextFirstWord = nextMatch ? nextMatch[1] : nextTrimmed;
+  const nextRest = nextMatch && nextMatch[2] ? nextMatch[2].trim() : '';
 
   // Avoid duplicating already-expanded syllables across OCR normalization + wrap
   if (/^mozza$/i.test(prevLastWord) && /^(?:zz?a|a|mozarell?a)$/i.test(nextFirstWord)) {
@@ -2139,7 +2141,9 @@ function joinWrappedItemName(prevName: string, continuation: string): string {
       !/^(?:B0J[O0]?|M[O0]Z+|AYAN)$/i.test(nextFirstWord));
 
   if (isMidWordCutPair) {
-    return `${prevTrimmed}${nextTrimmed}`.replace(/\s+/g, ' ').trim();
+    return `${prevTrimmed}${nextFirstWord}${nextRest ? ` ${nextRest}` : ''}`
+      .replace(/\s+/g, ' ')
+      .trim();
   }
   return `${prevTrimmed} ${nextTrimmed}`.replace(/\s+/g, ' ').trim();
 }

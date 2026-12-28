@@ -9,7 +9,10 @@ import {
   evaluateOfflineOcrTextQuality,
 } from './PendukungOCRoffline';
 import {clearAndReleaseCanvas} from './Canvas/canvasLifecycle';
-import {normalizeOnlineReceiptLineTypos} from './Normalizer/appsScriptTypoRules';
+import {
+  SHARED_WRAPPED_FRAGMENT_RULES,
+  normalizeOnlineReceiptLineTypos,
+} from './Normalizer/appsScriptTypoRules';
 import {
   BoundedLruCache,
   getDeviceResourceProfile,
@@ -1157,6 +1160,10 @@ export function cleanOcrNoiseAndStandardizeTerms(rawText: string): string {
     .replace(/[|_]{2,}/g, ' ')
     .replace(/^\s*\|+\s*|\s*\|+\s*$/gm, '');
 
+  for (const [pattern, replacement] of SHARED_WRAPPED_FRAGMENT_RULES) {
+    text = text.replace(pattern, replacement);
+  }
+
   const isStockOpnameDoc = /\[STOCK\s*OPNAME\]/i.test(text) || /\bSO_ROW\s*:/i.test(text);
   const cleanedLines: string[] = [];
   for (const rawLine of text.split('\n')) {
@@ -1261,7 +1268,7 @@ export function neatSalesOcrText(rawText: string): string {
   // ubah pemisah ", " menjadi baris baru agar mudah dicek & diedit tanpa mengubah kata/angka apa pun.
   const nonEmptyLinesBefore = normalized.split('\n').filter((l) => l.trim()).length;
   const hasReceiptMarkers =
-    /\b(?:shift\s*report|report\s*no|category\s*:|summary\s*sales|method\s*of\s*payment|item\s*sales|cash\s*in\s*cash\s*out|total\s*qty\s*item)\b/i.test(
+    /\bcategory\s*:|\b(?:shift\s*report|report\s*no|summary\s*sales|method\s*of\s*payment|item\s*sales|cash\s*in\s*cash\s*out|total\s*qty\s*item)\b/i.test(
       normalized,
     );
   const commaSepCount = (normalized.match(/,\s+/g) ?? []).length;

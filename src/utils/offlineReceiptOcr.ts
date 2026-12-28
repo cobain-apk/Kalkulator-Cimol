@@ -2436,6 +2436,8 @@ export function evaluateCategoryBlock(
               })
               .join(' | ');
             if (!parsedJoined.includes('bojot ayam')) inferredName = 'MIX BOJOT AYAM';
+            else if (!parsedJoined.includes('bojot mozza')) inferredName = 'MIX BOJOT MOZZA';
+            else if (!parsedJoined.includes('bojot beef')) inferredName = 'MIX BOJOT BEEF';
             else inferredName = 'MIX BOJOT MOZZA';
           }
         }

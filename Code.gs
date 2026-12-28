@@ -20,7 +20,7 @@ const OCR_PROMPT = [
   'Transkripsikan persis ke rawText per baris (newline asli, bukan "\\n").',
   '1. Header: outlet, alamat, OP, Sales Receipt, Total Customer, Report No/ReportNo, First Login, Start, End.',
   '2. Abaikan frame gelap layar & tombol UI (Pratinjau Settlement, RINGKASAN, X, Konfirmasi Settlement, label kosong Jumlah Uang/Selisih uang).',
-  '3. Gabung menu 2 baris (CIMOL AY+AM, BE+EF, BO+JOT, MO+ZZA, MIX BOJO+T, MIX MOZZ+A) -> NAMA HARGA QTY SUBTOTAL.',
+  '3. Gabung menu 2 baris (CIMOL AY+AM, BE+EF, BO+JOT, MO+ZZA, MIX BOJO+T AYAM/BEEF/MOZZA, MIX MOZZ+A AYAM/BEEF) -> NAMA HARGA QTY SUBTOTAL; jaga urutan pasangan MIX apa adanya tanpa menukar rasa antarbaris.',
   '4. Blok wajib: Category:, ---MODIFIER--- s/d ---SUMMARY SALES--- (utuh Menu 1/2 & "-Cimol ..." persis ukuran Porsi Besar/Kecil, BIG/SMALL), SUMMARY SALES, METHOD OF PAYMENT, JENIS PEMESANAN, VOID, Cash In Cash Out.',
   '5. Multi-kolom: kiri->tengah->kanan sejajar baris; teliti digit 5/6/8/0 & kurung mis. DISCOUNT BILL (500) (ITEM SALES - DISCOUNT BILL == OMSET). Kosong/gelap: "".',
   '6. Buram: isi blurWarnings, reviewItems ("[CEK STRUK] ..."), BLUR_WARNING, needsReview:true.',
@@ -72,8 +72,8 @@ function fixTypos_(text) {
     .replace(/\bNgeju\s+Be\s*\n+\s*ef\b/gi, 'Ngeju Beef')
     .replace(/\b(?:naeju|neu)\s+(?:ayam|avan)\b/gi, 'Ngeju Ayam')
     .replace(/\b(ngeju\s+ayam)\s+shall\b/gi, '$1 SMALL')
-    .replace(/\bMIX\s+BOJO\s*\n+\s*T\s+(BEEF|MOZZA)\b/gi, 'MIX BOJOT $1')
-    .replace(/\bMIX\s+MOZZ\s*\n+\s*A\s+AYAM\b/gi, 'MIX MOZZA AYAM')
+    .replace(/\bMIX\s+BOJO\s*\n+\s*T\s+(AYAM|BEEF|MOZZA)\b/gi, 'MIX BOJOT $1')
+    .replace(/\bMIX\s+MOZZ\s*\n+\s*A\s+(AYAM|BEEF)\b/gi, 'MIX MOZZA $1')
     .replace(/\b(CIMOL\s+AY|CIMOL\s+BE|CIMOL\s+BO|CIMOL\s+MO)\s*\n+\s*(AM|EF|JOT|ZZA)\b/gi, (_, a, b) =>
       `${a}${b}`.replace(/\s+/g, ' ')
     )

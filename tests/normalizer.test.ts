@@ -137,7 +137,7 @@ test('Normalizer/stockOpnameWordNormalizer & pipeline terpadu: dukung Stock Opna
   assert.deepEqual(normalizeOcrTyposWithStats(''), {text: '', changedLines: 0, totalLines: 0});
 });
 
-test('Normalizer/appsScriptTypoRules & Code.gs: paritas penuh aturan typo Online OCR & Apps Script', () => {
+test('Normalizer/appsScriptTypoRules & Code.gs: paritas penuh aturan typo Online OCR & Apps Script', async () => {
   const codeGsSource = fs.readFileSync(path.resolve(process.cwd(), 'Code.gs'), 'utf8');
   assert.match(codeGsSource, /\/\/ <SYNC_NORMALIZER_RULES_START>/);
   assert.match(codeGsSource, /\/\/ <SYNC_NORMALIZER_RULES_END>/);
@@ -159,7 +159,11 @@ test('Normalizer/appsScriptTypoRules & Code.gs: paritas penuh aturan typo Online
     'Category: Cimo] Frozen',
     'CIMOL MO77A PORSJ KECII 11.000 4 44.000',
     'Double N\ngeju 45.000 1 45.000',
-    'MIX BOJO\nT BEEF 17.000 1 17.000',
+    'MIX BOJO\nT AYAM 17.000 1 17.000',
+    'MIX BOJO\nT BEEF 17.000 2 34.000',
+    'MIX BOJO\nT MOZZA 17.000 3 51.000',
+    'MIX MOZZ\nA AYAM 22.000 2 44.000',
+    'MIX MOZZ\nA BEEF 22.000 1 22.000',
     'Bunby Asin pegag 2',
     'Bavvang Pth Goreng 1',
     'co-lv 3 5',
@@ -180,7 +184,11 @@ test('Normalizer/appsScriptTypoRules & Code.gs: paritas penuh aturan typo Online
     'Category: Cimol Frozen',
     'CIMOL MOZZA PORSI KECIL 11.000 4 44.000',
     'Double Ngeju 45.000 1 45.000',
-    'MIX BOJOT BEEF 17.000 1 17.000',
+    'MIX BOJOT AYAM 17.000 1 17.000',
+    'MIX BOJOT BEEF 17.000 2 34.000',
+    'MIX BOJOT MOZZA 17.000 3 51.000',
+    'MIX MOZZA AYAM 22.000 2 44.000',
+    'MIX MOZZA BEEF 22.000 1 22.000',
     'Bumbu Asin Pedas 2',
     'Bawang Putih Goreng 1',
     'Lv 3 5',
@@ -192,6 +200,31 @@ test('Normalizer/appsScriptTypoRules & Code.gs: paritas penuh aturan typo Online
   // Pastikan kapitalisasi campuran "Porsi" / "Kecil" pada modifier tidak ikut di-uppercase di normalizeOnlineReceiptLineTypos
   assert.equal(normalizeOnlineReceiptLineTypos('Bumbu Porsi Kecil 56'), 'Bumbu Porsi Kecil 56');
   assert.equal(normalizeOnlineReceiptLineTypos('CIMOL MO77A PORSJ KECII 11.000 4 44.000'), 'CIMOL MOZZA PORSI KECIL 11.000 4 44.000');
+
+  // Regression: Online neatSalesOcrText + parseSalesReceiptWithRules for wrapped Mix rows (no "MIX MOZZA A BEEF" or swapped counts)
+  const {neatSalesOcrText} = await import('../src/utils/salesOcrCanvas');
+  const {parseSalesReceiptWithRules} = await import('../src/constants/categories');
+  const {parseReceiptFromText} = await import('../src/utils/receiptParser');
+  const onlineMixRaw = [
+    'Category:Cimol Mix',
+    'MIX BOJO 17.000 1 17.000',
+    'T AYAM',
+    'MIX BOJO- 17.000 2 34.000',
+    'T BEEF',
+    'MIX MOZZ\nA BEEF 22.000 1 22.000',
+    'MIX MOZZ 22.000 2 44.000',
+    'A AYAM',
+    'Total 6 117.000',
+  ].join('\n');
+  const neated = neatSalesOcrText(onlineMixRaw);
+  assert.ok(!/MIX\s+MOZZA\s+A\s+BEEF/i.test(neated), `Tidak boleh ada huruf A ganda: ${neated}`);
+  assert.ok(!/MIX\s+BOJOTBEEF/i.test(neated), `Harus ada spasi antara BOJOT dan BEEF: ${neated}`);
+  const parsedOnline = parseSalesReceiptWithRules(neated, parseReceiptFromText);
+  assert.equal(parsedOnline.mixSales.bojotAyam, 1);
+  assert.equal(parsedOnline.mixSales.bojotBeef, 2);
+  assert.equal(parsedOnline.mixSales.mozzaBeef, 1);
+  assert.equal(parsedOnline.mixSales.mozzaAyam, 2);
+  assert.equal(parsedOnline.parsedItemsOmset, 117000);
 });
 
 test('Normalizer/* & PendukungOCRoffline/*: seluruh modul normalisasi 100% offline tanpa jaringan/API online', () => {

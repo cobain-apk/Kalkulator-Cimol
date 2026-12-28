@@ -1056,19 +1056,22 @@ const PAYMENT_LABEL_PATTERNS: Array<{
 ];
 
 function joinWrappedMenuPrefixAndTail(prefix: string, tail: string): string {
-  const p = prefix.trim();
+  const p = prefix.trim().replace(/([A-Za-z])-(?!-)$/, '$1');
   const t = tail.trim();
   if (!p) return t;
   if (!t) return p;
+  const firstTailMatch = /^(\S+)(?:\s+([\s\S]+))?$/.exec(t);
+  const firstTail = firstTailMatch ? firstTailMatch[1] : t;
+  const restTail = firstTailMatch && firstTailMatch[2] ? firstTailMatch[2].trim() : '';
   if (
-    (/\b(?:ay)$/i.test(p) && /^am\b/i.test(t)) ||
-    (/\b(?:be)$/i.test(p) && /^(?:ef|eef)\b/i.test(t)) ||
-    (/\b(?:bo)$/i.test(p) && /^jot?\b/i.test(t)) ||
-    (/\b(?:bojo)$/i.test(p) && /^t\b/i.test(t)) ||
-    (/\b(?:mo)$/i.test(p) && /^(?:zz?a|zarell?a|arell?a|rell?a)\b/i.test(t)) ||
-    (/\b(?:moz+)$/i.test(p) && /^(?:a|za|arell?a|rell?a)\b/i.test(t))
+    (/\b(?:ay)$/i.test(p) && /^am$/i.test(firstTail)) ||
+    (/\b(?:be)$/i.test(p) && /^(?:ef|eef)$/i.test(firstTail)) ||
+    (/\b(?:bo)$/i.test(p) && /^jot?$/i.test(firstTail)) ||
+    (/\b(?:bojo)$/i.test(p) && /^t$/i.test(firstTail)) ||
+    (/\b(?:mo)$/i.test(p) && /^(?:zz?a|zarell?a|arell?a|rell?a)$/i.test(firstTail)) ||
+    (/\b(?:moz+)$/i.test(p) && /^(?:a|za|arell?a|rell?a)$/i.test(firstTail))
   ) {
-    return `${p}${t}`.replace(/\s{2,}/g, ' ').trim();
+    return `${p}${firstTail}${restTail ? ` ${restTail}` : ''}`.replace(/\s{2,}/g, ' ').trim();
   }
   if (/\b(?:mo)$/i.test(p) && /^porsi\b/i.test(t)) {
     return `${p}ZZA ${t}`.replace(/\s{2,}/g, ' ').trim();
@@ -1106,11 +1109,14 @@ export function mergeWrappedOcrMenuLines(text: string): string {
     .replace(/\b(moz(?:z?a)?)[ \t]*\n[ \t]*(rel+a\b)/gi, 'MOZARELLA')
     .replace(/\b(cimol[ \t]+ku)[ \t]*\n[ \t]*(ah\b)/gi, 'CIMOL KUAH')
     .replace(/\b(kuah)[ \t]*\n[ \t]*(kej(?:u)?\b)/gi, 'KUAH KEJU')
-    .replace(/\b(mix[ \t]+bojo)[ \t]*\n[ \t]*(t\b)/gi, 'MIX BOJOT')
-    .replace(/\b(mix[ \t]+moz+)[ \t]*\n[ \t]*(a[ \t]+(?:beef|ayam)\b)/gi, 'MIX MOZZA $2')
-    .replace(/\b(mix[ \t]+moz+)[ \t]*\n[ \t]*(za(?:rel+a)?[ \t]+beef\b)/gi, 'MIX MOZZA BEEF')
-    .replace(/\b(mix[ \t]+moz+a(?:rel+a)?)[ \t]*\n[ \t]*(beef|ayam)\b/gi, 'MIX MOZZA $2')
-    .replace(/\b(mix[ \t]+ay)[ \t]*\n[ \t]*(am[ \t]+beef\b)/gi, 'MIX AYAM BEEF')
+    .replace(/\b(mix[ \t]+bojo)-?[ \t]*\n[ \t]*t[ \t]+(ayam|beef|moz+a?)\b/gi, 'MIX BOJOT $2')
+    .replace(/\b(mix[ \t]+bojo)-?[ \t]*\n[ \t]*(t\b)/gi, 'MIX BOJOT')
+    .replace(/\b(mix[ \t]+bojot)[ \t]*\n[ \t]*(ayam|beef|moz+a?)\b/gi, 'MIX BOJOT $2')
+    .replace(/\b(mix[ \t]+moz+a?)-?[ \t]*\n[ \t]*a[ \t]+(ayam|beef)\b/gi, 'MIX MOZZA $2')
+    .replace(/\b(mix[ \t]+moz+)-?[ \t]*\n[ \t]*za(?:rel+a)?[ \t]+(ayam|beef)\b/gi, 'MIX MOZZA $2')
+    .replace(/\b(mix[ \t]+moz+a(?:rel+a)?)[ \t]*\n[ \t]*(ayam|beef)\b/gi, 'MIX MOZZA $2')
+    .replace(/\b(mix[ \t]+ay)-?[ \t]*\n[ \t]*am[ \t]+beef\b/gi, 'MIX AYAM BEEF')
+    .replace(/\b(mix[ \t]+ayam)[ \t]*\n[ \t]*beef\b/gi, 'MIX AYAM BEEF')
     .replace(/\b(cimol[ \t]+moz+a?rel+a)[ \t]*\n[ \t]*(kuah[ \t]+kej(?:u)?\b)/gi, 'CIMOL MOZARELLA KUAH KEJU')
     .replace(
       /\b(cimol[ \t]+(?:ayam|beef|bojot|mozz?a(?:rel+a)?))[ \t]*\n[ \t]*(kuah(?:\s+kej(?:u)?)?\b)/gi,
@@ -1147,7 +1153,7 @@ export function mergeWrappedOcrMenuLines(text: string): string {
       Boolean(next) &&
       !isStructuralOrSummary(next) &&
       !/\d{1,3}(?:[.,]\d{3})+|\d+|[×x]\s*\d+/i.test(next) &&
-      /^(?:am|ef|eef|jot|ot|t|zz?a|za|a|zarell?a|arell?a|rell?a|kuah|keju|kej|porsi|besar|kecil|small|large|beef|ayam|mozza|bojot)\b/i.test(
+      /^(?:am|ef|eef|jot|ot|t|zz?a|za|a|zarell?a|arell?a|rell?a|kuah|keju|kej|porsi|besar|kecil|small|large|beef|ayam|moz+a?|bojot)\b/i.test(
         next,
       );
     if (m && /[A-Za-z]/.test(m[1]) && !isStructuralOrSummary(cur.trim()) && isTailContinuation) {
@@ -1285,7 +1291,7 @@ export function normalizeOcrTextSpaces(text: string): string {
 export function splitGluedDretailLines(rawText: string): string {
   if (!rawText) return '';
   const hasMarkers =
-    /\b(?:shift\s*report|report\s*no|category\s*:|summary\s*sales|method\s*of\s*payment|item\s*sales|modifier|total\s*qty\s*item)\b/i.test(
+    /\bcategory\s*:|\b(?:shift\s*report|report\s*no|summary\s*sales|method\s*of\s*payment|item\s*sales|modifier|total\s*qty\s*item)\b/i.test(
       rawText,
     );
   if (!hasMarkers) return rawText;
@@ -1360,7 +1366,7 @@ export function segmentReceiptText(rawText: string): string {
   // pecah menjadi baris-baris terstruktur TANPA memecah pemisah ribuan (mis. "22,000").
   const nonEmptyLineCount = s.split('\n').filter((l) => l.trim()).length;
   const hasReceiptMarkers =
-    /\b(?:shift\s*report|report\s*no|category\s*:|summary\s*sales|method\s*of\s*payment|item\s*sales|cash\s*in\s*cash\s*out|total\s*qty\s*item)\b/i.test(
+    /\bcategory\s*:|\b(?:shift\s*report|report\s*no|summary\s*sales|method\s*of\s*payment|item\s*sales|cash\s*in\s*cash\s*out|total\s*qty\s*item)\b/i.test(
       s,
     );
   const commaSepCount = (s.match(/,\s+/g) ?? []).length;
@@ -3048,7 +3054,7 @@ export function classifyMixVariantFromName(
   );
   consume(/B[O0]J[O0]T|B[O0]J[O0]|[O0]J[O0]T|BJT|B[O0]J/, 'bojot');
   consume(/AYAM|AYAN|AYM|AYA|CHICKEN/, 'ayam');
-  consume(/(?:[BR8]?E{2,3}[FP]|[BR8]E{3}|PEEF|BEEF|BEE|EEF|SAPI|DAGING)/, 'beef');
+  consume(/(?:[BR8]?E{2,3}[FP]|[BR8]E{3}|PEEF|BEFF|MEEF|SEEF|BEEF|BEE|EEF|SAPI|DAGING)/, 'beef');
 
   if (/\b(?:ori|pedas)\b/.test(lower)) {
     found.add('bojot');
@@ -4096,7 +4102,7 @@ export function sanitizeParsedReceiptResult<T extends SanitizableParsedReceipt>(
   const isStructuredOrMultiPhoto = Boolean(
     !rawText ||
       parsed.hasDretailData ||
-      /\b(?:category\s*:|shift\s*report|pratinjau\s*settlement|summary\s*sales|method\s*of\s*payment|total\s*qty\s*item|total\s*items?\s*sold|item\s*sales|gross\s*sales)\b|\[foto\s+\d+\]/i.test(
+      /\bcategory\s*:|\b(?:shift\s*report|pratinjau\s*settlement|summary\s*sales|method\s*of\s*payment|total\s*qty\s*item|total\s*items?\s*sold|item\s*sales|gross\s*sales)\b|\[foto\s+\d+\]/i.test(
         rawText,
       ),
   );
@@ -5631,7 +5637,7 @@ export function parseSalesReceiptWithRules<T extends SanitizableParsedReceipt>(
       rawText,
     );
   const hasDretailMarkers =
-    /\b(?:category\s*:|shift\s*report|pratinjau\s*settlement|report\s*no|summary\s*sales|method\s*of\s*payment)\b/i.test(
+    /\bcategory\s*:|\b(?:shift\s*report|pratinjau\s*settlement|report\s*no|summary\s*sales|method\s*of\s*payment)\b/i.test(
       rawText,
     );
   const isPureStockOpname =

@@ -18,8 +18,8 @@ export const SHARED_WRAPPED_FRAGMENT_RULES: readonly TypoRule[] = [
   [/\bDouble\s+N\s*\n+\s*geju\b/gi, 'Double Ngeju'],
   [/\bNgeju\s+Ay\s*\n+\s*am\b/gi, 'Ngeju Ayam'],
   [/\bNgeju\s+Be\s*\n+\s*ef\b/gi, 'Ngeju Beef'],
-  [/\bMIX\s+BOJO\s*\n+\s*T\s+(BEEF|MOZZA)\b/gi, 'MIX BOJOT $1'],
-  [/\bMIX\s+MOZZ\s*\n+\s*A\s+AYAM\b/gi, 'MIX MOZZA AYAM'],
+  [/\bMIX\s+BOJO\s*\n+\s*T\s+(AYAM|BEEF|MOZZA)\b/gi, 'MIX BOJOT $1'],
+  [/\bMIX\s+MOZZ\s*\n+\s*A\s+(AYAM|BEEF)\b/gi, 'MIX MOZZA $1'],
 ];
 
 /**

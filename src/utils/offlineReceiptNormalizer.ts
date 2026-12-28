@@ -916,12 +916,15 @@ function isOfflineLeadingFragmentLine(line: string): boolean {
 }
 
 function joinOfflineWrappedFragment(prevName: string, cont: string): string {
-  const p = prevName.trim();
+  const p = prevName.trim().replace(/([A-Za-z])-(?!-)$/, '$1');
   const c = cont.trim();
   if (!p) return c;
   if (!c) return p;
   const prevUpper = p.toUpperCase();
   const nextUpper = c.toUpperCase();
+  const cParts = /^(\S+)(?:\s+([\s\S]+))?$/.exec(c);
+  const nextFirstRaw = cParts ? cParts[1] : c;
+  const nextRestRaw = cParts && cParts[2] ? cParts[2].trim() : '';
   const nextFirst = nextUpper.split(/\s+/)[0] ?? '';
 
   // Sambung potongan kata yang terbelah di tengah kata (baik ber-spasi maupun menempel)
@@ -939,7 +942,7 @@ function joinOfflineWrappedFragment(prevName: string, cont: string): string {
     (/(?:^|\s)fr$/i.test(prevUpper) && /^ozen\b/i.test(nextFirst)) ||
     (/exclusiv$/i.test(prevUpper) && /^e\b/i.test(nextFirst))
   ) {
-    return `${p}${c}`.replace(/\s+/g, ' ').trim();
+    return `${p}${nextFirstRaw}${nextRestRaw ? ` ${nextRestRaw}` : ''}`.replace(/\s+/g, ' ').trim();
   }
   return `${p} ${c}`.replace(/\s+/g, ' ').trim();
 }
@@ -1100,7 +1103,13 @@ function standardizeOfflineItemName(
 
     if (activeCategory === 'Category:Cimol Mix') {
       const hasAyamHint = hasAyam || /\b(?:t\s*ay|ay[a4]?m?)\b/i.test(cleaned);
-      const hasBeefHint = hasBeef || /\b(?:t\s*be|seef|sef|eef|sapi)\b/i.test(cleaned);
+      const hasBeefHint =
+        hasBeef || /\b(?:t\s*be|beff|beep|8eef|peef|mef|meef|be3f|seef|sef|eef|sapi)\b/i.test(cleaned);
+      if (hasBojot && hasAyamHint && !hasBeefHint && !hasMozza) return 'MIX BOJOT AYAM';
+      if (hasBojot && hasBeefHint && !hasAyamHint && !hasMozza) return 'MIX BOJOT BEEF';
+      if (hasMozza && hasAyamHint && !hasBeefHint && !hasBojot) return 'MIX MOZZA AYAM';
+      if (hasMozza && hasBeefHint && !hasAyamHint && !hasBojot) return 'MIX MOZZA BEEF';
+      if (hasAyamHint && hasBeefHint && !hasMozza && !hasBojot) return 'MIX AYAM BEEF';
       if (unitPrice === 17000 && !hasAyamHint && !hasBeefHint) {
         return 'MIX BOJOT MOZZA';
       }
@@ -1108,8 +1117,8 @@ function standardizeOfflineItemName(
         return unitPrice >= 20000 ? 'MIX MOZZA BEEF' : 'MIX BOJOT MOZZA';
       }
       if (hasBojot && !hasAyamHint && !hasBeefHint) return 'MIX BOJOT MOZZA';
-      if (hasAyam && !hasBojot && !hasBeefHint) return 'MIX MOZZA AYAM';
-      if (hasBeef && !hasBojot && !hasAyamHint) return 'MIX MOZZA BEEF';
+      if (hasAyamHint && !hasBojot && !hasBeefHint) return 'MIX MOZZA AYAM';
+      if (hasBeefHint && !hasBojot && !hasAyamHint) return 'MIX MOZZA BEEF';
     }
   }
 
