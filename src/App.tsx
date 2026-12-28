@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -95,22 +95,49 @@ import type {
 } from './types/cimol';
 import {StepperInputRow} from './components/StepperInputRow';
 import {OldStockItemRow, StokBaruModal} from './components/OldStockItemRow';
-import {ReturModal} from './components/ReturModal';
 import {SalesSizeInputRow} from './components/SalesSizeInputRow';
 import {SalesPhotoOcrPanel} from './components/SalesPhotoOcrPanel';
 import {LiveSummarySidebar} from './components/LiveSummarySidebar';
-import {ReconciliationReport} from './components/ReconciliationReport';
-import {HistoryView} from './components/HistoryView';
 import {PWAInstallButton} from './components/PWAInstallButton';
-import {StockOpnameSheet, getSoDraftStorageKey} from './components/StockOpnameSheet';
-import {buildDefaultSoRows, syncRecordWithSoData, toLocalIsoDate} from './constants/stockOpname';
+import {
+  buildDefaultSoRows,
+  syncRecordWithSoData,
+  toLocalIsoDate,
+} from './constants/stockOpname';
+import {
+  clearActiveSoId,
+  pruneOrphanSoDrafts,
+  readActiveSoId,
+  readSoDraftRaw,
+  readStorageString,
+  readTrimmedStorageString,
+  removeSoDraft,
+  safeRemoveStorage,
+  scheduleIdleTask,
+  writeActiveSoId,
+  writeSoDraft,
+  writeStorageIfChanged,
+  writeStorageWithQuotaRecovery,
+} from './utils/Optimize';
+
+const ReturModal = lazy(() =>
+  import('./components/ReturModal').then((m) => ({default: m.ReturModal})),
+);
+const ReconciliationReport = lazy(() =>
+  import('./components/ReconciliationReport').then((m) => ({default: m.ReconciliationReport})),
+);
+const HistoryView = lazy(() =>
+  import('./components/HistoryView').then((m) => ({default: m.HistoryView})),
+);
+const StockOpnameSheet = lazy(() =>
+  import('./components/StockOpnameSheet').then((m) => ({default: m.StockOpnameSheet})),
+);
 import {
   evaluateSaveToHistoryRisks,
   shouldConfirmOcrOverwrite,
 } from './utils/sessionSafetyGuards';
 import {
   EMPTY_MANUAL_FLAGS,
-  STORAGE_ACTIVE_SO_ID_KEY,
   STORAGE_DRAFT_KEY,
   STORAGE_HISTORY_KEY,
   STORAGE_OCR_MODE_EXPLICIT_KEY,
@@ -173,6 +200,13 @@ export default function App() {
     normalizeReturStock(initialDraft.returStock),
   );
   const [returModalOpen, setReturModalOpen] = useState(false);
+  const [returModalMounted, setReturModalMounted] = useState(false);
+
+  useEffect(() => {
+    if (returModalOpen) {
+      setReturModalMounted(true);
+    }
+  }, [returModalOpen]);
   const oldStock = useMemo<CategoryStock>(
     () => ({
       bojot: baseOldStock.bojot + addedNewStock.bojot,
@@ -407,11 +441,7 @@ export default function App() {
     }
     const saved = initialDraft.outletName?.trim() || '';
     if (saved) return saved;
-    try {
-      return localStorage.getItem(STORAGE_SAVED_OUTLET_KEY)?.trim() || '';
-    } catch {
-      return '';
-    }
+    return readTrimmedStorageString(STORAGE_SAVED_OUTLET_KEY);
   });
   const [operatorName, setOperatorName] = useState<string>(() => {
     const fromDraft = typeof initialDraft.operatorName === 'string' ? initialDraft.operatorName.trim() : '';
@@ -459,15 +489,17 @@ export default function App() {
   const [soSyncVersion, setSoSyncVersion] = useState<number>(0);
   const sessionEditedSinceLinkRef = useRef<boolean>(false);
 
+  useEffect(() => {
+    const validIds = records.map((r) => r.id);
+    return scheduleIdleTask(() => {
+      pruneOrphanSoDrafts(validIds, {
+        keepLastActiveId: selectedSoRecordId ?? activeSessionRecordId,
+      });
+    }, 1200);
+  }, [records, selectedSoRecordId, activeSessionRecordId]);
+
   const soPreEntryDraftRawRef = useRef<string | null>(
-    (() => {
-      if (!hasSavedActiveSo || !savedActiveSoId) return null;
-      try {
-        return localStorage.getItem(getSoDraftStorageKey(savedActiveSoId));
-      } catch {
-        return null;
-      }
-    })(),
+    hasSavedActiveSo && savedActiveSoId ? readSoDraftRaw(savedActiveSoId) : null,
   );
   const soMountedBaselineRef = useRef<string | null>(null);
   const [soExitModalOpen, setSoExitModalOpen] = useState(false);
@@ -569,31 +601,23 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
   const [ocrMode, setOcrMode] = useState<HybridOcrSource>(() => {
-    try {
-      const explicit = localStorage.getItem(STORAGE_OCR_MODE_EXPLICIT_KEY) === '1';
-      const saved = localStorage.getItem(STORAGE_OCR_MODE_KEY);
-      if (explicit && (saved === 'online' || saved === 'offline')) {
-        return saved;
-      }
-      return 'online';
-    } catch {
-      return 'online';
+    const explicit = readStorageString(STORAGE_OCR_MODE_EXPLICIT_KEY) === '1';
+    const saved = readStorageString(STORAGE_OCR_MODE_KEY);
+    if (explicit && (saved === 'online' || saved === 'offline')) {
+      return saved;
     }
+    return 'online';
   });
   const [offlineOcrToast, setOfflineOcrToast] = useState<string | null>(null);
   const offlineToastTimerRef = useRef<number | null>(null);
   const themeTransitionTimerRef = useRef<number | null>(null);
   const [themeMode, setThemeMode] = useState<'light' | 'dark'>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_THEME_KEY);
-      if (saved === 'dark' || saved === 'light') return saved;
-      if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
-        return 'dark';
-      }
-      return 'light';
-    } catch {
-      return 'light';
+    const saved = readStorageString(STORAGE_THEME_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+    if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
+      return 'dark';
     }
+    return 'light';
   });
 
   useEffect(() => {
@@ -605,11 +629,7 @@ export default function App() {
         metaTheme.setAttribute('content', isDark ? '#0f172a' : '#ffffff');
       }
     }
-    try {
-      localStorage.setItem(STORAGE_THEME_KEY, themeMode);
-    } catch {
-      // Ignore storage errors
-    }
+    writeStorageIfChanged(STORAGE_THEME_KEY, themeMode);
   }, [themeMode]);
 
   useEffect(() => {
@@ -649,11 +669,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_OCR_MODE_KEY, ocrMode);
-    } catch {
-      // Ignore storage errors
-    }
+    writeStorageIfChanged(STORAGE_OCR_MODE_KEY, ocrMode);
     if (prevAppOcrModeRef.current !== ocrMode) {
       prevAppOcrModeRef.current = ocrMode;
       setSalesPhotos((prev) => resetPhotoScanItemsForModeSwitch(prev));
@@ -661,28 +677,20 @@ export default function App() {
   }, [ocrMode]);
 
   useEffect(() => {
-    try {
-      const cleanOutlet = outletName.trim();
-      if (cleanOutlet) {
-        localStorage.setItem(STORAGE_SAVED_OUTLET_KEY, cleanOutlet);
-      } else {
-        localStorage.removeItem(STORAGE_SAVED_OUTLET_KEY);
-      }
-    } catch {
-      // Ignore storage errors
+    const cleanOutlet = outletName.trim();
+    if (cleanOutlet) {
+      writeStorageIfChanged(STORAGE_SAVED_OUTLET_KEY, cleanOutlet);
+    } else {
+      safeRemoveStorage(STORAGE_SAVED_OUTLET_KEY);
     }
   }, [outletName]);
 
   useEffect(() => {
-    try {
-      const cleanPetugas = operatorName.trim();
-      if (cleanPetugas) {
-        localStorage.setItem(STORAGE_SAVED_PETUGAS_KEY, cleanPetugas);
-      } else {
-        localStorage.removeItem(STORAGE_SAVED_PETUGAS_KEY);
-      }
-    } catch {
-      // Ignore storage errors
+    const cleanPetugas = operatorName.trim();
+    if (cleanPetugas) {
+      writeStorageIfChanged(STORAGE_SAVED_PETUGAS_KEY, cleanPetugas);
+    } else {
+      safeRemoveStorage(STORAGE_SAVED_PETUGAS_KEY);
     }
   }, [operatorName]);
 
@@ -785,12 +793,8 @@ export default function App() {
       draftDebounceTimerRef.current = null;
     }
     if (!draftDirtyRef.current || !latestDraftRef.current) return;
-    try {
-      localStorage.setItem(STORAGE_DRAFT_KEY, JSON.stringify(latestDraftRef.current));
-      draftDirtyRef.current = false;
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStorageWithQuotaRecovery(STORAGE_DRAFT_KEY, latestDraftRef.current);
+    draftDirtyRef.current = false;
   }, []);
 
   useEffect(() => {
@@ -890,19 +894,11 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_PRICES_KEY, JSON.stringify(portionPrices));
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStorageWithQuotaRecovery(STORAGE_PRICES_KEY, portionPrices);
   }, [portionPrices]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(records));
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStorageWithQuotaRecovery(STORAGE_HISTORY_KEY, records);
   }, [records]);
 
   const topRef = useRef<HTMLDivElement | null>(null);
@@ -2166,11 +2162,7 @@ export default function App() {
         ].sort(
           (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
         );
-        try {
-          localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(next));
-        } catch {
-          // Ignore storage quota errors
-        }
+        writeStorageIfChanged(STORAGE_HISTORY_KEY, next);
         return next;
       });
 
@@ -2279,12 +2271,7 @@ export default function App() {
     const resolvedCash = paymentSummary.manualTotalCash
       ? Math.max(0, Math.round(paymentSummary.totalCash ?? 0))
       : paymentMetrics.expectedCash;
-    let savedOutletFallback = '';
-    try {
-      savedOutletFallback = localStorage.getItem(STORAGE_SAVED_OUTLET_KEY)?.trim() || '';
-    } catch {
-      // Ignore storage errors
-    }
+    const savedOutletFallback = readTrimmedStorageString(STORAGE_SAVED_OUTLET_KEY);
     const resolvedOutlet = formatSoBranchName(outletName || savedOutletFallback) || '';
     const resolvedPetugas = operatorName.trim();
     const priorityFromOcr = resolveSettlementPriorityDate(ocrTextRef.current);
@@ -2338,11 +2325,7 @@ export default function App() {
     newRecord.soRows = buildDefaultSoRows(newRecord);
     setRecords((prev) => {
       const next = [newRecord, ...prev];
-      try {
-        localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors
-      }
+      writeStorageWithQuotaRecovery(STORAGE_HISTORY_KEY, next);
       return next;
     });
     setActiveSessionRecordId(newRecord.id);
@@ -2353,11 +2336,7 @@ export default function App() {
   const handleUpdateRecord = (updated: CalculationRecord) => {
     setRecords((prev) => {
       const next = prev.map((item) => (item.id === updated.id ? updated : item));
-      try {
-        localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors
-      }
+      writeStorageWithQuotaRecovery(STORAGE_HISTORY_KEY, next);
       return next;
     });
     if (updated.id === activeSessionRecordId || updated.id === selectedSoRecordId) {
@@ -2368,23 +2347,14 @@ export default function App() {
         setOutletName(updated.outletName.trim());
       }
     }
-    try {
-      const latestDraft = localStorage.getItem(getSoDraftStorageKey(updated.id));
-      soMountedBaselineRef.current = latestDraft;
-      soPreEntryDraftRawRef.current = latestDraft;
-    } catch {
-      // Ignore storage errors
-    }
+    const latestDraft = readSoDraftRaw(updated.id);
+    soMountedBaselineRef.current = latestDraft;
+    soPreEntryDraftRawRef.current = latestDraft;
     showSaveFeedbackToast('✓ Data Stock Opname berhasil disimpan ke Riwayat!');
   };
 
   const computeCurrentSaveRisks = () => {
-    let savedOutletFallback = '';
-    try {
-      savedOutletFallback = localStorage.getItem(STORAGE_SAVED_OUTLET_KEY)?.trim() || '';
-    } catch {
-      // Ignore storage errors
-    }
+    const savedOutletFallback = readTrimmedStorageString(STORAGE_SAVED_OUTLET_KEY);
     const resolvedOutlet = formatSoBranchName(outletName || savedOutletFallback) || '';
     const priorityFromOcr = resolveSettlementPriorityDate(ocrTextRef.current);
     const ocrFallbackDate =
@@ -2530,13 +2500,9 @@ export default function App() {
 
   const handleDeleteRecord = (id: string) => {
     setRecords((prev) => prev.filter((item) => item.id !== id));
-    try {
-      localStorage.removeItem(getSoDraftStorageKey(id));
-      if (localStorage.getItem(STORAGE_ACTIVE_SO_ID_KEY) === id) {
-        localStorage.removeItem(STORAGE_ACTIVE_SO_ID_KEY);
-      }
-    } catch {
-      // Ignore storage errors
+    removeSoDraft(id);
+    if (readActiveSoId() === id) {
+      clearActiveSoId();
     }
     if (activeSessionRecordId === id) {
       setActiveSessionRecordId(null);
@@ -2557,13 +2523,8 @@ export default function App() {
     setSoReturnView('history');
     setSoExitModalOpen(false);
 
-    try {
-      const draftKey = getSoDraftStorageKey(recordId);
-      soPreEntryDraftRawRef.current = localStorage.getItem(draftKey);
-      localStorage.setItem(STORAGE_ACTIVE_SO_ID_KEY, recordId);
-    } catch {
-      soPreEntryDraftRawRef.current = null;
-    }
+    soPreEntryDraftRawRef.current = readSoDraftRaw(recordId);
+    writeActiveSoId(recordId);
     setSoSyncVersion((v) => v + 1);
     setActiveView('stock-opname');
   };
@@ -2577,12 +2538,7 @@ export default function App() {
       ? Math.max(0, Math.round(paymentSummary.totalCash ?? 0))
       : paymentMetrics.expectedCash;
 
-    let savedOutletFallback = '';
-    try {
-      savedOutletFallback = localStorage.getItem(STORAGE_SAVED_OUTLET_KEY)?.trim() || '';
-    } catch {
-      // Ignore storage errors
-    }
+    const savedOutletFallback = readTrimmedStorageString(STORAGE_SAVED_OUTLET_KEY);
     const resolvedOutlet = formatSoBranchName(outletName || savedOutletFallback) || '';
     const resolvedPetugas = operatorName.trim();
     const priorityFromOcr = resolveSettlementPriorityDate(ocrTextRef.current);
@@ -2638,11 +2594,7 @@ export default function App() {
 
     setRecords((prev) => {
       const nextRecords = [currentRecord, ...prev];
-      try {
-        localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(nextRecords));
-      } catch {
-        // Ignore storage quota errors
-      }
+      writeStorageWithQuotaRecovery(STORAGE_HISTORY_KEY, nextRecords);
       return nextRecords;
     });
     setSelectedSoRecordId(currentRecord.id);
@@ -2659,9 +2611,9 @@ export default function App() {
         cleared: false,
       };
       const serializedDraft = JSON.stringify(draftPayload);
-      localStorage.setItem(getSoDraftStorageKey(currentRecord.id), serializedDraft);
+      writeSoDraft(currentRecord.id, serializedDraft);
       soPreEntryDraftRawRef.current = serializedDraft;
-      localStorage.setItem(STORAGE_ACTIVE_SO_ID_KEY, currentRecord.id);
+      writeActiveSoId(currentRecord.id);
     } catch {
       soPreEntryDraftRawRef.current = null;
     }
@@ -2695,22 +2647,12 @@ export default function App() {
       setSoExitModalOpen(false);
       return;
     }
-    try {
-      soMountedBaselineRef.current = localStorage.getItem(
-        getSoDraftStorageKey(selectedSoRecord.id),
-      );
-    } catch {
-      soMountedBaselineRef.current = null;
-    }
+    soMountedBaselineRef.current = readSoDraftRaw(selectedSoRecord.id);
   }, [activeView, selectedSoRecord?.id, soSyncVersion]);
 
   const exitStockOpnameCleanly = () => {
     soExitActionLockRef.current = false;
-    try {
-      localStorage.removeItem(STORAGE_ACTIVE_SO_ID_KEY);
-    } catch {
-      // Ignore storage errors
-    }
+    clearActiveSoId();
     setSoExitModalOpen(false);
     setActiveView(soReturnView || 'sales');
   };
@@ -2723,7 +2665,7 @@ export default function App() {
       return;
     }
     try {
-      const rawDraft = localStorage.getItem(getSoDraftStorageKey(selectedSoRecord.id));
+      const rawDraft = readSoDraftRaw(selectedSoRecord.id);
       if (rawDraft) {
         const parsed = JSON.parse(rawDraft) as {
           outletName?: string;
@@ -2751,15 +2693,10 @@ export default function App() {
     if (soExitActionLockRef.current) return;
     soExitActionLockRef.current = true;
     if (selectedSoRecord) {
-      try {
-        const draftKey = getSoDraftStorageKey(selectedSoRecord.id);
-        if (soPreEntryDraftRawRef.current !== null) {
-          localStorage.setItem(draftKey, soPreEntryDraftRawRef.current);
-        } else {
-          localStorage.removeItem(draftKey);
-        }
-      } catch {
-        // Ignore storage errors
+      if (soPreEntryDraftRawRef.current !== null) {
+        writeSoDraft(selectedSoRecord.id, soPreEntryDraftRawRef.current);
+      } else {
+        removeSoDraft(selectedSoRecord.id);
       }
     }
     exitStockOpnameCleanly();
@@ -2842,25 +2779,27 @@ export default function App() {
   if (activeView === 'stock-opname' && selectedSoRecord) {
     return (
       <div ref={topRef}>
-        <StockOpnameSheet
-          key={`${selectedSoRecord.id}-${soSyncVersion}`}
-          record={selectedSoRecord}
-          onUpdateRecord={handleUpdateRecord}
-          onBack={() => {
-            try {
-              const currentDraftRaw = localStorage.getItem(
-                getSoDraftStorageKey(selectedSoRecord.id),
-              );
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
+              Memuat lembar Stock Opname...
+            </div>
+          }
+        >
+          <StockOpnameSheet
+            key={`${selectedSoRecord.id}-${soSyncVersion}`}
+            record={selectedSoRecord}
+            onUpdateRecord={handleUpdateRecord}
+            onBack={() => {
+              const currentDraftRaw = readSoDraftRaw(selectedSoRecord.id);
               if (currentDraftRaw !== soMountedBaselineRef.current) {
                 setSoExitModalOpen(true);
                 return;
               }
-            } catch {
-              // Ignore storage read errors
-            }
-            exitStockOpnameCleanly();
-          }}
-        />
+              exitStockOpnameCleanly();
+            }}
+          />
+        </Suspense>
 
         {saveFeedbackToast && (
           <div
@@ -2957,12 +2896,8 @@ export default function App() {
               onClick={() => {
                 setOcrMode((prev) => {
                   const nextMode = prev === 'offline' ? 'online' : 'offline';
-                  try {
-                    localStorage.setItem(STORAGE_OCR_MODE_EXPLICIT_KEY, '1');
-                    localStorage.setItem(STORAGE_OCR_MODE_KEY, nextMode);
-                  } catch {
-                    // Ignore storage errors
-                  }
+                  writeStorageIfChanged(STORAGE_OCR_MODE_EXPLICIT_KEY, '1');
+                  writeStorageIfChanged(STORAGE_OCR_MODE_KEY, nextMode);
                   return nextMode;
                 });
                 setSalesPhotos((prev) => resetPhotoScanItemsForModeSwitch(prev));
@@ -2970,10 +2905,10 @@ export default function App() {
               className="group inline-flex items-center gap-1.5 sm:gap-2 h-8 px-1.5 sm:px-2 rounded-lg hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 dark:focus-visible:ring-slate-500"
               title={
                 ocrMode === 'offline'
-                  ? 'Mode OCR: Offline (Tesseract.js tanpa API). Klik untuk beralih ke Online.'
+                  ? 'Mode OCR: Full Offline — diproses 100% di perangkat tanpa internet & tanpa API. Klik untuk beralih ke Online.'
                   : isOnline
-                    ? 'Mode OCR: Online (Gemini OCR langsung). Klik untuk beralih ke Offline.'
-                    : 'Mode OCR: Online (Sinyal terputus — sambungkan internet atau klik untuk beralih ke Offline).'
+                    ? 'Mode OCR: Online (Gemini OCR langsung). Klik untuk beralih ke Full Offline.'
+                    : 'Mode OCR: Online (Sinyal terputus — sambungkan internet atau klik untuk beralih ke Full Offline).'
               }
             >
               <span
@@ -3245,17 +3180,25 @@ export default function App() {
         </h1>
 
         {activeView === 'history' ? (
-          <HistoryView
-            records={records}
-            activeSessionData={activeSessionData}
-            onDeleteRecord={handleDeleteRecord}
-            onLoadFullSession={handleLoadFullSession}
-            onUseAsOldStock={handleUseLastHistoryStock}
-            onOpenStockOpname={handleOpenStockOpname}
-            onImportRestore={handleImportRestore}
-            onStartNew={() => setActiveView('old-stock')}
-            importTrigger={historyImportTrigger}
-          />
+          <Suspense
+            fallback={
+              <div className="py-16 text-center text-xs text-slate-500 dark:text-slate-400">
+                Memuat Riwayat...
+              </div>
+            }
+          >
+            <HistoryView
+              records={records}
+              activeSessionData={activeSessionData}
+              onDeleteRecord={handleDeleteRecord}
+              onLoadFullSession={handleLoadFullSession}
+              onUseAsOldStock={handleUseLastHistoryStock}
+              onOpenStockOpname={handleOpenStockOpname}
+              onImportRestore={handleImportRestore}
+              onStartNew={() => setActiveView('old-stock')}
+              importTrigger={historyImportTrigger}
+            />
+          </Suspense>
         ) : activeView === 'old-stock' ? (
           /* TAB 1: INPUT STOCK LAMA (Clean full-width card, NO Ringkasan Langsung / Ringkasan Keuangan) */
           <div className="max-w-3xl mx-auto">
@@ -3901,22 +3844,24 @@ export default function App() {
                     </div>
                   </section>
 
-                  <ReconciliationReport
-                    sessionNote={sessionNote}
-                    onSessionNoteChange={setSessionNote}
-                    receiptDate={receiptDate}
-                    oldStock={oldStock}
-                    sales={sales}
-                    salesBreakdown={salesBreakdown}
-                    kuahVariants={kuahVariants}
-                    mixSales={mixSales}
-                    availableStock={effectiveAvailableStock}
-                    paperBag={paperBag}
-                    kuahPackaging={kuahPackaging}
-                    portionPrices={portionPrices}
-                    paymentSummary={paymentSummary}
-                    onSaveAndViewHistory={(label) => requestSaveRecord(label, true)}
-                  />
+                  <Suspense fallback={null}>
+                    <ReconciliationReport
+                      sessionNote={sessionNote}
+                      onSessionNoteChange={setSessionNote}
+                      receiptDate={receiptDate}
+                      oldStock={oldStock}
+                      sales={sales}
+                      salesBreakdown={salesBreakdown}
+                      kuahVariants={kuahVariants}
+                      mixSales={mixSales}
+                      availableStock={effectiveAvailableStock}
+                      paperBag={paperBag}
+                      kuahPackaging={kuahPackaging}
+                      portionPrices={portionPrices}
+                      paymentSummary={paymentSummary}
+                      onSaveAndViewHistory={(label) => requestSaveRecord(label, true)}
+                    />
+                  </Suspense>
                 </>
               )}
             </div>
@@ -4118,23 +4063,27 @@ export default function App() {
         </div>
       )}
 
-      <ReturModal
-        isOpen={returModalOpen}
-        lamaStock={{
-          bojot: baseOldStock.bojot,
-          mozza: baseOldStock.mozza,
-          ayam: baseOldStock.ayam,
-          beef: baseOldStock.beef,
-          kuah: baseOldStock.kuah,
-          frozen: baseOldStock.frozen,
-          airMineral: baseOldStock.airMineral,
-          paperBag: paperBagBaseOld,
-          paperBowl: kuahPackagingBaseOld.paperBowl,
-        }}
-        existingRetur={returStock}
-        onClose={() => setReturModalOpen(false)}
-        onApply={handleApplyRetur}
-      />
+      {returModalMounted && (
+        <Suspense fallback={null}>
+          <ReturModal
+            isOpen={returModalOpen}
+            lamaStock={{
+              bojot: baseOldStock.bojot,
+              mozza: baseOldStock.mozza,
+              ayam: baseOldStock.ayam,
+              beef: baseOldStock.beef,
+              kuah: baseOldStock.kuah,
+              frozen: baseOldStock.frozen,
+              airMineral: baseOldStock.airMineral,
+              paperBag: paperBagBaseOld,
+              paperBowl: kuahPackagingBaseOld.paperBowl,
+            }}
+            existingRetur={returStock}
+            onClose={() => setReturModalOpen(false)}
+            onApply={handleApplyRetur}
+          />
+        </Suspense>
+      )}
 
       {activeStokBaruIndex !== null && stokBaruItems[activeStokBaruIndex] && (
         <StokBaruModal

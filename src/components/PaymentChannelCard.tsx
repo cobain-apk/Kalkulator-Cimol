@@ -3,7 +3,6 @@ import {Camera, ChevronDown, ImagePlus, Loader2} from 'lucide-react';
 import type {HybridOcrSource} from '../ocr/ocrContract';
 import type {PhotoScanItem} from '../types/cimol';
 import {formatThousandsID} from '../utils/numberFormat';
-import {runOfflinePaymentOcrWithRoi} from '../utils/paymentOfflineOcr';
 import {
   isSalesOcrAlreadyPrepared,
   prepareSalesOcrImage,
@@ -77,6 +76,12 @@ export function PaymentChannelCard({
     };
   }, [menuOpen]);
 
+  useEffect(() => {
+    return () => {
+      photosRef.current = [];
+    };
+  }, []);
+
   const handleAddFiles = async (fileList: FileList | File[]) => {
     if (filePrepLockRef.current || scanningLockRef.current) return;
     const imageFiles = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
@@ -90,11 +95,15 @@ export function PaymentChannelCard({
 
     try {
       const preparedList: Array<{label: string; fileName: string; dataUrl: string; mimeType: string}> = [];
+      let hasBlurryPhoto = false;
       await processSalesOcrSequentially(imageFiles, async (file) => {
         const prepared = await prepareSalesOcrImage(file, {
           fileName: file.name || `${channel}.jpg`,
           mimeType: file.type || 'image/jpeg',
         });
+        if (prepared.blurAssessment?.isBlurry) {
+          hasBlurryPhoto = true;
+        }
         preparedList.push({
           label: file.name || defaultPhotoLabel,
           fileName: prepared.file.name,
@@ -114,6 +123,9 @@ export function PaymentChannelCard({
       const next = [...photosRef.current, ...newItems];
       photosRef.current = next;
       setPhotos(next);
+      if (hasBlurryPhoto) {
+        setScanNotice('Foto terdeteksi agak buram — jika nominal tidak terbaca, unggah ulang foto yang lebih jelas.');
+      }
     } catch (err) {
       setScanError(err instanceof Error ? err.message : loadErrorMsg);
     } finally {
@@ -206,6 +218,7 @@ export function PaymentChannelCard({
             mimeType: target.mimeType || 'image/jpeg',
             force: !isSalesOcrAlreadyPrepared(target.dataUrl),
           });
+          const {runOfflinePaymentOcrWithRoi} = await import('../utils/paymentOfflineOcr');
           const ocrRes = await runOfflinePaymentOcrWithRoi(prepared.file, channel);
           totalDetected += ocrRes.amount;
           hadSuccess = true;

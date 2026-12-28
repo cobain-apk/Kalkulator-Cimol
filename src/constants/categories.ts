@@ -762,13 +762,20 @@ export function finalizeDetectedPayments(
           : totalMethodPayments;
   } else if (grossSales > 0) {
     const formulaOmset = Math.max(0, grossSales - tiktokGoDiscount);
-    totalOmset =
+    const printedMatchesCash =
       printedOmset > 0 &&
       formulaOmset !== printedOmset &&
       printedCash !== 0 &&
-      printedOmset - qrBca - tiktokGo - gofood - cashOut + cashIn === printedCash
-        ? printedOmset
-        : formulaOmset;
+      printedOmset - qrBca - tiktokGo - gofood - cashOut + cashIn === printedCash;
+    const printedMuchCloserWhenNoItemSales =
+      itemSalesAmount === 0 &&
+      printedOmset > 0 &&
+      totalMethodPayments > 0 &&
+      Math.abs(printedOmset - totalMethodPayments) < Math.abs(formulaOmset - totalMethodPayments) &&
+      Math.abs(printedOmset - totalMethodPayments) <= totalMethodPayments * 0.1;
+    totalOmset = printedMatchesCash || printedMuchCloserWhenNoItemSales
+      ? printedOmset
+      : formulaOmset;
   }
 
   const expectedTotalCash = totalOmset - totalNonTunai - cashOut + cashIn;
@@ -1063,6 +1070,9 @@ function joinWrappedMenuPrefixAndTail(prefix: string, tail: string): string {
   ) {
     return `${p}${t}`.replace(/\s{2,}/g, ' ').trim();
   }
+  if (/\b(?:mo)$/i.test(p) && /^porsi\b/i.test(t)) {
+    return `${p}ZZA ${t}`.replace(/\s{2,}/g, ' ').trim();
+  }
   if (/\bmozza$/i.test(p) && /^(?:zz?a|a|mozarell?a)\b/i.test(t)) {
     const rest = t.replace(/^(?:zz?a|a|mozarell?a)(?:\s+|$)/i, '').trim();
     return rest ? `${p} ${rest}` : p;
@@ -1126,7 +1136,7 @@ export function mergeWrappedOcrMenuLines(text: string): string {
     const cur = rawLines[i];
     const next = i + 1 < rawLines.length ? rawLines[i + 1]?.trim() : '';
     const m =
-      /^(.*?)(\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+\s+\d{1,4}(?:\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+)?)\s*$/i.exec(
+      /^(.*?)(\s+(?:(?:rp|idr)\.?\s*)?(?:\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s+\d{1,4}(?:\s+(?:(?:rp|idr)\.?\s*)?(?:\d{1,3}(?:[.,]\d{3})+|\d{4,6}))?)\s*$/i.exec(
         cur.trim(),
       );
     const isStructuralOrSummary = (ln: string) =>
@@ -1167,8 +1177,8 @@ export function mergeWrappedOcrMenuLines(text: string): string {
     .replace(/\bkuah[ \t]+kej(?=[- \t]|\n|$)/gi, 'KUAH KEJU')
     // Strip accidental glued continuation fragments on size words (e.g. BESARZZA / BESARAM / BESAREF)
     .replace(/\b(besar|kecil)(?:zza|za|am|ef|jot)\b/gi, '$1')
-    // Strip single trailing hyphen glued to end of menu word (preserving ---MODIFIER--- and dates)
-    .replace(/([A-Za-z])-(?!-)(?=[ \t]*(?:\n|$))/g, '$1')
+    // Strip single trailing hyphen glued to end of menu word (preserving ---MODIFIER---, First Login D-, and dates)
+    .replace(/^(?!.*?\bfirst\s+login\b)(.*?)([A-Za-z])-(?!-)(?=[ \t]*$)/gim, '$1$2')
     // Collapse repeated horizontal spaces per line without destroying line breaks
     .replace(/[ \t]{2,}/g, ' ');
 }
@@ -1176,7 +1186,7 @@ export function mergeWrappedOcrMenuLines(text: string): string {
 export function normalizeOcrTextSpaces(text: string): string {
   if (!text) return '';
   return mergeWrappedOcrMenuLines(text)
-    .replace(/\b(?:ay\s+am|ayan|aym|a[yv]am)\b/gi, 'ayam')
+    .replace(/\b(?:ay\s+am|ayan|aym|a[yv]am)\b/gi, 'AYAM')
     .replace(/(?<![A-Za-z0-9])(?:m[i1lt!][xv]|mtv|mtx|m1x|mix)(?![A-Za-z0-9])/gi, 'MIX')
     .replace(/(?<![A-Za-z0-9])mi\s+x(?![A-Za-z0-9])/gi, 'MIX')
     .replace(/(?<![A-Za-z0-9])(?:m[i1lt!][xv]|mtv|mtx|m1x|mix)(?=(?:boj|moz|ay|be|camp|deef))/gi, 'MIX ')
@@ -1184,14 +1194,18 @@ export function normalizeOcrTextSpaces(text: string): string {
       /(?<![A-Za-z0-9])(?:[br8dp][e3]{2}[efp]|[br8dp]e{3}|peef)(?![A-Za-z0-9])/gi,
       'BEEF',
     )
-    .replace(/\b(?:be\s+ef|eef|deef)\b/gi, 'beef')
+    .replace(/\b(?:be\s+ef|eef|deef)\b/gi, 'BEEF')
     .replace(/(?<![A-Za-z0-9])t[o0]ta[l1i](?=\s*(?:[:=-]|\d))/gi, 'Total')
     .replace(/\bci[o0]l(?=\s+ay)/gi, 'CIMOL')
     .replace(/\b(?:c[i1][umn][o0][l1\]]|c[i1]mo\]|cmol)\b/gi, 'CIMOL')
+    .replace(/\bcimol\s+ay(?=\s+(?:porsi|besar|kecil|\d)|$)/gi, 'CIMOL AYAM')
+    .replace(/\bcimol\s+be(?=\s+(?:porsi|besar|kecil|\d)|$)/gi, 'CIMOL BEEF')
+    .replace(/\bcimol\s+bo(?=\s+(?:porsi|besar|kecil|\d)|$)/gi, 'CIMOL BOJOT')
+    .replace(/\bcimol\s+mo(?=\s+(?:porsi|besar|kecil|\d)|$)/gi, 'CIMOL MOZZA')
     .replace(/\b(?:m[o0]l\s*m[od]|[i1]m[o0]l\s*m[o0]|n[o0]l\s*h[o0])\s*(?:[i17l|]?a)?(?=\s+(?:p[o0]r[s5]|bes|kec)|\s|$)/gi, 'CIMOL MOZZA')
     .replace(/\b(?:b[o0]j[o0u]t?|b[o0]i|8[o0]j[o0u]t?)\b/gi, 'BOJOT')
-    .replace(/\bbo\s*jo\s*t\b/gi, (m) => (/\s/.test(m) ? 'bojot' : m))
-    .replace(/\bku\s+ah\b/gi, 'kuah')
+    .replace(/\bbo\s*jo\s*t\b/gi, (m) => (/\s/.test(m) ? 'BOJOT' : m))
+    .replace(/\bku\s+ah\b/gi, 'KUAH')
     .replace(/\bngeju\s+ay\s*am\b/gi, 'Ngeju Ayam')
     .replace(
       /\bm[o0]\s*2\s*2(?:\s*a(?:\s*r\s*e\s*l+\s*a)?)?(?=$|[\s,;-])(?!\s*[.,]?\d)/gi,
@@ -1252,6 +1266,12 @@ export function normalizeOcrTextSpaces(text: string): string {
     .replace(/\bmodif\s*[i1l]er\b/gi, 'MODIFIER')
     .replace(/\bv[o0][i1l]d\b/gi, 'VOID')
     .replace(/\bregu[l1]er\b/gi, 'Reguler')
+    .replace(/\b0jot\b/gi, 'BOJOT')
+    .replace(/\bgross\s+sales[a-z]{1,2}\b/gi, 'GROSS SALES')
+    .replace(/\b(?:heh|hethd|nethdd)\s+of\s+payment\b/gi, 'METHOD OF PAYMENT')
+    .replace(/\bselis[i1l][nh]\s+[lu1]ang\b/gi, 'Selisih Uang')
+    .replace(/\bjumlah\s+[lu1]ang\b/gi, 'Jumlah Uang')
+    .replace(/\bbawang\s+fo\s+goreng\b/gi, 'Bawang Putih Goreng')
     .replace(/\bcash\s*0ut\b/gi, 'Cash Out')
     .replace(/\bcash\s*1n\b/gi, 'Cash In');
 }
@@ -1358,7 +1378,7 @@ export function segmentReceiptText(rawText: string): string {
   // 2. Split date header lines (Start :, End :, First Login :, Tanggal :)
   s = s.replace(/\s+(?=(?:Start|End|First\s*Login|Tanggal(?:\s*(?:SO|Struk))?)\s*[:=-])/gi, '\n');
   s = s.replace(
-    /((?:Start|End|First\s*Login|Tanggal(?:\s*(?:SO|Struk))?)\s*[:=-]\s*(?:\d{1,4}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]+\s+\d{2,4})(?:\s+\d{1,2}[:.]\d{2}(?:[:.]\d{2})?)?)\s+/gi,
+    /((?:Start|End|First\s*Login|Tanggal(?:\s*(?:SO|Struk))?)\s*[:=-]\s*(?:\d{1,4}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]+\s+\d{2,4})(?:\s+\d{1,2}[:.]\d{2}(?:[:.]\d{2})?)?)\s+(?!\d{1,2}[:.]\d{2})/gi,
     '$1\n',
   );
 
@@ -2099,6 +2119,9 @@ function extractBlockPayments(blockText: string): DetectedPayments {
       let amount = parseIndonesianRupiahSlice(slice);
       if (amount === 0 && current.key === 'qrBca') {
         amount = extractHundredsAsThousandsRupiah(slice);
+      } else if (amount === 0 && current.key === 'tiktokGoDiscount') {
+        const subMatch = /\(\s*(\d{3})\s*\)/.exec(slice);
+        if (subMatch) amount = parseInt(subMatch[1], 10) || 0;
       }
 
       if (amount === 0 && i === hits.length - 1) {
@@ -2109,6 +2132,9 @@ function extractBlockPayments(blockText: string): DetectedPayments {
             amount = parseIndonesianRupiahSlice(nextLine);
             if (amount === 0 && current.key === 'qrBca') {
               amount = extractHundredsAsThousandsRupiah(nextLine);
+            } else if (amount === 0 && current.key === 'tiktokGoDiscount') {
+              const subMatch = /\(\s*(\d{3})\s*\)/.exec(nextLine);
+              if (subMatch) amount = parseInt(subMatch[1], 10) || 0;
             }
           }
           break;
@@ -4929,13 +4955,31 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
     let lastSeenItemCategory: string | null = null;
 
     const extractLineQty = (ln: string): number => {
-      const m3 = /\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+\s+(\d{1,4})\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+$/i.exec(ln);
+      const cleaned = ln
+        .replace(/[.,|\]})'"~!=;:_]+$/g, '')
+        .replace(/\s+[|\]})'"~!=;:_]+$/g, '')
+        .trim();
+      const m3 = /\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+\s+(\d{1,4})\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+$/i.exec(cleaned);
       if (m3) return parseInt(m3[1], 10) || 0;
-      const mQt = /\s+(\d{1,4})\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+$/i.exec(ln);
+      // Right-edge OCR noise after valid "PRICE QTY <garbled total / wrapped suffix>" (e.g. "22.000 2 44.00", "22.000 7 |77A PORSI BESAR", "17.000 2 340g", "22.000 3 gg 000")
+      const mPqNoise = /\s+(?:(?:rp|idr)\.?\s*)?(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3})(?:["'”’`]*)(?:\s+.{1,28})?$/i.exec(cleaned);
+      if (mPqNoise) {
+        const up = parseInt(mPqNoise[1].replace(/[.,]/g, ''), 10) || 0;
+        const q = parseInt(mPqNoise[2], 10) || 0;
+        if (up >= 1000 && up % 500 === 0 && q >= 1 && q <= 100) return q;
+      }
+      // Single qty read as '|' between equal price & lineTotal (e.g. "CIMOL AY 22.000 | 22.000")
+      const mPipeOne = /\s+(?:(?:rp|idr)\.?\s*)?(\d{1,3}(?:[.,]\d{3})+)\s+[|I!l]\s+(?:(?:rp|idr)\.?\s*)?(\d{1,3}(?:[.,]\d{3})+)$/i.exec(cleaned);
+      if (mPipeOne) {
+        const p1 = parseInt(mPipeOne[1].replace(/[.,]/g, ''), 10) || 0;
+        const p2 = parseInt(mPipeOne[2].replace(/[.,]/g, ''), 10) || 0;
+        if (p1 >= 1000 && p1 === p2) return 1;
+      }
+      const mQt = /\s+(\d{1,4})\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+$/i.exec(cleaned);
       if (mQt) return parseInt(mQt[1], 10) || 0;
-      const mPq = /\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+\s+(\d{1,4})$/i.exec(ln);
+      const mPq = /\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+\s+(\d{1,4})$/i.exec(cleaned);
       if (mPq) return parseInt(mPq[1], 10) || 0;
-      const mX = /[×x]\s*(\d{1,4})(?:\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+)?$/i.exec(ln);
+      const mX = /[×x]\s*(\d{1,4})(?:\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+)?$/i.exec(cleaned);
       if (mX) return parseInt(mX[1], 10) || 0;
       return 0;
     };
@@ -5161,14 +5205,14 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
       ) {
         return false;
       }
-      return /^(?:am|ef|jot|ot|t|zz?a|za|a|zarell?a|arell?a|rell?a|kuah|keju|kej|porsi|besar|kecil|small|large|beef|ayam|mozza|bojot)\b/i.test(
+      return /^(?:am|ef|eef|sef|seef|jot|ot|t|zz?a|za|a|zarell?a|arell?a|rell?a|kuah|keju|kej|porsi|besar|kecil|small|large|beef|ayam|mozza|bojot)\b/i.test(
         ln,
       );
     };
 
     const joinPrefixWithTail = (prefix: string, tail: string): string => {
       const p = prefix.trim();
-      const t = tail.trim();
+      const t = tail.replace(/\s*[|=~]+\s*$/g, '').trim();
       // Mid-word joins (no space): AY+AM, BE+EF, BO+JOT, MO+ZZA, MO+ZARELLA, MOZZ+A, BOJO+T
       if (
         (/\b(?:ay)$/i.test(p) && /^am\b/i.test(t)) ||
@@ -5284,9 +5328,9 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
           }
         }
 
-        // Narrow-paper Dretail 2-line wrap: "<PREFIX> <PRICE> <QTY> [<LINE_TOTAL>]" followed by "<TAIL>"
+        // Narrow-paper Dretail 2-line wrap: "<PREFIX> <PRICE> <QTY> [<LINE_TOTAL or garbled tail>]" followed by "<TAIL>"
         const inlinePricedM =
-          /^(.*?)(\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+\s+\d{1,4}(?:\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+)?)$/i.exec(
+          /^(.*?)(\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{3})+\s+\d{1,4}(?:\s+(?:(?:rp|idr)\.?\s*)?\d{1,3}(?:[.,]\d{2,3})+(?:[.,|=!~'"`\s]{0,4})?)?)$/i.exec(
             cur,
           );
         if (
@@ -5532,6 +5576,13 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
             pushHeader(ln);
             continue;
           }
+          if (isInlineSummaryOrPaymentLine(ln)) {
+            zone = 'summary';
+            activeCategoryKey = null;
+            openCategoryKey = null;
+            pushSummary(ln);
+            continue;
+          }
           pushModifier(ln);
           continue;
         }
@@ -5710,11 +5761,12 @@ export function detectTruncatedOrMissingOcrItems(
       }
       const catM = /^(?:category|kategori)\s*:\s*(.+)$/i.exec(ln);
       if (catM) {
-        const ck = getCanonicalDretailCategoryKey(catM[1].trim());
+        const rawLabel = catM[1].replace(/\s+\d{1,3}(?:[.,]\d{3})*.*$/, '').trim();
+        const ck = getCanonicalDretailCategoryKey(rawLabel);
         inKuahCat = ck === 'kuah' && hasExplicitKuahOrBowlKeyword;
         inIgnored = ck === '__ignored__';
         activeCatKey = ck !== '__ignored__' ? ck : null;
-        activeCatLabel = catM[1].trim();
+        activeCatLabel = rawLabel;
         continue;
       }
       if (
@@ -5755,7 +5807,10 @@ export function detectTruncatedOrMissingOcrItems(
 
       if (inKuahCat && hasExplicitKuahOrBowlKeyword) {
         // Detect truncated Kuah lines in raw OCR (e.g. "CIMOL Be", "CIMOL MO", "CIMOL MOZZA" without KUAH)
-        if (/\bcimol\s+(?:be|bee|ay|aya|bo|boj|mo|moz)\b(?![A-Za-z])/i.test(ln)) {
+        if (
+          /\bcimol\s+(?:be|bee|ay|aya|bo|boj|mo|moz)\b(?![A-Za-z])/i.test(ln) &&
+          !/\b(?:kuah|kej[u]?)\b/i.test(ln)
+        ) {
           const norm = normalizeDretailKuahItemName(ln.replace(/\s+(?:\d|[×x]).*$/i, ''), 15000);
           pushIssue({
             id: `trunc-${i}`,
@@ -5815,6 +5870,12 @@ export function detectTruncatedOrMissingOcrItems(
         (s, it) => s + (it.lineTotal && it.lineTotal > 0 ? it.lineTotal : (it.price ?? 0) * it.qty),
         0,
       );
+      // Safety guard: bila nominal item sudah 100% klop dengan Total kategori tercetak (gotAmt === expected.amt),
+      // maka selisih qty kecil (<= 3) adalah typo digit pada angka Total struk (mis. 16 terbaca 18),
+      // bukan item hilang!
+      if (expected.amt > 0 && gotAmt === expected.amt && Math.abs(expected.qty - gotQty) <= 3) {
+        continue;
+      }
       if (expected.qty > gotQty || (expected.amt > 0 && expected.amt > gotAmt)) {
         const missQty = Math.max(0, expected.qty - gotQty);
         const missAmt = expected.amt > gotAmt ? expected.amt - gotAmt : 0;
@@ -5921,7 +5982,10 @@ export function detectTruncatedOrMissingOcrItems(
       }
       return false;
     };
-    const missingModBundles = bundlingSubs.filter((b) => !hasMenuCompositionForBundle(b.name));
+    const missingModBundles = bundlingSubs.filter((b) => {
+      if (/\b(?:3\s*in\s*1|tiktok)\b/i.test(b.name)) return false;
+      return !hasMenuCompositionForBundle(b.name);
+    });
     if (missingModBundles.length > 0) {
       const namesLabel = missingModBundles.map((b) => `${b.name} (${b.qty}x)`).join(', ');
       pushIssue({
@@ -5937,7 +6001,7 @@ export function detectTruncatedOrMissingOcrItems(
   }
 
   // Neutral deficit warning when ITEM SALES / qty disagrees with parsed items — NEVER guess Kuah or Paper Bowl!
-  if (hasAnyMismatch && issues.length === 0) {
+  if (hasAnyMismatch && !issues.some((i) => i.kind !== 'missing_modifier')) {
     const absDiff = Math.abs(omsetDiff);
     pushIssue({
       id: 'item-sales-diff-neutral',

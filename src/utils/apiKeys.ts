@@ -1,3 +1,8 @@
+import {
+  readStorageJson,
+  writeStorageWithQuotaRecovery,
+} from './Optimize';
+
 const STORAGE_API_KEYS = 'hitung_cimol_api_keys_v1';
 
 export interface StoredApiKeys {
@@ -6,31 +11,18 @@ export interface StoredApiKeys {
 }
 
 export function loadStoredApiKeys(): StoredApiKeys {
-  try {
-    const raw = localStorage.getItem(STORAGE_API_KEYS);
-    if (!raw) return {primaryApiKey: '', backupApiKey: ''};
-    const parsed = JSON.parse(raw) as Partial<StoredApiKeys>;
-    return {
-      primaryApiKey: typeof parsed.primaryApiKey === 'string' ? parsed.primaryApiKey.trim() : '',
-      backupApiKey: typeof parsed.backupApiKey === 'string' ? parsed.backupApiKey.trim() : '',
-    };
-  } catch {
-    return {primaryApiKey: '', backupApiKey: ''};
-  }
+  const parsed = readStorageJson<Partial<StoredApiKeys>>(STORAGE_API_KEYS, {});
+  return {
+    primaryApiKey: typeof parsed?.primaryApiKey === 'string' ? parsed.primaryApiKey.trim() : '',
+    backupApiKey: typeof parsed?.backupApiKey === 'string' ? parsed.backupApiKey.trim() : '',
+  };
 }
 
 export function saveStoredApiKeys(keys: StoredApiKeys): void {
-  try {
-    localStorage.setItem(
-      STORAGE_API_KEYS,
-      JSON.stringify({
-        primaryApiKey: keys.primaryApiKey.trim(),
-        backupApiKey: keys.backupApiKey.trim(),
-      }),
-    );
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeStorageWithQuotaRecovery(STORAGE_API_KEYS, {
+    primaryApiKey: keys.primaryApiKey.trim(),
+    backupApiKey: keys.backupApiKey.trim(),
+  });
 }
 
 export function getApiKeysPayload(): {primaryApiKey?: string; backupApiKey?: string} {

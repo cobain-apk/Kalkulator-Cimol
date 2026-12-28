@@ -324,7 +324,7 @@ export function extractOutletNameFromText(text: string): string | null {
 export function extractReportNoFromText(text: string): string | null {
   if (!text || !text.trim()) return null;
   for (const raw of text.split(/\r?\n/).slice(0, 25)) {
-    const m = /^\s*rep[o0]r[t]?\s*n[o0]?\s*[:;=-]\s*([A-Za-z0-9./-]{2,24})\b/i.exec(raw.trim());
+    const m = /^\s*[|I!]?\s*r?ep[o0]r[t]?\s*n[o0]?\s*[:;=-]\s*([A-Za-z0-9./-]{2,24})\b/i.exec(raw.trim());
     if (m) {
       return m[1].trim();
     }
@@ -396,7 +396,7 @@ export function extractOperatorNameFromText(text: string): string | null {
     const m = /^\s*(?:op|operator|kasir|cashier)\s*[:=-]\s*([A-Za-z0-9_.-]{2,24})\b/i.exec(raw);
     if (m) {
       const val = m[1].trim();
-      return /^jas[i1l]r\s*14$/i.test(val) ? 'Jasir14' : val;
+      return /^jas[i1l]r\s*[1il]4$/i.test(val) ? 'Jasir14' : val;
     }
     const manajerMatch = /^\s*manajer\s+([A-Za-z][A-Za-z0-9_.\s-]{1,28}?)\s*$/i.exec(raw);
     if (manajerMatch) {
@@ -406,7 +406,7 @@ export function extractOperatorNameFromText(text: string): string | null {
       }
     }
   }
-  if (/\bjas[i1l]r\s*14\b/i.test(text)) {
+  if (/\bjas[i1l]r\s*[1il]4\b/i.test(text)) {
     return 'Jasir14';
   }
   return null;
@@ -439,23 +439,28 @@ export function extractReceiptDateFromText(text: string): string | null {
   if (!text || !text.trim()) return null;
 
   const lines = segmentReceiptText(text).split(/\r?\n/);
+  const startOnlyRegex = /(?:^|(?<=[\s|]))(?:st[a4]r[ty]|start)\s*(?:[:=-]\s*|\s+)(.+)$/i;
   const startLabelRegex =
     /(?:^|(?<=[\s|]))(?:(?:f[i1]rst\s+)?(?:l[o0]g[i1]n|[[\]|(]?98in)|st[a4]r[ty]|start)\s*(?:[:=-]\s*|\s+)(.+)$/i;
   const endLabelRegex = /(?:^|(?<=[\s|]))(?:eng|end)\s*(?:[:=-]\s*|\s+)(.+)$/i;
 
-  // 1a. Prioritas tertinggi: YYYY-MM-DD pada First Login / Start / Stary / [98in
+  // 1a. Prioritas tertinggi: Start (YYYY-MM-DD atau DD-MM-YY)
+  for (const raw of lines) {
+    const m = startOnlyRegex.exec(raw.trim());
+    if (m) {
+      const isoParsed = parseIsoDateOnly(m[1]);
+      if (isoParsed) return isoParsed;
+      const parsed = parseDateFragment(m[1]);
+      if (parsed) return parsed;
+    }
+  }
+
+  // 1b. Fallback First Login / Start lain
   for (const raw of lines) {
     const m = startLabelRegex.exec(raw.trim());
     if (m) {
       const isoParsed = parseIsoDateOnly(m[1]);
       if (isoParsed) return isoParsed;
-    }
-  }
-
-  // 1b. Primary format lain (DD-MM-YY / DD Mon YYYY) pada First Login / Start / Stary
-  for (const raw of lines) {
-    const m = startLabelRegex.exec(raw.trim());
-    if (m) {
       const parsed = parseDateFragment(m[1]);
       if (parsed) return parsed;
     }
@@ -727,6 +732,7 @@ function isNonMenuOrIgnoredItem(rawName: string): boolean {
 
   if (
     !hasMenuHead &&
+    !/\b(?:pack|3\s*in\s*1|exclusiv\w*|bundl?ing|paket)\b/i.test(cleaned) &&
     /\b(?:jenis\s*pemesanan|order\s*type|take\s*-?\s*away|takeaway|dine\s*-?\s*in|dinein|go\s*-?\s*food|grab\s*-?\s*food|shopee\s*-?\s*food|tiktok(?:\s*(?:shop|food|go))?|delivery|self\s*pick\s*up|pick\s*-?\s*up)\b/i.test(
       cleaned,
     )
@@ -1166,6 +1172,9 @@ function classifySingleItem(
   if (
     c.includes('NGEJU') ||
     c.includes('CREAMY') ||
+    c.includes('TIKTOK') ||
+    c.includes('3IN1') ||
+    c.includes('EXCLUSIVE') ||
     (categoryContext === 'bundling' &&
       (c.includes('BEEF') ||
         c.includes('MOZZ') ||
@@ -1176,8 +1185,15 @@ function classifySingleItem(
   ) {
     return {
       category: 'bundling',
-      size: isBesar ? 'besar' : 'kecil',
-      usedContext: categoryContext === 'bundling' && !c.includes('NGEJU') && !c.includes('CREAMY'),
+      size:
+        isBesar || c.includes('3IN1') || c.includes('EXCLUSIVE') ? 'besar' : 'kecil',
+      usedContext:
+        categoryContext === 'bundling' &&
+        !c.includes('NGEJU') &&
+        !c.includes('CREAMY') &&
+        !c.includes('TIKTOK') &&
+        !c.includes('3IN1') &&
+        !c.includes('EXCLUSIVE'),
     };
   }
   if (c.includes('FROZEN') || c.includes('BEKU')) {
@@ -1311,17 +1327,22 @@ function classifySingleItem(
 
   if (flavor) {
     const ref = DEFAULT_PORTION_PRICES[flavor];
-    const inferredSize = isKecil
-      ? 'kecil'
-      : isBesar
-        ? 'besar'
-        : hasValidUnitPrice
-          ? unitPrice >= (ref.kecil + ref.besar) / 2
-            ? 'besar'
-            : 'kecil'
-          : hasOrsiHint
-            ? 'besar'
-            : 'kecil';
+    const inferredSize =
+      hasValidUnitPrice && unitPrice === ref.kecil
+        ? 'kecil'
+        : hasValidUnitPrice && unitPrice === ref.besar
+          ? 'besar'
+          : isKecil
+            ? 'kecil'
+            : isBesar
+              ? 'besar'
+              : hasValidUnitPrice
+                ? unitPrice >= (ref.kecil + ref.besar) / 2
+                  ? 'besar'
+                  : 'kecil'
+                : hasOrsiHint
+                  ? 'besar'
+                  : 'kecil';
     return {
       category: flavor,
       size: inferredSize,
@@ -1337,17 +1358,22 @@ function classifySingleItem(
     (isBesar || isKecil || hasOrsiHint || hasValidContextPriceFallback)
   ) {
     const ref = DEFAULT_PORTION_PRICES[categoryContext];
-    const inferredSize = isKecil
-      ? 'kecil'
-      : isBesar
-        ? 'besar'
-        : hasValidContextPriceFallback
-          ? unitPrice >= (ref.kecil + ref.besar) / 2
-            ? 'besar'
-            : 'kecil'
-          : hasOrsiHint
-            ? 'besar'
-            : 'kecil';
+    const inferredSize =
+      hasValidContextPriceFallback && unitPrice === ref.kecil
+        ? 'kecil'
+        : hasValidContextPriceFallback && unitPrice === ref.besar
+          ? 'besar'
+          : isKecil
+            ? 'kecil'
+            : isBesar
+              ? 'besar'
+              : hasValidContextPriceFallback
+                ? unitPrice >= (ref.kecil + ref.besar) / 2
+                  ? 'besar'
+                  : 'kecil'
+                : hasOrsiHint
+                  ? 'besar'
+                  : 'kecil';
     return {
       category: categoryContext,
       size: inferredSize,

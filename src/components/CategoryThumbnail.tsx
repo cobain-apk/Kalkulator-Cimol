@@ -132,6 +132,8 @@ export function CategoryThumbnail({
     <img
       src={category.imagePath}
       alt={category.name}
+      loading="lazy"
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
       className={`${sizeClass} ${radiusClass} shrink-0 object-cover bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70`}

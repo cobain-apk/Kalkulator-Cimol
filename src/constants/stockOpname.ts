@@ -144,6 +144,10 @@ function cloneKuahPackagingAllKeys(
   return base;
 }
 
+export function getSoDraftStorageKey(recordId: string): string {
+  return `hitung_cimol_so_draft_${recordId}`;
+}
+
 export function toLocalIsoDate(dateInput?: string | Date): string {
   const date =
     dateInput instanceof Date

@@ -15,12 +15,12 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png" />
-    <title>Hitung Cimol Bojot AA — Kalkulator Stok &amp; Penjualan</title>
+    <title>Hitung Cimol</title>
     <meta
       name="description"
       content="Aplikasi perhitungan stok lama, penjualan sekarang via foto ke teks, dan stok tersedia cimol kategori Bojot, Mozza, Ayam, Beef, dan Kuah beserta hitungan Paper Bag."
     />
-    <meta property="og:title" content="Hitung Cimol Bojot AA — Kalkulator Stok &amp; Penjualan" />
+    <meta property="og:title" content="Hitung Cimol" />
     <meta
       property="og:description"
       content="Aplikasi perhitungan stok lama, penjualan sekarang via foto ke teks, dan stok tersedia cimol kategori Bojot, Mozza, Ayam, Beef, dan Kuah beserta hitungan Paper Bag."
@@ -87,8 +87,14 @@
                     .catch(function () {})
                 : Promise.resolve(),
             ]).then(function () {
-              if (hadController && !window.sessionStorage.getItem('__sw_preview_reloaded')) {
-                window.sessionStorage.setItem('__sw_preview_reloaded', '1');
+              var reloaded = false;
+              try {
+                reloaded = Boolean(window.sessionStorage && window.sessionStorage.getItem('__sw_preview_reloaded'));
+              } catch (e) {}
+              if (hadController && !reloaded) {
+                try {
+                  if (window.sessionStorage) window.sessionStorage.setItem('__sw_preview_reloaded', '1');
+                } catch (e) {}
                 window.location.reload();
               }
             }).catch(function () {});

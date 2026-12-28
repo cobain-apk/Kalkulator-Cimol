@@ -18,7 +18,9 @@ import {
   RefreshCw,
   RotateCw,
   ScanLine,
+  ShieldCheck,
   Trash2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -65,15 +67,18 @@ import {
   rotateSalesOcrImage90,
   type NormalizedCropRect,
 } from '../utils/salesOcrCanvas';
+import {normalizeMenuItemDisplayName} from '../utils/PendukungOCRoffline';
 import {
-  runHighResOfflineReceiptOcr,
-  splitMultiReceiptStripsForOnline,
-} from '../utils/offlineReceiptOcr';
+  countTotalDetectedStrips,
+  formatStripSlotLabel,
+  formatTabletBannerSummary,
+  formatTabletSlotLabel,
+} from '../utils/Mapping';
 import {resetPhotoScanItemsForModeSwitch} from '../ocr/ocrContract';
-import {routeOcr} from '../ocr/ocrRouter';
 import type {HybridOcrSource} from '../ocr/ocrContract';
 import {getApiKeysPayload} from '../utils/apiKeys';
 import {copyTextReliable} from '../utils/clipboard';
+import {readTrimmedStorageString} from '../utils/Optimize';
 import {useModalBehavior} from '../hooks/useModalBehavior';
 import {
   executeProxyFetchWithTimeout,
@@ -719,7 +724,9 @@ export function SalesPhotoOcrPanel({
       }
     }
 
-    const offlinePromise = routeOcr(file, 'offline');
+    const offlinePromise = import('../ocr/ocrRouter').then(({routeOcr}) =>
+      routeOcr(file, 'offline'),
+    );
     activeOfflineWorkerPromiseRef.current = offlinePromise;
     void offlinePromise.finally(() => {
       if (activeOfflineWorkerPromiseRef.current === offlinePromise) {
@@ -1208,7 +1215,7 @@ export function SalesPhotoOcrPanel({
       return `${formatted} Tekan "Scan Ulang", "Potong Bagian Struk", atau "Coba OCR Lokal (Tesseract)". Data di layar tetap aman.`;
     };
 
-    const handleOnlineResponseForItems = (
+    const handleOnlineResponseForItems = async (
       groupItems: PhotoScanItem[],
       ocrRes: {
         rawText: string;
@@ -1219,7 +1226,11 @@ export function SalesPhotoOcrPanel({
       },
       blurByItemId: Map<string, OcrBlurCheckSummary | undefined>,
     ) => {
-      const cleanedRaw = ocrRes.rawText ? neatSalesOcrText(ocrRes.rawText) : '';
+      const cleanedRaw = ocrRes.rawText
+        ? ocrRes.engine === 'offline'
+          ? (await import('../utils/offlineReceiptOcr')).neatOfflineSalesOcrText(ocrRes.rawText)
+          : neatSalesOcrText(ocrRes.rawText)
+        : '';
       const diag = ocrRes.diagnostics;
 
       // Guard: Status gagal / 422 / truncated -> masuk Draft, JANGAN timpa header/rekap lama
@@ -1429,81 +1440,108 @@ export function SalesPhotoOcrPanel({
               'Data foto tidak ditemukan. Hapus foto ini lalu pilih ulang dari kamera/galeri.',
             );
           }
-          const prepared = await prepareSalesOcrImage(ocrDataUrl, {
-            fileName: item.fileName || 'receipt.jpg',
-            mimeType: ocrMime,
-            force: !isSalesOcrAlreadyPrepared(ocrDataUrl),
-          });
-          blurMap.set(item.id, prepared.blurAssessment ?? item.blurCheck);
-          const file = prepared.file;
-          if (!file || file.size === 0) {
-            throw new Error(
-              'Hasil pemrosesan foto kosong. Silakan foto ulang bagian struk.',
-            );
-          }
-
-          if (!useOfflineEngine) {
+          const cachedOriginalFile = originalFilesRef.current.get(item.id);
+          if (useOfflineEngine && cachedOriginalFile && item.blurCheck) {
+            blurMap.set(item.id, item.blurCheck);
             try {
-              const autoStripSource = originalFilesRef.current.get(item.id) ?? prepared.dataUrl;
-              const autoStrips = await splitMultiReceiptStripsForOnline(autoStripSource, {
-                fileName: item.fileName || 'receipt.jpg',
-              });
-              if (autoStrips && autoStrips.detectedStripCount >= 2) {
-                const onlineStripRes = await executeSalesOcrOnlineRequest(
-                  autoStrips.primaryStrips.map((s) => ({
-                    dataUrl: s.dataUrl,
-                    mimeType: s.mimeType,
-                    fileName: s.fileName,
-                  })),
-                  ONLINE_PER_ATTEMPT_TIMEOUT_MS,
-                  false,
-                  {
-                    preserveTallStrips: true,
-                    compactEntries: autoStrips.compactStrips.map((s) => ({
-                      dataUrl: s.dataUrl,
-                      mimeType: s.mimeType,
-                      fileName: s.fileName,
-                    })),
-                  },
-                );
-                ocrRes = {
-                  ...onlineStripRes,
-                  detectedStripCount: autoStrips.detectedStripCount,
-                  stripPreviews: undefined,
-                };
-              } else {
-                ocrRes = await executeSalesOcrOnlineRequest(
-                  [{dataUrl: prepared.dataUrl, mimeType: prepared.mimeType, fileName: item.fileName}],
-                  ONLINE_PER_ATTEMPT_TIMEOUT_MS,
-                  false,
-                  photosRef.current.length > 1 ? {isPartialBatch: true} : undefined,
-                );
-              }
-            } catch (onlineErr) {
-              if (onlineErr instanceof OnlineOcrAttemptError) {
-                failedDiagMap.set(item.id, onlineErr.diagnostics);
-                throw new OnlineOcrAttemptError(
-                  formatOnlineFailureMessage(onlineErr),
-                  onlineErr.diagnostics,
-                );
-              }
-              throw new Error(formatOnlineFailureMessage(onlineErr));
-            }
-          } else {
-            const highResFile = originalFilesRef.current.get(item.id) ?? file;
-            try {
+              const {runHighResOfflineReceiptOcr} = await import('../utils/offlineReceiptOcr');
               ocrRes = await runWithTimeout(
-                runHighResOfflineReceiptOcr(highResFile),
+                runHighResOfflineReceiptOcr(cachedOriginalFile),
                 OCR_PHOTO_TIMEOUT_MS,
                 'Waktu pemindaian offline habis (melebihi 65 detik).',
               );
             } catch {
-              ocrRes = await runGuardedOfflineOcr(file, OCR_PHOTO_TIMEOUT_MS);
+              const fallbackPrepared = await prepareSalesOcrImage(ocrDataUrl, {
+                fileName: item.fileName || 'receipt.jpg',
+                mimeType: ocrMime,
+                force: !isSalesOcrAlreadyPrepared(ocrDataUrl),
+              });
+              if (!fallbackPrepared.file || fallbackPrepared.file.size === 0) {
+                throw new Error(
+                  'Hasil pemrosesan foto kosong. Silakan foto ulang bagian struk.',
+                );
+              }
+              ocrRes = await runGuardedOfflineOcr(fallbackPrepared.file, OCR_PHOTO_TIMEOUT_MS);
+            }
+          } else {
+            const prepared = await prepareSalesOcrImage(ocrDataUrl, {
+              fileName: item.fileName || 'receipt.jpg',
+              mimeType: ocrMime,
+              force: !isSalesOcrAlreadyPrepared(ocrDataUrl),
+            });
+            blurMap.set(item.id, prepared.blurAssessment ?? item.blurCheck);
+            const file = prepared.file;
+            if (!file || file.size === 0) {
+              throw new Error(
+                'Hasil pemrosesan foto kosong. Silakan foto ulang bagian struk.',
+              );
+            }
+
+            if (!useOfflineEngine) {
+              try {
+                const autoStripSource = cachedOriginalFile ?? prepared.dataUrl;
+                const {splitMultiReceiptStripsForOnline} = await import('../utils/offlineReceiptOcr');
+                const autoStrips = await splitMultiReceiptStripsForOnline(autoStripSource, {
+                  fileName: item.fileName || 'receipt.jpg',
+                });
+                if (autoStrips && autoStrips.detectedStripCount >= 2) {
+                  const onlineStripRes = await executeSalesOcrOnlineRequest(
+                    autoStrips.primaryStrips.map((s) => ({
+                      dataUrl: s.dataUrl,
+                      mimeType: s.mimeType,
+                      fileName: s.fileName,
+                    })),
+                    ONLINE_PER_ATTEMPT_TIMEOUT_MS,
+                    false,
+                    {
+                      preserveTallStrips: true,
+                      compactEntries: autoStrips.compactStrips.map((s) => ({
+                        dataUrl: s.dataUrl,
+                        mimeType: s.mimeType,
+                        fileName: s.fileName,
+                      })),
+                    },
+                  );
+                  ocrRes = {
+                    ...onlineStripRes,
+                    detectedStripCount: autoStrips.detectedStripCount,
+                    stripPreviews: undefined,
+                  };
+                } else {
+                  ocrRes = await executeSalesOcrOnlineRequest(
+                    [{dataUrl: prepared.dataUrl, mimeType: prepared.mimeType, fileName: item.fileName}],
+                    ONLINE_PER_ATTEMPT_TIMEOUT_MS,
+                    false,
+                    photosRef.current.length > 1 ? {isPartialBatch: true} : undefined,
+                  );
+                }
+              } catch (onlineErr) {
+                if (onlineErr instanceof OnlineOcrAttemptError) {
+                  failedDiagMap.set(item.id, onlineErr.diagnostics);
+                  throw new OnlineOcrAttemptError(
+                    formatOnlineFailureMessage(onlineErr),
+                    onlineErr.diagnostics,
+                  );
+                }
+                throw new Error(formatOnlineFailureMessage(onlineErr));
+              }
+            } else {
+              const highResFile = cachedOriginalFile ?? file;
+              try {
+                const {runHighResOfflineReceiptOcr} = await import('../utils/offlineReceiptOcr');
+                ocrRes = await runWithTimeout(
+                  runHighResOfflineReceiptOcr(highResFile),
+                  OCR_PHOTO_TIMEOUT_MS,
+                  'Waktu pemindaian offline habis (melebihi 65 detik).',
+                );
+              } catch {
+                ocrRes = await runGuardedOfflineOcr(file, OCR_PHOTO_TIMEOUT_MS);
+              }
             }
           }
         }
 
-        handleOnlineResponseForItems([item], ocrRes, blurMap);
+        await handleOnlineResponseForItems([item], ocrRes, blurMap);
       } catch (err) {
         if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) {
           return;
@@ -1599,7 +1637,7 @@ export function SalesPhotoOcrPanel({
           throw new Error(formatOnlineFailureMessage(onlineErr));
         }
 
-        handleOnlineResponseForItems(groupItems, ocrRes, blurMap);
+        await handleOnlineResponseForItems(groupItems, ocrRes, blurMap);
       } catch (err) {
         if (scanEpochRef.current !== batchEpoch || !isMountedRef.current) {
           return;
@@ -1766,8 +1804,8 @@ export function SalesPhotoOcrPanel({
             setLastScanFailed(false);
             showSyncToast(
               targetItems.length > 1
-                ? `✓ ${targetItems.length} foto selesai dipindai (${usedOffline ? 'OCR Offline' : 'AI Online'}${stripLabel}) & disinkronkan`
-                : `✓ Foto selesai dipindai (${usedOffline ? 'OCR Offline' : 'AI Online'}${stripLabel}) & disinkronkan`,
+                ? `✓ ${targetItems.length} foto selesai dipindai (${usedOffline ? 'Full Offline' : 'AI Online'}${stripLabel}) & disinkronkan`
+                : `✓ Foto selesai dipindai (${usedOffline ? 'Full Offline' : 'AI Online'}${stripLabel}) & disinkronkan`,
             );
           } else {
             setSyncToast(null);
@@ -2281,15 +2319,8 @@ export function SalesPhotoOcrPanel({
     if (savedOutletName?.trim()) {
       return formatOutletDisplayLabel(savedOutletName.trim());
     }
-    try {
-      const stored = localStorage.getItem(SAVED_OUTLET_STORAGE_KEY);
-      if (stored?.trim()) {
-        return formatOutletDisplayLabel(stored.trim());
-      }
-      return '';
-    } catch {
-      return '';
-    }
+    const stored = readTrimmedStorageString(SAVED_OUTLET_STORAGE_KEY);
+    return stored ? formatOutletDisplayLabel(stored) : '';
   }, [receiptOutletLabel, savedOutletName]);
 
   const outletSourceKind: 'receipt' | 'manual' | 'empty' = receiptOutletLabel
@@ -2326,6 +2357,12 @@ export function SalesPhotoOcrPanel({
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">
             Foto struk atau PDF Z-Report untuk isi penjualan otomatis
           </p>
+          {ocrMode === 'offline' && (
+            <p className="pt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300 leading-snug">
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              <span>Full Offline · diproses langsung di perangkat tanpa internet &amp; tanpa mengirim foto ke server</span>
+            </p>
+          )}
         </div>
         {(photos.length > 0 || ocrText.trim()) && (
           <button
@@ -2520,7 +2557,7 @@ export function SalesPhotoOcrPanel({
                           : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
                       }`}
                     >
-                      {photo.ocrSource === 'offline' ? '📴 Offline' : '⚡ Online'}
+                      {photo.ocrSource === 'offline' ? 'Full Offline' : '⚡ Online'}
                     </span>
                   )}
                   {photo.status === 'error' && (
@@ -2885,16 +2922,26 @@ export function SalesPhotoOcrPanel({
             p.stripPreviews.length > 0,
         );
         if (photosWithStrips.length === 0) return null;
-        const totalDetectedStrips = photosWithStrips.reduce(
-          (sum, p) => sum + (p.detectedStripCount ?? p.stripPreviews?.length ?? 0),
-          0,
+        const totalDetectedStrips = countTotalDetectedStrips(photosWithStrips);
+        const bannerSummary = formatTabletBannerSummary(
+          ocrText,
+          totalDetectedStrips,
+          photosWithStrips,
         );
         return (
           <div className="rounded-xl bg-amber-50/60 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 overflow-hidden">
             <div className="px-3 py-2 flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-amber-900 dark:text-amber-200">
-                Terdeteksi {totalDetectedStrips} potongan kertas struk
-              </span>
+              <div className="min-w-0 flex flex-col">
+                <span className="text-xs font-semibold text-amber-900 dark:text-amber-200 inline-flex items-center gap-1.5 min-w-0">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{bannerSummary.title}</span>
+                </span>
+                {bannerSummary.sectionBadges.length > 0 && (
+                  <span className="text-[11px] text-amber-800/85 dark:text-amber-300/85 pl-5 truncate">
+                    Bagian terpetakan: {bannerSummary.sectionBadges.join(' · ')}
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setShowStripPreview((prev) => !prev)}
@@ -2902,7 +2949,13 @@ export function SalesPhotoOcrPanel({
                 className="h-8 px-3 rounded-lg bg-white dark:bg-slate-900 hover:bg-amber-100 dark:hover:bg-amber-950/70 border border-amber-200 dark:border-amber-800 text-xs font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Eye className="w-3.5 h-3.5" />
-                <span>{showStripPreview ? 'Tutup Preview' : 'Preview Potongan'}</span>
+                <span>
+                  {showStripPreview
+                    ? 'Tutup Preview'
+                    : bannerSummary.isTablet
+                      ? 'Preview Layar'
+                      : 'Preview Potongan'}
+                </span>
               </button>
             </div>
             {showStripPreview && (
@@ -2911,7 +2964,9 @@ export function SalesPhotoOcrPanel({
                   <div key={p.id} className="space-y-1">
                     {photosWithStrips.length > 1 && (
                       <p className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">
-                        Foto {photoIdx + 1} ({p.stripPreviews?.length ?? 0} potongan):
+                        {bannerSummary.isTablet
+                          ? `Foto Tablet ${photoIdx + 1} (utuh):`
+                          : `Foto ${photoIdx + 1} (${p.stripPreviews?.length ?? 0} potongan):`}
                       </p>
                     )}
                     <div className="grid grid-cols-3 gap-2">
@@ -2922,11 +2977,22 @@ export function SalesPhotoOcrPanel({
                         >
                           <img
                             src={previewUrl}
-                            alt={`Potongan struk ${stripIdx + 1}`}
+                            alt={
+                              bannerSummary.isTablet
+                                ? `Layar tablet POS ${photoIdx + 1}`
+                                : `Potongan struk ${stripIdx + 1}`
+                            }
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-24 object-contain bg-slate-100 dark:bg-slate-800"
                           />
                           <span className="px-1.5 py-0.5 text-[10px] font-semibold text-center text-slate-700 dark:text-slate-200 border-t border-slate-100 dark:border-slate-800">
-                            Potongan {stripIdx + 1}
+                            {bannerSummary.isTablet
+                              ? formatTabletSlotLabel(photoIdx, photosWithStrips.length)
+                              : formatStripSlotLabel(
+                                  stripIdx,
+                                  p.stripPreviews?.length ?? p.detectedStripCount ?? 0,
+                                )}
                           </span>
                         </div>
                       ))}
@@ -3032,7 +3098,7 @@ export function SalesPhotoOcrPanel({
                           : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
                       }`}
                     >
-                      {activeSource === 'offline' ? '📴 Offline OCR' : '⚡ AI Online'}
+                      {activeSource === 'offline' ? 'Full Offline' : '⚡ AI Online'}
                     </span>
                   );
                 })()}
@@ -3330,20 +3396,27 @@ export function SalesPhotoOcrPanel({
                     type="button"
                     onClick={() => setIsItemImpactsOpen((prev) => !prev)}
                     aria-expanded={isItemImpactsOpen}
-                    className="w-full px-3 py-2.5 sm:py-2 flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-slate-100/70 dark:hover:bg-slate-800 transition-colors"
+                    className="w-full px-3 py-2.5 sm:py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 text-left text-xs cursor-pointer hover:bg-slate-100/70 dark:hover:bg-slate-800 transition-colors"
                   >
-                    <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
-                      Item yang Ditambahkan ke Penjualan ({activeImpacts.length} item)
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center justify-between gap-2 w-full sm:w-auto sm:min-w-0">
+                      <span className="font-semibold text-slate-800 dark:text-slate-100 leading-snug">
+                        Item yang Ditambahkan ke Penjualan ({activeImpacts.length} item)
+                      </span>
+                      {isItemImpactsOpen ? (
+                        <ChevronUp className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 sm:hidden" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 sm:hidden" />
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
                       {hasReceiptTotal ? (
                         qtyDiff === 0 ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold font-mono-num">
-                            <Check className="w-3 h-3" />
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold font-mono-num whitespace-nowrap">
+                            <Check className="w-3 h-3 shrink-0" />
                             <span>Qty Cocok ({syncedSubItemsQty})</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 text-[10px] font-bold font-mono-num">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 text-[10px] font-bold font-mono-num whitespace-nowrap">
                             <span>
                               Selisih {qtyDiff > 0 ? `+${qtyDiff}` : qtyDiff} ({syncedSubItemsQty} vs{' '}
                               {syncedReceiptTotal})
@@ -3351,26 +3424,26 @@ export function SalesPhotoOcrPanel({
                           </span>
                         )
                       ) : (
-                        <span className="text-[11px] font-mono-num text-slate-600 dark:text-slate-300 font-semibold">
+                        <span className="text-[11px] font-mono-num text-slate-600 dark:text-slate-300 font-semibold whitespace-nowrap">
                           {syncedSubItemsQty} porsi
                         </span>
                       )}
                       {itemSalesReceipt > 0 &&
                         (effectiveCheckOmset === itemSalesReceipt ? (
-                          <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold font-mono-num">
-                            <Check className="w-3 h-3" />
+                          <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold font-mono-num whitespace-nowrap">
+                            <Check className="w-3 h-3 shrink-0" />
                             <span>{formatRupiah(itemSalesReceipt)}</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 text-[10px] font-bold font-mono-num">
-                            <AlertTriangle className="w-3 h-3" />
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 text-[10px] font-bold font-mono-num whitespace-nowrap">
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
                             <span>Δ {formatRupiah(itemSubtotalDiff)}</span>
                           </span>
                         ))}
                       {isItemImpactsOpen ? (
-                        <ChevronUp className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                        <ChevronUp className="hidden sm:inline-block w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
                       ) : (
-                        <ChevronDown className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                        <ChevronDown className="hidden sm:inline-block w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
                       )}
                     </div>
                   </button>
@@ -3380,12 +3453,16 @@ export function SalesPhotoOcrPanel({
                       {activeImpacts.map((item, idx) => (
                         <div
                           key={`${item.name}-${idx}`}
-                          className="py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                          className="py-1.5 flex flex-wrap sm:flex-nowrap items-start sm:items-baseline justify-between gap-x-2 gap-y-0.5 text-[11px]"
                         >
-                          <span className="font-medium text-slate-800 dark:text-slate-200 truncate min-w-0">
-                            {item.name} ×{item.qty}
+                          <span className="font-medium text-slate-800 dark:text-slate-200 min-w-0 break-words leading-snug">
+                            {normalizeMenuItemDisplayName(
+                              item.name,
+                              item.price ?? (item.lineTotal && item.qty > 0 ? item.lineTotal / item.qty : undefined),
+                            )}{' '}
+                            ×{item.qty}
                           </span>
-                          <span className="font-mono-num font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                          <span className="font-mono-num font-semibold text-emerald-700 dark:text-emerald-400 shrink-0 text-right ml-auto">
                             → {item.impactsText}
                           </span>
                         </div>

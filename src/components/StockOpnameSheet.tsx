@@ -9,10 +9,21 @@ import {
   calcRowSeharusnya,
   calcRowSelisih,
   ensurePermanent12SoRows,
+  getSoDraftStorageKey,
   syncRecordWithSoData,
   toLocalIsoDate,
 } from '../constants/stockOpname';
+export {getSoDraftStorageKey};
 import {useModalBehavior} from '../hooks/useModalBehavior';
+import {
+  dataUrlToFileSafe,
+  triggerSafeBlobOrDataUrlDownload,
+} from '../utils/Canvas/canvasEncoding';
+import {
+  getDeviceResourceProfile,
+  readStorageJson,
+  writeSoDraft,
+} from '../utils/Optimize';
 import type {CalculationRecord, StockOpnameRow} from '../types/cimol';
 
 interface StockOpnameSheetProps {
@@ -71,22 +82,6 @@ function pickNonEmptyField(...candidates: Array<string | undefined>): string {
   return '';
 }
 
-function dataUrlToJpegFile(dataUrl: string, filename: string): File {
-  const commaIdx = dataUrl.indexOf(',');
-  const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const blob = new Blob([bytes], {type: 'image/jpeg'});
-  return new File([blob], filename, {type: 'image/jpeg'});
-}
-
-export function getSoDraftStorageKey(recordId: string): string {
-  return `hitung_cimol_so_draft_${recordId}`;
-}
-
 function loadSoDraft(record: CalculationRecord): {
   outletName: string;
   soDate: string;
@@ -94,44 +89,39 @@ function loadSoDraft(record: CalculationRecord): {
   rows: StockOpnameRow[];
   cleared: boolean;
 } {
-  try {
-    const raw = localStorage.getItem(getSoDraftStorageKey(record.id));
-    if (raw) {
-      const parsed = JSON.parse(raw) as SoDraftStorage;
-      const isCleared = Boolean(parsed.cleared);
-      const draftOutletRaw =
-        typeof parsed.outletName === 'string' ? parsed.outletName : '';
-      const draftOutlet =
-        !record.outletName && isLegacySeededOutletOrPetugas(draftOutletRaw)
-          ? ''
-          : draftOutletRaw;
-      const draftPetugasRaw =
-        typeof parsed.petugasSo === 'string' ? parsed.petugasSo : '';
-      const draftPetugas = isLegacySeededOutletOrPetugas(draftPetugasRaw)
+  const parsed = readStorageJson<SoDraftStorage | null>(getSoDraftStorageKey(record.id), null);
+  if (parsed && typeof parsed === 'object') {
+    const isCleared = Boolean(parsed.cleared);
+    const draftOutletRaw =
+      typeof parsed.outletName === 'string' ? parsed.outletName : '';
+    const draftOutlet =
+      !record.outletName && isLegacySeededOutletOrPetugas(draftOutletRaw)
         ? ''
-        : draftPetugasRaw;
+        : draftOutletRaw;
+    const draftPetugasRaw =
+      typeof parsed.petugasSo === 'string' ? parsed.petugasSo : '';
+    const draftPetugas = isLegacySeededOutletOrPetugas(draftPetugasRaw)
+      ? ''
+      : draftPetugasRaw;
 
-      return {
-        outletName: isCleared
-          ? ''
-          : formatSoBranchName(pickNonEmptyField(draftOutlet, record.outletName)),
-        soDate:
-          record.soDate ||
-          (typeof parsed.soDate === 'string' && parsed.soDate ? parsed.soDate : '') ||
-          toLocalIsoDate(record.createdAt),
-        petugasSo: isCleared
-          ? ''
-          : pickNonEmptyField(draftPetugas, record.petugasSo),
-        rows: ensurePermanent12SoRows(
-          Array.isArray(parsed.rows) ? parsed.rows : record.soRows,
-          record,
-          {emptyNumbers: isCleared},
-        ),
-        cleared: isCleared,
-      };
-    }
-  } catch {
-    // Ignore malformed draft
+    return {
+      outletName: isCleared
+        ? ''
+        : formatSoBranchName(pickNonEmptyField(draftOutlet, record.outletName)),
+      soDate:
+        record.soDate ||
+        (typeof parsed.soDate === 'string' && parsed.soDate ? parsed.soDate : '') ||
+        toLocalIsoDate(record.createdAt),
+      petugasSo: isCleared
+        ? ''
+        : pickNonEmptyField(draftPetugas, record.petugasSo),
+      rows: ensurePermanent12SoRows(
+        Array.isArray(parsed.rows) ? parsed.rows : record.soRows,
+        record,
+        {emptyNumbers: isCleared},
+      ),
+      cleared: isCleared,
+    };
   }
 
   return {
@@ -326,20 +316,16 @@ export function StockOpnameSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [record.id, record.soDate, record.outletName, record.petugasSo]);
 
-  // Persist active Stock Opname inputs & 12 permanent rows to localStorage on every change
+  // Persist active Stock Opname inputs & 12 permanent rows safely with quota recovery
   useEffect(() => {
-    try {
-      const payload: SoDraftStorage = {
-        outletName,
-        soDate,
-        petugasSo,
-        rows,
-        cleared: isDraftCleared,
-      };
-      localStorage.setItem(getSoDraftStorageKey(record.id), JSON.stringify(payload));
-    } catch {
-      // Ignore storage quota errors
-    }
+    const payload: SoDraftStorage = {
+      outletName,
+      soDate,
+      petugasSo,
+      rows,
+      cleared: isDraftCleared,
+    };
+    writeSoDraft(record.id, payload);
   }, [record.id, outletName, soDate, petugasSo, rows, isDraftCleared]);
 
   const commitUpdate = (
@@ -468,16 +454,7 @@ export function StockOpnameSheet({
       const targetWidth = DESKTOP_LAYOUT_WIDTH;
       const targetHeight = targetElement.scrollHeight || targetElement.clientHeight;
 
-      const nav =
-        typeof navigator !== 'undefined'
-          ? (navigator as Navigator & {deviceMemory?: number; hardwareConcurrency?: number})
-          : undefined;
-      const isLowMemoryMobile =
-        (typeof nav?.deviceMemory === 'number' && nav.deviceMemory <= 3) ||
-        (typeof window !== 'undefined' &&
-          window.innerWidth <= 480 &&
-          typeof nav?.hardwareConcurrency === 'number' &&
-          nav.hardwareConcurrency <= 4);
+      const isLowMemoryMobile = getDeviceResourceProfile().isLowRam;
       const adaptivePixelRatio = isLowMemoryMobile ? 1.5 : 2;
 
       const htmlToImage = await ensureHtmlToImage();
@@ -521,12 +498,7 @@ export function StockOpnameSheet({
         .replace(/[^0-9A-Za-z_-]/g, '-');
       const filename = `SO_${safeOutlet}_${safeDate}.jpg`;
 
-      const link = document.createElement('a');
-      link.href = dataUrl;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      triggerSafeBlobOrDataUrlDownload(dataUrl, filename);
       showTimedMessage('Gambar Stock Opname berhasil diunduh.', 3000);
     } catch (err) {
       showTimedMessage(
@@ -552,7 +524,7 @@ export function StockOpnameSheet({
         .trim()
         .replace(/[^0-9A-Za-z_-]/g, '-');
       const filename = `SO_${safeOutlet}_${safeDate}.jpg`;
-      const jpgFile = dataUrlToJpegFile(dataUrl, filename);
+      const jpgFile = dataUrlToFileSafe(dataUrl, filename, 'image/jpeg');
 
       let shared = false;
       if (
@@ -572,12 +544,7 @@ export function StockOpnameSheet({
       }
 
       if (!shared) {
-        const link = document.createElement('a');
-        link.href = dataUrl;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        triggerSafeBlobOrDataUrlDownload(dataUrl, filename);
         showTimedMessage('Browser/Perangkat tidak mendukung direct share file. Gambar berhasil diunduh.', 3500);
       }
     } catch (err) {
@@ -655,17 +622,10 @@ export function StockOpnameSheet({
     const blob = new Blob(['\uFEFF' + csvLines], {
       type: 'text/csv;charset=utf-8;',
     });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
     const safeOutlet = (outletName || soDate || 'outlet')
       .trim()
       .replace(/\s+/g, '_');
-    link.href = url;
-    link.download = `Stock_Opname_${safeOutlet}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    triggerSafeBlobOrDataUrlDownload(blob, `Stock_Opname_${safeOutlet}.csv`);
   };
 
   return (

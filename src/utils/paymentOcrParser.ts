@@ -472,7 +472,9 @@ function extractGoFoodAmount(rawText: string): number {
   if (lines.length === 0) return 0;
 
   const isBulanIni = (line: string): boolean =>
-    /\bbu[il1]an\s*[il1]n[il1]\b|this\s*month/i.test(line);
+    /\b[b8]u[il1|][a@]n\s*[il1ı!][nm][il1ı!]?\b|\bbu[il1]an\s*[il1]n[il1]\b|this\s*month/i.test(
+      line,
+    );
   const isSummaryHeader = (line: string): boolean =>
     /\b(?:total\s*(?:penjualan|pendapatan|omset|sales)|penjualan\s*hari\s*ini|hari\s*ini|today['’`]?s?\s*sales|net\s*sales|gross\s*sales|pendapatan\s*bersih)\b/i.test(
       line,

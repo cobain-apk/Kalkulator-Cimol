@@ -46,9 +46,9 @@ import {
   enforceImportedSoPayloadMath,
   type ImportedSoImagePayload,
 } from '../constants/stockOpname';
-import {scanStockOpnameImageOffline} from '../utils/stockOpnameOfflineOcr';
 import {prepareSalesOcrImage} from '../utils/salesOcrCanvas';
 import {copyTextReliable} from '../utils/clipboard';
+import {ObjectUrlPool} from '../utils/Optimize';
 import {useModalBehavior} from '../hooks/useModalBehavior';
 import type {
   ActiveSessionBackupData,
@@ -119,14 +119,16 @@ export function HistoryView({
   const [selectedSoImage, setSelectedSoImage] = useState<File | null>(null);
   const [soImagePreviewUrl, setSoImagePreviewUrl] = useState<string | null>(null);
   const [soImagePreviewName, setSoImagePreviewName] = useState('');
+  const previewUrlPoolRef = useRef<ObjectUrlPool | null>(null);
+  if (previewUrlPoolRef.current === null) {
+    previewUrlPoolRef.current = new ObjectUrlPool();
+  }
   const isImportBusy = isImportingSoImage || isPreparingSoImage || isRestoringData;
 
   const clearSoImagePreview = useCallback(() => {
     setSelectedSoImage(null);
-    setSoImagePreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
+    previewUrlPoolRef.current?.revoke('so-preview');
+    setSoImagePreviewUrl(null);
     setSoImagePreviewName('');
   }, []);
 
@@ -167,11 +169,9 @@ export function HistoryView({
 
   useEffect(() => {
     return () => {
-      if (soImagePreviewUrl) {
-        URL.revokeObjectURL(soImagePreviewUrl);
-      }
+      previewUrlPoolRef.current?.revokeAll();
     };
-  }, [soImagePreviewUrl]);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -238,11 +238,8 @@ export function HistoryView({
         mimeType: file.type || 'image/jpeg',
       });
       setSelectedSoImage(file);
-      const previewUrl = URL.createObjectURL(prepared.blob);
-      setSoImagePreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return previewUrl;
-      });
+      const previewUrl = previewUrlPoolRef.current?.replace('so-preview', prepared.blob) ?? '';
+      setSoImagePreviewUrl(previewUrl || null);
       setSoImagePreviewName(file.name || 'Gambar Stock Opname');
     } catch (err) {
       setImportError(
@@ -293,6 +290,7 @@ export function HistoryView({
       importActionLockRef.current = true;
       setIsImportingSoImage(true);
       try {
+        const {scanStockOpnameImageOffline} = await import('../utils/stockOpnameOfflineOcr');
         const offlinePayload = await scanStockOpnameImageOffline(selectedSoImage);
         const validatedPayload = enforceImportedSoPayloadMath(offlinePayload);
         finalizeSoImportPayload(validatedPayload);

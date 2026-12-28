@@ -63,19 +63,67 @@ const buildCfg_ = (model, disableThinking, isFast) => {
   return cfg;
 };
 
+// <SYNC_NORMALIZER_RULES_START> — disinkronkan dengan src/utils/Normalizer/appsScriptTypoRules.ts
 function fixTypos_(text) {
   let out = String(text || '')
     .replace(/\r\n/g, '\n')
     .replace(/\bDouble\s+N\s*\n+\s*geju\b/gi, 'Double Ngeju')
     .replace(/\bNgeju\s+Ay\s*\n+\s*am\b/gi, 'Ngeju Ayam')
     .replace(/\bNgeju\s+Be\s*\n+\s*ef\b/gi, 'Ngeju Beef')
-    .replace(/\bCIMOL\s+MO77A\s+PORSJ\s+KECII\b/gi, 'CIMOL MOZZA PORSI KECIL')
-    .replace(/\bCIMOL\s+MOZARELLA\b/gi, 'CIMOL MOZZARELLA')
+    .replace(/\b(?:naeju|neu)\s+(?:ayam|avan)\b/gi, 'Ngeju Ayam')
+    .replace(/\b(ngeju\s+ayam)\s+shall\b/gi, '$1 SMALL')
     .replace(/\bMIX\s+BOJO\s*\n+\s*T\s+(BEEF|MOZZA)\b/gi, 'MIX BOJOT $1')
     .replace(/\bMIX\s+MOZZ\s*\n+\s*A\s+AYAM\b/gi, 'MIX MOZZA AYAM')
     .replace(/\b(CIMOL\s+AY|CIMOL\s+BE|CIMOL\s+BO|CIMOL\s+MO)\s*\n+\s*(AM|EF|JOT|ZZA)\b/gi, (_, a, b) =>
       `${a}${b}`.replace(/\s+/g, ' ')
-    );
+    )
+    .replace(/\b(?:ctm[o0]l|cin[o0]l|cih[o0]l|cim[a4]l|c1m[o0]l|cl[o0]l|cim[l\]]|cm[o0]l)\b/gi, 'CIMOL')
+    .replace(/\bCIMOL\s+MO77A\s+PORSJ\s+KECII\b/gi, 'CIMOL MOZZA PORSI KECIL')
+    .replace(/\bMO77A\b|\bm[o0][z27]{2}a?\b/gi, 'MOZZA')
+    .replace(/\bPORS[IJ1!]\b/gi, 'PORSI')
+    .replace(/\bKEC[IJ1!]{2}\b/gi, 'KECIL')
+    .replace(/\b(?:be5ar|8esar|bes4r)\b/gi, 'BESAR')
+    .replace(/\b0jot\b/gi, 'BOJOT')
+    .replace(/\bCIMOL\s+MOZARELLA\b/gi, 'CIMOL MOZZARELLA')
+    .replace(/\bmix\s+bojot\s+mozza\s+t\s+(?=\d)/gi, 'MIX BOJOT MOZZA ')
+    .replace(/\bmix\s+hv\s+a\s+ay\b/gi, 'MIX MOZZA AYAM')
+    .replace(/\bkuah\s+kej(?=\s|$)/gi, 'KUAH KEJU')
+    .replace(/\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l|cimo\]|cin[o0\]]?)\s+fr[o0]z[e3]n\b/gi, 'Category: Cimol Frozen')
+    .replace(/\bcim[o0]l\s+fr[o0]z[e3]n\b/gi, 'Cimol Frozen')
+    .replace(/pratinjau\s+sett[i1l]e[mn]ent(?:[BF]E)?/gi, 'Pratinjau Settlement')
+    .replace(/konf[i1l]rmas[i1l]\s+(?:sett\w*|sewt\w*)/gi, 'Konfirmasi Settlement')
+    .replace(/\bsettlesent\b/gi, 'Settlement')
+    .replace(/\b(?:gr|or|0r|qr)[\s_./-]*b[\s_./-]*ca\b/gi, 'QR BCA')
+    .replace(/\btik\s*tok\s*(?:go|60|g0)\b|\btiktok\s*(?:60|g0)\b/gi, 'TIKTOK GO')
+    .replace(/\b(?:gummary|sumnary|sunnmary|sunnare|s[uv][mn]{2,4}[ae]r[ye]?)\s*sales\b/gi, 'SUMMARY SALES')
+    .replace(/\b(?:nethod|hethod|nethdd|hethd|methd|heh|[nm]eth[do]{2})\s*o[fe]\s*payment\b|\bheth\w*\s+yment\b/gi, 'METHOD OF PAYMENT')
+    .replace(/j[ef]n[ti1l]s[\s_-]+pemesanan/gi, 'JENIS PEMESANAN')
+    .replace(/\b(?:gw[o0]ss|gr[o0]ss|goss)\s*(?:s[ae3]l[e3]s[a-z]{0,2}|ses|shles|shes|wes|s[mn][gq][s5]|sags)\b/gi, 'GROSS SALES')
+    .replace(/\b(?:[1il|]?tem|iten|iteh)\s*sales\b/gi, 'ITEM SALES')
+    .replace(/\bdiscount\s*b(?:[il1]{1,3}|ry)\b,?/gi, 'DISCOUNT BILL')
+    .replace(/\btota[l1\]\)!]?\s+qty\s+[i1l]?te[mnrs]\b/gi, 'Total Qty Item')
+    .replace(/\btota[l1\]\)!]?\s+qty\b/gi, 'Total Qty')
+    .replace(/\b(?:selis[i1l][nh]|selisth|sel1sih|selish|salish|sel1eth)\s+(?:u?ang|lang)\b/gi, 'Selisih Uang')
+    .replace(/\b(?:jumlah|juslah|junlah|yuma)\s+(?:u?ang|lang)\b/gi, 'Jumlah Uang')
+    .replace(/\b(?:tota[l1\]\)!]\s+(?:[o0][mn][sz]s?[e3s]{1,2}[t!]|met|set)|otal\s+set)\b/gi, 'Total Omset')
+    .replace(/\btota[l1\]\)!]\s+settlement\s+c(?:ash|oon|ozi)\b/gi, 'Total Settlement Cash')
+    .replace(/\breport\s*no\s*[:;]/gi, 'ReportNo :')
+    .replace(/\b(?:take\s*away|takeaway)\b/gi, 'TAKE AWAY')
+    .replace(/\b(?:bunby|bumby|bunbu|bumbv|bumb0|burnbu|burbu|buby|bunbo|gumbu|bumpu)\b/gi, 'Bumbu')
+    .replace(/\btop+ing\b/gi, 'Topping')
+    .replace(/\bt[i1l]?d[a4]?k\s+p[a4]?k[a4]?[i1l!]?(?=\s|$|\d)/gi, 'Tidak Pakai')
+    .replace(/\b[a4][s5][i1l]n\s+[pf]e[dg][a4]?[s5g9]?\b/gi, 'Asin Pedas')
+    .replace(/\b(?:[eg]xtr[ae]|ekstra)\s+[pf]e[dg][a4]?[s5g9]?\b/gi, 'Extra Pedas')
+    .replace(/\b(?:t?[a4][yv][a4]?[mnr]|[a4][yv][a4])\s+[b8][a4][wv][a4][mn]?[gq9]\b/gi, 'Ayam Bawang')
+    .replace(/\b(?:[b8][a4]l[a4]d[o0qgda]|b[a4]l[a4]ao)\b/gi, 'Balado')
+    .replace(/\b(?:[b8e][a4e]rb[e3]?q[uv]?e?|b[a4]rbe[qg][uv]?e?|b[a4]rb[e3]?[ck]u|b[a4]rbece|b[a4]rbque)\b/gi, 'Barbeque')
+    .replace(/\b(?:j[a4]?g[uvo]n[gq]?|j[a4]gun|jong)\s+(?:[b8r][a4][kx][a4]?r?|[b8]kr)\b/gi, 'Jagung Bakar')
+    .replace(/\b(?:[do][a4][uv][nm]|daum)\s+j[e3a]?r[uv][kx1l]?\b/gi, 'Daun Jeruk')
+    .replace(/\b[b8][a4](?:[wv]|vv)[a4]?n[gq]\s+(?:put\s*[i1l]?h?|pth|fo)\s+g[o0]r[e3]?n?[gq9]?\b/gi, 'Bawang Putih Goreng')
+    .replace(/\b[b8][a4](?:[wv]|vv)[a4]?n[gq]\s+put[i1l]h\s+grg\b/gi, 'Bawang Putih Goreng')
+    .replace(/\b[b8][a4](?:[wv]|vv)[a4]?n[gq]\s+put\s+[i1l]?h?\b/gi, 'Bawang Putih')
+    .replace(/\bl[ae]vel\s*pedas\b/gi, 'Level Pedas')
+    .replace(/\b(?:co-)?ll?v\.?\s*(\d)\b/gi, 'Lv $1');
 
   return out
     .split('\n')
@@ -87,6 +135,7 @@ function fixTypos_(text) {
     .filter(Boolean)
     .join('\n');
 }
+// <SYNC_NORMALIZER_RULES_END>
 
 function parseSalvage_(text) {
   const c = String(text || '').trim().replace(/^```json\s*|\s*```$/gi, '').trim();

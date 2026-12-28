@@ -1,0 +1,170 @@
+/**
+ * Modul Mapping: Klasifikasi Peran & Perakitan Bagian Multi-Potongan Struk
+ * Mengidentifikasi peran tiap potongan kertas (Menu & Item, Bumbu & Modifier, Summary Sales)
+ * lalu merakitnya kembali ke urutan struk standar secara akurat dan 100% offline.
+ */
+
+export type StripSectionRole = 'items' | 'modifier' | 'summary';
+
+export interface MappedStripSegment {
+  index: number;
+  section: StripSectionRole;
+  text: string;
+  conf: number;
+  altTexts?: string[];
+}
+
+export interface AssembledStripSectionsResult {
+  assembledText: string;
+  averageConfidence: number;
+  roleCounts: Record<StripSectionRole, number>;
+}
+
+const MODIFIER_STRIP_RX =
+  /\b(?:bumbu\s*pors|level\s*pedas|top(?:p)?ing\s*untuk|daun\s*jeruk|bawang\s*putih|asin\s*pedas|jagung\s*bakar|barbeque)\b/i;
+
+const SUMMARY_STRIP_RX =
+  /\b(?:summary\s*sales|item\s*sales|g[rw][o0]ss\s*(?:sales|ses|shles)|discount\s*b[il1]{1,2}|[mh]ethod\s*of\s*payment|(?:qr|or|0r|gr)\s*bca|tiktok\s*(?:go|60)|void\s*bill|tota[l1\)]\s*oms[e3s][t!]|total\s*settlement|ju[mn]lah\s*(?:uang|lang)|selis[it1]h\s*(?:uang|lang))\b/i;
+
+const ITEMS_STRIP_RX =
+  /\b(?:shift\s*report|category\s*:|cim[o0]l|report\s*no|sales\s*receipt)\b/i;
+
+/**
+ * Menentukan peran bagian teks dari satu potongan struk (`items`, `modifier`, atau `summary`),
+ * dengan fallback posisi baku bila foto terdeteksi tepat 3 potongan (kiri -> tengah -> kanan).
+ */
+export function classifyStripSection(
+  text: string,
+  idx: number,
+  total: number,
+): StripSectionRole {
+  if (MODIFIER_STRIP_RX.test(text)) {
+    return 'modifier';
+  }
+  if (SUMMARY_STRIP_RX.test(text)) {
+    return 'summary';
+  }
+  if (ITEMS_STRIP_RX.test(text)) {
+    return 'items';
+  }
+  if (total === 3) {
+    return idx === 0 ? 'items' : idx === 1 ? 'modifier' : 'summary';
+  }
+  return 'items';
+}
+
+/**
+ * Mengembalikan label bahasa Indonesia yang ringkas dan ramah UI untuk peran potongan struk.
+ */
+export function getStripRoleLabel(role: StripSectionRole): string {
+  switch (role) {
+    case 'items':
+      return 'Menu & Item';
+    case 'modifier':
+      return 'Bumbu & Modifier';
+    case 'summary':
+      return 'Ringkasan & Bayar';
+  }
+}
+
+const MODIFIER_LINE_RX =
+  /^(?:[-—*•]\s*)?(?:[A-Za-z]|bumbu|top(?:p)?ing|level|daun|bawang|asin|jagung|barbeque|tidak\s*pakai|menu\s*[12]\s*:|lv\s*\d)\b/i;
+
+const SUMMARY_LINE_RX =
+  /^(?:(?:---?\s*)?summary\s*sales(?:---?)?|item\s*sales|g[rw][o0]ss\s*sales|discount\s*b[il1]{1,2}|method\s*of\s*payment|jenis\s*pemesanan|qr\s*bca|tiktok\s*(?:go|60)|gofood|dine\s*in|take\s*away|cash\b|total\s*settlement|jumlah\s*uang|selisih\s*uang|total\s*omset|total\s*qty)/i;
+
+const ITEMS_HEADER_OR_MENU_RX =
+  /^(?:shift\s*report|sales\s*receipt|report\s*no|operator|kasir|first\s*login|total\s*customer|category\s*:|cimol\b|mix\b|ngeju\b|double\b|air\s*mineral|bundling|paket\b)/i;
+
+const HAS_MENU_PRICE_PATTERN =
+  /\b\d{1,3}(?:\.\d{3})+\s+\d{1,3}\s+\d{1,3}(?:\.\d{3})+\b/;
+
+/**
+ * Mengklasifikasikan satu baris teks ke seksi kanonikal yang tepat:
+ * `items` (sebelum modifier), `modifier` (bumbu/level), atau `summary` (penjualan & pembayaran).
+ */
+export function classifyCanonicalLineRole(
+  line: string,
+  contextRole: StripSectionRole = 'items',
+): StripSectionRole {
+  const trimmed = line.trim();
+  if (!trimmed) return contextRole;
+
+  if (SUMMARY_LINE_RX.test(trimmed)) {
+    return 'summary';
+  }
+  if (MODIFIER_LINE_RX.test(trimmed)) {
+    return 'modifier';
+  }
+  if (ITEMS_HEADER_OR_MENU_RX.test(trimmed) || HAS_MENU_PRICE_PATTERN.test(trimmed)) {
+    return 'items';
+  }
+  return contextRole;
+}
+
+/**
+ * Merakit hasil teks dari seluruh potongan terdeteksi ke urutan struk standar:
+ * `items` -> `---MODIFIER---` -> `---SUMMARY SALES---`, dengan pemisahan seksi per baris
+ * agar item menu di potongan tengah tidak tertelan ke dalam bagian modifier atau summary.
+ */
+export function assembleMappedStripSections(
+  segments: readonly Pick<MappedStripSegment, 'section' | 'text' | 'conf'>[],
+): AssembledStripSectionsResult {
+  const orderedParts: string[] = [];
+  const itemsPart: string[] = [];
+  const modifierPart: string[] = [];
+  const summaryPart: string[] = [];
+  const roleCounts: Record<StripSectionRole, number> = {
+    items: 0,
+    modifier: 0,
+    summary: 0,
+  };
+
+  let confSum = 0;
+  for (let sIdx = 0; sIdx < segments.length; sIdx++) {
+    const seg = segments[sIdx];
+    confSum += Number.isFinite(seg.conf) ? seg.conf : 0;
+    roleCounts[seg.section] += 1;
+    const rawText = (seg.text ?? '').trim();
+    if (!rawText) continue;
+
+    let activeRole = seg.section;
+    const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    for (const ln of lines) {
+      if (/^---?\s*modifier\s*---?$/i.test(ln)) {
+        activeRole = 'modifier';
+        continue;
+      }
+      if (/^---?\s*summary\s*sales\s*---?$/i.test(ln)) {
+        activeRole = 'summary';
+        continue;
+      }
+
+      const role = classifyCanonicalLineRole(ln, activeRole);
+      if (role === 'items') {
+        itemsPart.push(ln);
+      } else if (role === 'modifier') {
+        modifierPart.push(ln);
+      } else {
+        summaryPart.push(ln);
+      }
+    }
+  }
+
+  if (itemsPart.length > 0) orderedParts.push(itemsPart.join('\n'));
+  if (modifierPart.length > 0) {
+    orderedParts.push(`\n---MODIFIER---\n${modifierPart.join('\n')}`);
+  }
+  if (summaryPart.length > 0) {
+    orderedParts.push(`\n---SUMMARY SALES---\n${summaryPart.join('\n')}`);
+  }
+
+  const averageConfidence =
+    segments.length > 0 ? Math.round(confSum / segments.length) : 0;
+
+  return {
+    assembledText: orderedParts.join('\n').trim(),
+    averageConfidence,
+    roleCounts,
+  };
+}

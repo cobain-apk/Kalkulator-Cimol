@@ -1,6 +1,11 @@
-import {PSM} from 'tesseract.js';
 import type Tesseract from 'tesseract.js';
 import type {OcrResult, PaymentOcrChannel} from '../ocr/ocrContract';
+import {
+  estimateCanvasBrightness,
+  invertCanvasPixels,
+  normalizeDarkCanvasIfNeeded,
+} from './Canvas/canvasEnhancement';
+import {clearAndReleaseCanvas} from './Canvas/canvasLifecycle';
 import {
   extractPaymentAmountFromOfflineOcrText,
   extractTikTokRedemptionSalesOnly,
@@ -8,8 +13,10 @@ import {
 } from './paymentOcrParser';
 import {ensurePreparedSalesOcrFile} from './salesOcrCanvas';
 import {
+  OCR_PSM,
   createLocalTesseractWorker,
   terminateTesseractWorkerSafely,
+  type OcrPsmMode,
 } from './tesseractWorker';
 
 export interface CropRect {
@@ -302,8 +309,7 @@ function createRgbScaledCanvas(
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    canvas.width = 0;
-    canvas.height = 0;
+    clearAndReleaseCanvas(canvas);
     throw new Error('Browser tidak mendukung pemrosesan kanvas untuk OCR offline.');
   }
   // Pertahankan warna RGB penuh (tanpa konversi hitam-putih / grayscale)
@@ -313,6 +319,14 @@ function createRgbScaledCanvas(
   ctx.fillRect(0, 0, width, height);
   ctx.drawImage(img, 0, 0, width, height);
   return canvas;
+}
+
+export function getRgbCanvasBrightness(canvas: HTMLCanvasElement): number {
+  return estimateCanvasBrightness(canvas);
+}
+
+export function invertRgbCanvasColors(canvas: HTMLCanvasElement): boolean {
+  return invertCanvasPixels(canvas);
 }
 
 function cropRgbRoiCanvas(
@@ -340,8 +354,7 @@ function cropRgbRoiCanvas(
   canvas.height = targetH;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    canvas.width = 0;
-    canvas.height = 0;
+    clearAndReleaseCanvas(canvas);
     throw new Error('Gagal membuat kanvas area target OCR.');
   }
   // Crop RGB warna asli dengan pembesaran halus agar digit UI tajam tanpa mengubah ke hitam-putih
@@ -392,7 +405,7 @@ async function recognizeRoiText(
   worker: Tesseract.Worker,
   baseCanvas: HTMLCanvasElement,
   rect: CropRect,
-  psm: PSM = PSM.AUTO,
+  psm: OcrPsmMode = OCR_PSM.AUTO,
   upscale = 2.8,
 ): Promise<string> {
   const roiCanvas = cropRgbRoiCanvas(baseCanvas, rect, upscale);
@@ -404,8 +417,7 @@ async function recognizeRoiText(
     const res = await worker.recognize(roiCanvas, {}, {text: true});
     return (res?.data?.text ?? '').trim();
   } finally {
-    roiCanvas.width = 0;
-    roiCanvas.height = 0;
+    clearAndReleaseCanvas(roiCanvas);
   }
 }
 
@@ -432,6 +444,7 @@ export async function runOfflinePaymentOcrWithRoi(
   let fullCanvas: HTMLCanvasElement;
   try {
     fullCanvas = createRgbScaledCanvas(img, MAX_FULL_LONG_SIDE);
+    normalizeDarkCanvasIfNeeded(fullCanvas, 105);
   } finally {
     img.src = '';
   }
@@ -440,7 +453,7 @@ export async function runOfflinePaymentOcrWithRoi(
     return await enqueuePaymentOcrTask(async (worker) => {
       // Pass 1: Baca layout penuh tanpa pemotongan 3 kolom agar bounding box akurat
       await worker.setParameters({
-        tessedit_pageseg_mode: PSM.AUTO,
+        tessedit_pageseg_mode: OCR_PSM.AUTO,
         preserve_interword_spaces: '1',
       });
       const fullRes = await worker.recognize(
@@ -567,7 +580,7 @@ export async function runOfflinePaymentOcrWithRoi(
             worker,
             fullCanvas,
             rois.redemptionSalesRoi,
-            PSM.AUTO,
+            OCR_PSM.AUTO,
             3.0,
           );
           const salesAmt = extractPaymentAmountFromOfflineOcrText(salesText, 'tiktok');
@@ -586,7 +599,7 @@ export async function runOfflinePaymentOcrWithRoi(
             worker,
             fullCanvas,
             rois.redemptionValueOnlyRoi,
-            PSM.SINGLE_BLOCK,
+            OCR_PSM.SINGLE_BLOCK,
             3.0,
           );
           const valAmt = extractPaymentAmountFromOfflineOcrText(valText, 'tiktok');
@@ -622,7 +635,7 @@ export async function runOfflinePaymentOcrWithRoi(
             worker,
             fullCanvas,
             rois.leftFallbackRoi,
-            PSM.AUTO,
+            OCR_PSM.AUTO,
             2.8,
           );
           const leftAmt = extractPaymentAmountFromOfflineOcrText(leftText, 'tiktok');
@@ -673,7 +686,6 @@ export async function runOfflinePaymentOcrWithRoi(
       };
     });
   } finally {
-    fullCanvas.width = 0;
-    fullCanvas.height = 0;
+    clearAndReleaseCanvas(fullCanvas);
   }
 }

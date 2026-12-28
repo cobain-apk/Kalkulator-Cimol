@@ -689,8 +689,12 @@ test('SW precache ringan tanpa 6 core Tesseract sekaligus, caching on-demand tet
     path.resolve(process.cwd(), 'src/utils/offlineReceiptOcr.ts'),
     'utf8',
   );
-  assert.match(receiptOcrSource, /const MAX_HIGHRES_DIM = 2400;/);
-  assert.match(receiptOcrSource, /const MAX_HIGHRES_PIXELS = 6_000_000;/);
+  const budgetSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/PendukungOCRoffline/canvasMemoryBudget.ts'),
+    'utf8',
+  );
+  assert.match(budgetSource, /export const MAX_HIGHRES_DIM = 2400;/);
+  assert.match(budgetSource, /export const MAX_HIGHRES_PIXELS = 6_000_000;/);
   assert.match(receiptOcrSource, /getOfflineReceiptCanvasBudget/);
 
   const soOcrSource = fs.readFileSync(

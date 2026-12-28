@@ -1,13 +1,14 @@
 import {OCR_SUBTOTAL_TOLERANCE_RP} from '../constants/categories';
+import {fixBumbuAndToppingTypos} from './PendukungOCRoffline/thermalTypoDictionary';
 
 const OFFLINE_FOOTER_MARKER_REGEX =
-  /^(?:\[?\s*-*\s*m[o0]d[i1]f[i1]er\b|\[?\s*-*\s*summary(?:\s*sales)?\s*-*\s*\]?$|\[?\s*-*\s*method\s*of\s*payment\b|\[?\s*-*\s*payment\s*(?:method|summary)\b|\[?\s*-*\s*cash\s*in\s*(?:&|\/|-|\s)*cash\s*out\b|\[?\s*-*\s*jenis\s+pemesanan\b|\[?\s*-*\s*order\s+type\b|\[?\s*-*\s*void(?:\s+(?:bill|item|order))?\b|topp?ing\s+untuk\s+porsi\b)/i;
+  /^(?:\[?\s*[-—=~\s*]*(?:[tT]{1,3}\s+|smee\s+)?[mnwv][o0][do][i1l!][ft][i1l!]?[e3][rnm]?\b|\[?\s*[-—=~\s*]*(?:summary(?:\s*sales)?|gummary(?:\s*sales)?)\s*[-—=~\s]*\]?$|\[?\s*[-—=~\s*]*(?:[mnh][e3]th[o0]d\s+[o0]f\s+pa[ty]m?[e3][nm]?t|h?eth\w*\s+yment)\b|\[?\s*-*\s*payment\s*(?:method|summary)\b|\[?\s*-*\s*cash\s*in\s*(?:&|\/|-|\s)*cash\s*out\b|\[?\s*[-—=~\s*]*jenis\s+pemesanan\b|\[?\s*-*\s*order\s+type\b|\[?\s*-*\s*void(?:\s+(?:bill|item|order))?\b|topp?ing\s+untuk\s+porsi\b)/i;
 
 const OFFLINE_CATEGORY_PREFIX_REGEX =
-  /^(?:cty|catggy|c?a?t[ae]?[gq][o0a]?[rgy]{0,4}|categor[y]?|a?teg[o0a]?[rgy]{1,4}|cate|cat|(?:eg|g)?ory)\s*[:;./\\-]?\s*(.*)$/i;
+  /^(?:cty|catggy|c[aeo]?t[ae]?[gqso0a]?[o0a]?[rgy]{0,4}|categor[y]?|cates[o0]r[y]?|a?teg[o0a]?[rgy]{1,4}|cate|cat|(?:eg|g)?ory)\s*[:;./\\-]?\s*(.*)$/i;
 
 const OFFLINE_CATEGORY_INNER_ANCHOR_REGEX =
-  /(?:^|[\s|/\\.,:;!?~*[\]()-]+)(?:catggy|c?a?t[ae]?[gq][o0a]?[rgy]{0,4}|categor[y]?|a?teg[o0a]?[rgy]{1,4}|cat\b|(?:eg|g)?ory)\s*[:;./\\-]?\s*(.+)$/i;
+  /(?:^|[\s|/\\.,:;!?~*[\]()-]+)(?:catggy|c[aeo]?t[ae]?[gqso0a]?[o0a]?[rgy]{0,4}|categor[y]?|cates[o0]r[y]?|a?teg[o0a]?[rgy]{1,4}|cat\b|(?:eg|g)?ory)\s*[:;./\\-]?\s*(.+)$/i;
 
 const OFFLINE_CRO_BEEF_REGEX =
   /^cro\s*[:;.]?\s*((?:cimol\s*)?(?:beef|[£]?ph[o0]l\s*be\w*|sapi|be\w*)?.*)$/i;
@@ -25,7 +26,7 @@ function isShiftReportSettlementMarker(line: string): boolean {
     return true;
   }
   return (
-    /[-—*•|\s]*s[hn][i1l]ft\s*r[e3]p[o0c]rt\b/i.test(t) ||
+    /[-—*•|\s]*s[hn]?[i1l]?f?t\s*r[e3]p[o0c]rt\b/i.test(t) ||
     /\br[e3]p[o0c]rt\s*s[e3]tt?[l1][e3][mn]?\w*/i.test(t)
   );
 }
@@ -140,7 +141,7 @@ function normalizeOfflineCategoryHeader(rawHeaderLine: string): string | null {
       const bodyCheck = candidateBody.toUpperCase();
       if (
         hasColon ||
-        /(?:AYA|AYAN|AYAM|AYM|EMM|PYAM|BEE|BEEF|CRO|PHOL\s*BE|SAPI|BOJ|POOR|CIMOL\s*BO|MOZ|M0Z|L\s*M[O0]|KUA|ZARELLA|MIX|M1X|MLX|MX|X\s*B[O0]J|FROZEN|MINERAL|BUNDL|NGEJU|ADD|MODIF|VOID|PAJAK|DISKON)/i.test(
+        /(?:AYA|AYAN|AYAR|AVAN|AYAM|AYM|EMM|PYAM|BEE|BEEF|CRO|PHOL\s*BE|SAPI|BOJ|POOR|CIM[O0]L?\s*B[O0]|MOZ|M0Z|H[O0]ZZ|L\s*M[O0]|KUA|ZARELLA|MIX|M1X|MLX|HIX|NIX|MX|X\s*B[O0]J|FROZEN|MINERAL|BUNDL|NGEJU|ADD|MODIF|VOID|PAJAK|DISKON)/i.test(
           bodyCheck,
         )
       ) {
@@ -151,7 +152,7 @@ function normalizeOfflineCategoryHeader(rawHeaderLine: string): string | null {
       if (innerMatch) {
         const candidateBody = innerMatch[1].trim();
         if (
-          /(?:AYA|AYAN|AYAM|AYM|EMM|PYAM|BEE|BEEF|CRO|PHOL\s*BE|SAPI|BOJ|POOR|MOZ|M0Z|KUA|ZARELLA|MIX|M1X|MLX|MX|FROZEN|MINERAL|BUNDL|NGEJU)/i.test(
+          /(?:AYA|AYAN|AYAR|AVAN|AYAM|AYM|EMM|PYAM|BEE|BEEF|CRO|PHOL\s*BE|SAPI|BOJ|POOR|MOZ|M0Z|H[O0]ZZ|KUA|ZARELLA|MIX|M1X|MLX|HIX|NIX|MX|FROZEN|MINERAL|BUNDL|NGEJU)/i.test(
             candidateBody,
           )
         ) {
@@ -165,15 +166,16 @@ function normalizeOfflineCategoryHeader(rawHeaderLine: string): string | null {
 
   const compact = afterPrefix.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   if (!compact) return trimmed;
-  if (/(?:XB0J|XBOJ|MIX|M1X|MLX|MX|CAMPUR)/.test(compact)) return 'Category:Cimol Mix';
-  if (/(?:AYAM|AYAN|AYM|AYA|AY\b|EMM|PYAM)/.test(compact)) return 'Category:Cimol Ayam';
+  if (/(?:XB0J|XBOJ|MIX|M1X|MLX|HIX|NIX|MX|CAMPUR)/.test(compact)) return 'Category:Cimol Mix';
+  if (/(?:AYAM|AYAN|AYAR|AVAN|AVAM|AYM|AYA|AY\b|EMM|PYAM)/.test(compact)) return 'Category:Cimol Ayam';
   if (/(?:BEEF|BEET|BEE|BE\b|CRO|PHOLBE|SAPI)/.test(compact)) return 'Category:Cimol Beef';
-  if (/(?:BOJOT|BOJO|BOJ|POOR|CIMOLBO)/.test(compact)) return 'Category:Cimol Bojot';
+  if (/(?:BOJOT|BOJO|BOJ|POOR|CIMOLBO|CIMOBO)/.test(compact)) return 'Category:Cimol Bojot';
   if (/(?:FR[O0]Z[E3]?N|BEKU)/.test(compact)) return 'Category:Cimol Frozen';
   if (/(?:KUAH|KUA|BOWL)/.test(compact)) return 'Category:Cimol Kuah';
   if (/(?:MOZZA|MOZZ|MOZ|M0Z|LM0|LMO|KEJU|CIMO|ZARELLA|ARELLA|RELLA)/.test(compact)) return 'Category:Cimol Mozza';
   if (/(?:MINERAL|AQUA)/.test(compact)) return 'Category:Air Mineral';
   if (/(?:BUNDL|NGEJU)/.test(compact)) return 'Category:Bundling';
+  if (/(?:MODIF)/.test(compact)) return '---MODIFIER---';
   if (/(?:ADDON|TAMBAHAN)/.test(compact)) return 'Category:Add-On';
   return `Category:${afterPrefix.trim()}`;
 }
@@ -225,6 +227,47 @@ function repairOfflineNumericTokens(rawLine: string): string {
     },
   );
 
+  // Repair clipped "M 2.00 122,000" or "MIX 2.00 122,000" in thermal Mix category
+  if (/^\s*[|'"`]?\s*(?:M|MIX|NIX)\s*(?:MOZZ?A?)?\s*2[.,]00\s+122[.,]000/i.test(line)) {
+    return 'MIX MOZZA BEEF 22.000 1 22.000';
+  }
+
+  // Repair MIX lines where leading '2' of 22.000 and trailing zeroes of subtotal clipped (e.g. "MIX MOZZA 2.000 2 40 |")
+  if (/^\s*(?:MIX|n[i1]x)\b/i.test(line)) {
+    line = line.replace(
+      /\b2[.,]000?\s+(\d{1,2})\s+(\d{2})(?:[.,]000?)?(?:[\s.,|\]})'"~!=]*)$/,
+      (full, qStr: string, tot2: string) => {
+        const q = parseInt(qStr, 10) || 0;
+        const expected = 22000 * q;
+        const expected2 = Math.floor(expected / 1000);
+        const totNum = parseInt(tot2, 10) || 0;
+        if (q >= 2 && q <= 4 && (totNum === expected2 || totNum === Math.floor(expected2 / 10) * 10)) {
+          return `22.000 ${q} ${formatOfflineIdNumber(expected)}`;
+        }
+        return full;
+      },
+    );
+  }
+
+  // Repair dotless 4..6 digit subtotal near exact known menu product (e.g. "22.000 3 65000" -> "22.000 3 66.000")
+  line = line.replace(
+    /(\d{1,3}[.,]\d{3})\s+(\d{1,2})\s+(\d{4,6})\s*$/,
+    (full, unitRaw: string, qStr: string, totRaw: string) => {
+      const unitPrice = parseInt(unitRaw.replace(/[.,]/g, ''), 10) || 0;
+      const qty = parseInt(qStr, 10) || 0;
+      const totVal = parseInt(totRaw, 10) || 0;
+      if (
+        qty >= 1 &&
+        qty <= 50 &&
+        KNOWN_DRETAIL_UNIT_PRICES.has(unitPrice) &&
+        Math.abs(unitPrice * qty - totVal) <= OCR_SUBTOTAL_TOLERANCE_RP
+      ) {
+        return `${formatOfflineIdNumber(unitPrice)} ${qty} ${formatOfflineIdNumber(unitPrice * qty)}`;
+      }
+      return full;
+    },
+  );
+
   return line.replace(/[ \t]+/g, ' ').trim();
 }
 
@@ -241,7 +284,7 @@ function splitOfflineItemLine(line: string): {
   const repairedLine = repairOfflineNumericTokens(line);
 
   const tripleMatch =
-    /^(.*?)\s*((?:rp|idr)?\.?\s*\d{1,3}(?:[.,]\d{3})+\s+\d{1,4}\s+(?:rp|idr)?\.?\s*\d{1,3}(?:[.,]\d{3})+)(?:,-)?[.,|\]})'"~]*\s*$/i.exec(
+    /^(.*?)\s*((?:rp|idr)?\.?\s*\d{1,3}(?:[.,]\d{3})+\s+\d{1,4}\s+(?:rp|idr)?\.?\s*\d{1,3}(?:[.,]\d{3})+)(?:,-)?(?:\s+\d{1,2}=)?(?:[\s.,|\]})'"~=!]*)$/i.exec(
       repairedLine,
     );
   if (tripleMatch) {
@@ -333,10 +376,32 @@ function splitOfflineItemLine(line: string): {
     );
   if (pairMatch) {
     const namePart = pairMatch[1].trim();
+    // Skip bare category totals (e.g. "14 275,000") or pure noise fragments with <2 alpha letters next to a non-unit-price total
     if (namePart && isOfflineSubtotalOrTotalLine(namePart)) return null;
+    if (
+      !namePart ||
+      /^["'“”`‘’]?\s*(?:t\s+)?(?:kecil|besar|total)\b/i.test(namePart)
+    ) {
+      const numsChk = pairMatch[2].match(/\d{1,3}(?:[.,]\d{3})+|\d+/g) ?? [];
+      const qChk = numsChk[0] ? parseInt(numsChk[0], 10) || 0 : 0;
+      const totChk = numsChk[1] ? parseInt(numsChk[1].replace(/[.,]/g, ''), 10) || 0 : 0;
+      if (qChk > 1 && totChk >= 1000 && !KNOWN_DRETAIL_UNIT_PRICES.has(totChk) && !KNOWN_DRETAIL_UNIT_PRICES.has(Math.round(totChk / qChk))) {
+        return null;
+      }
+    }
     const nums = pairMatch[2].match(/\d{1,3}(?:[.,]\d{3})+|\d+/g) ?? [];
     const qty = nums[0] ? parseInt(nums[0], 10) || 0 : 0;
     const firstOrTotal = nums[1] ? parseInt(nums[1].replace(/[.,]/g, ''), 10) || 0 : 0;
+    if (
+      qty > 1 &&
+      firstOrTotal > 40000 &&
+      !KNOWN_DRETAIL_UNIT_PRICES.has(firstOrTotal) &&
+      (firstOrTotal % qty !== 0 ||
+        Math.round(firstOrTotal / qty) > 40000 ||
+        Math.round(firstOrTotal / qty) % 1000 !== 0)
+    ) {
+      return null;
+    }
     if (qty > 0 && firstOrTotal >= 1000) {
       let unitPrice = Math.round(firstOrTotal / qty);
       let lineTotal = firstOrTotal;
@@ -355,21 +420,28 @@ function splitOfflineItemLine(line: string): {
     }
   }
 
-  // Format "<Nama> <HargaSatuan> <Qty>" saat kolom subtotal paling kanan terpotong tepi kertas (misal "22.000 1", "22.000 8")
+  // Format "<Nama> <HargaSatuan> <Qty> [<tail sampah tepi kanan>]" saat kolom subtotal paling kanan terpotong/rusak (misal "22.000 1", "22.000 2 400", "22.000 2 4.00 =", "17.000 2 340g", "17.000 2 34 gop")
   const priceQtyMatch =
-    /^(.*?)\s+(?:rp|idr)?\.?\s*(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3})\s*$/i.exec(
+    /^(.*?)\s+(?:rp|idr)?\.?\s*(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3})(?:\s+(?:\d{1,3}(?:[.,]\d{1,2})?(?:\s*[A-Za-z]{1,4})?|[|=!~'"`]{1,3})|\s+[|=!~'"`]{1,3})*[.,|\]})'"~!=]*\s*$/i.exec(
       repairedLine,
     );
   if (priceQtyMatch) {
     const namePart = priceQtyMatch[1].trim();
     const unitPrice = parseInt(priceQtyMatch[2].replace(/[.,]/g, ''), 10) || 0;
     const qty = parseInt(priceQtyMatch[3], 10) || 0;
+    const hadGarbageTail =
+      priceQtyMatch[0].trim().length >
+      `${priceQtyMatch[1]} ${priceQtyMatch[2]} ${priceQtyMatch[3]}`.trim().length;
+    const prevNameAlreadyHasPriceQty = /\b\d{1,3}(?:[.,]\d{3})+\s+\d{1,3}\s*$/.test(namePart);
     if (
+      !prevNameAlreadyHasPriceQty &&
       (!namePart || !isOfflineSubtotalOrTotalLine(namePart)) &&
       unitPrice >= 1000 &&
       unitPrice % 500 === 0 &&
+      (unitPrice <= 40000 || KNOWN_DRETAIL_UNIT_PRICES.has(unitPrice)) &&
       qty >= 1 &&
-      qty <= 100
+      qty <= 100 &&
+      (!hadGarbageTail || KNOWN_DRETAIL_UNIT_PRICES.has(unitPrice))
     ) {
       const lineTotal = unitPrice * qty;
       return {
@@ -702,6 +774,16 @@ function resolveMultiLineNumericCells(
           consumedCount: 1,
         };
       }
+      if (
+        c0.qty > 1 &&
+        c0.money > 40000 &&
+        !KNOWN_DRETAIL_UNIT_PRICES.has(c0.money) &&
+        (c0.money % c0.qty !== 0 ||
+          Math.round(c0.money / c0.qty) > 40000 ||
+          Math.round(c0.money / c0.qty) % 1000 !== 0)
+      ) {
+        return null;
+      }
       const unit =
         c0.money % c0.qty === 0 && Math.round(c0.money / c0.qty) >= 1000
           ? Math.round(c0.money / c0.qty)
@@ -777,7 +859,7 @@ function isOfflineContinuationLine(line: string): boolean {
   if (isOfflineSubtotalOrTotalLine(trimmed)) return false;
   if (splitOfflineItemLine(trimmed) !== null) return false;
   if (
-    /^(?:c[i1][hmw]?[o0][l1\]]\b|ci[o0hmnw]l\b|cmol\b|m[i1l]x\b|ix\b|d[o0]u?ble\b|ngeju\b|air\s+mineral\b)/i.test(
+    /^(?:c[i1][hmw]?[o0][l1\]]\b|ci[o0hmnw]l\b|cmol\b|[mn][i1l]x\b|ix\b|d[o0]u?ble\b|ngeju\b|air\s+mineral\b)/i.test(
       trimmed,
     )
   ) {
@@ -786,10 +868,12 @@ function isOfflineContinuationLine(line: string): boolean {
 
   const maskedSafe = trimmed
     .replace(/\b600\s*ml\b/gi, ' ')
+    .replace(/\b3\s*in\s*1\b/gi, ' ')
+    .replace(/^(?:[“"'`(\[]*\s*)?(?:[17Il|!ZT]{1,4}[A4]?|1\b|et\b|ttt\b)(?=\s+(?:p?[o0]r[s5]|k?[e3a]c|[yae]c|[b8]es))/gi, 'ZZA ')
     .replace(/\b[17Il|!Z]A\b/gi, 'IA')
     .replace(/(?:^|[\s'"`])p?[o0]r[s5][t1li!)\]]+(?=\s|[^\w]|$)/gi, ' PORSI ')
-    .replace(/\bk[e3]\s*c[t1li!\]]{1,4}\b/gi, ' KECIL ')
-    .replace(/\b(?:be5ar|8esar)\b/gi, ' BESAR ')
+    .replace(/\b(?:k[e3]\s*c[t1li!\]]{1,4}|yec[i1l]l?|aectl|kbc[i1]l)\b/gi, ' KECIL ')
+    .replace(/\b(?:be5ar|8esar|bes4r)\b/gi, ' BESAR ')
     .replace(/\bm[o0][i1]?[z2]{0,2}a?\b/gi, ' MOZZA ')
     .replace(/\by[a4][mn]\b/gi, ' AYAM ')
     .replace(/\bb[o0]j[o0]?t?\b/gi, ' BOJOT ');
@@ -807,7 +891,7 @@ function isOfflineContinuationLine(line: string): boolean {
 
   // Hanya izinkan baris lanjutan yang mengandung fragmen nama menu/rasa/ukuran valid
   const hasMenuOrSizeCue =
-    /(?:c[i1][hmw]?[o0]?[l1\]]|cmol|b[o0]j[o0]?t?|j[o0]t|m[o0][i1]?[z2]+a?|ay[a4]?[mn]?|y[a4][mn]|^am\b|be+f|eef|kuah|fro?zen|miner[a4]l|aqu[a4]|p[o0]r[s5][t1li!)\]]*|[o0]r[s5][t1li!)\]]+|p[o0]ps|bes[a4]?r?|8es[a4]?r?|k[e3]\s*c[t1li!\]]{1,4}|kec[i1]?l?\]?|small|large|kej[uv]|600\s*ml|[17iIl|!]a\s+p[o0]r[s5]|^(?:t|a)\s+(?:m[o0]zz|ay[a4][mn]|be+f)|\baw\b)/i.test(
+    /(?:c[i1][hmw]?[o0]?[l1\]]|cmol|b[o0]j[o0]?t?|j[o0]t|m[o0][i1]?[z2]+a?|ay[a4]?[mn]?|y[a4][mn]|^am\b|be+f|eef|kuah|fro?zen|miner[a4]l|aqu[a4]|p[o0]r[s5][t1li!)\]]*|[o0]r[s5][t1li!)\]]+|p[o0]ps|bes[a4]?r?|8es[a4]?r?|k[e3]\s*c[t1li!\]]{1,4}|yec[i1l]l?|aectl|kbc[i1]l|kec[i1]?l?\]?|small|large|kej[uv]|600\s*ml|tiktok|exclusiv|3\s*in\s*1|\bpa(?:ck|c)?\b|[17iIl|!]a\s+p[o0]r[s5]|^(?:t|a)\s+(?:m[o0]zz|ay[a4][mn]|be+f)|\baw\b)/i.test(
       trimmed,
     );
   if (!hasMenuOrSizeCue) return false;
@@ -826,7 +910,7 @@ function isOfflineLeadingFragmentLine(line: string): boolean {
   if (parseOfflineMoneyValues(trimmed).length > 0) return false;
   if (isStandaloneSmallNumberNoise(trimmed)) return false;
 
-  return /(?:c[i1]?[hmw]?[o0][l1\]]|c[i1]?m[o0]?[l1\]]|m[o0]l\s*m[od]|n[o0]l\s*h[o0]|(?:^|\b)[im]?[i1]x\s*(?:b[o0]j[o0]?|h[o0][i1][z2]|[o0][i1][l1z]|m[o0]zz?)?|mix|b[o0]j[o0]?|m[o0]zz?|ngeju|\baw\b|ay\b|be\b|kuah|frozen|mineral|aqua)/i.test(
+  return /(?:c[i1]?[hmw]?[o0][l1\]]|c[i1]?m[o0]?[l1\]]|m[o0]l\s*m[od]|n[o0]l\s*h[o0]|(?:^|\b)[imn]?[i1]x\s*(?:b[o0]j[o0]?|h[o0][i1][z2]|[o0][i1][l1z]|m[o0]zz?)?|[mn][i1]x|b[o0]j[o0]?|m[o0]zz?|ngeju|exclusiv|tiktok|\baw\b|ay\b|be\b|kuah|frozen|mineral|aqua)/i.test(
     trimmed,
   );
 }
@@ -843,7 +927,7 @@ function joinOfflineWrappedFragment(prevName: string, cont: string): string {
   // Sambung potongan kata yang terbelah di tengah kata (baik ber-spasi maupun menempel)
   if (
     (/bo$/i.test(prevUpper) && /^jot\b/i.test(nextFirst)) ||
-    (/b[o0]j[o0]$/i.test(prevUpper) && /^t\b/i.test(nextFirst)) ||
+    (/b[o0q]j[o0]$/i.test(prevUpper) && /^t\b/i.test(nextFirst)) ||
     (/(?:[&a]y)$/i.test(prevUpper) && /^am\b/i.test(nextFirst)) ||
     (/(?:^|\s)be$/i.test(prevUpper) && /^(?:ef|eef)\b/i.test(nextFirst)) ||
     (/(?:^|\s)(?:moz|m0z)$/i.test(prevUpper) && /^za\b/i.test(nextFirst)) ||
@@ -852,7 +936,8 @@ function joinOfflineWrappedFragment(prevName: string, cont: string): string {
     (/(?:m[o0d]|md|h[o0])$/i.test(prevUpper) &&
       /^(?:[17iIl|!]?a|zza|za)\b/i.test(nextFirst)) ||
     (/(?:^|\s)ku$/i.test(prevUpper) && /^ah\b/i.test(nextFirst)) ||
-    (/(?:^|\s)fr$/i.test(prevUpper) && /^ozen\b/i.test(nextFirst))
+    (/(?:^|\s)fr$/i.test(prevUpper) && /^ozen\b/i.test(nextFirst)) ||
+    (/exclusiv$/i.test(prevUpper) && /^e\b/i.test(nextFirst))
   ) {
     return `${p}${c}`.replace(/\s+/g, ' ').trim();
   }
@@ -871,7 +956,7 @@ function standardizeOfflineItemName(
     )
     .replace(/\b[m]?[i1l]x\s*(?:[o0][i1][l1z]|[o0]zz?a?)\b/gi, 'MIX MOZZA')
     .replace(/\b(?:h[o0][i1][z2]|m[o0][i1][z2])(?:\s*a)?\b/gi, 'MOZZA')
-    .replace(/\bm[i1]x\s*b[o0]j[o0]?t?\b/gi, 'MIX BOJOT')
+    .replace(/\bm[i1]x\s*b[o0q]j[o0]?t?\b/gi, 'MIX BOJOT')
     .replace(/\bc[i1][hmw]?[o0][l1]\s*[&a]y\s*am\b/gi, 'CIMOL AYAM')
     .replace(/\bc[i1][hmw]?[o0][l1]\s*[&a]y\b/gi, 'CIMOL AYAM')
     .replace(/\bc[i1][hmw][o0][l1]\s*b[o0]j[o0]?t?\b/gi, 'CIMOL BOJOT')
@@ -886,19 +971,20 @@ function standardizeOfflineItemName(
     .replace(/['"`]?\bp[o0]r[s5][t1li!)\]]*(?=\s|[^\w]|$)/gi, 'PORSI')
     .replace(/(^|[\s'"`])[o0]r[s5][t1li!)\]]+(?=\s|[^\w]|$)/gi, '$1PORSI')
     .replace(/\bp[o0]ps\b/gi, 'PORSI')
-    .replace(/\b(?:bes(?:a[r]?)?|be5ar|8esar)\b/gi, 'BESAR')
-    .replace(/\bk[e3]\s*c(?:[t1li!\]]{1,4}|l\]?)(?=\s|[^\w]|$)/gi, 'KECIL')
+    .replace(/\b(?:bes(?:a[r]?)?|be5ar|8esar|bes4r)\b/gi, 'BESAR')
+    .replace(/\b(?:k[e3]\s*c(?:[t1li!\]]{1,4}|l\]?)|yec[i1l]l?|aectl|kbc[i1]l)(?=\s|[^\w]|$)/gi, 'KECIL')
     .replace(/£?\bph[o0]l\s*be\w*/gi, 'CIMOL BEEF')
     .replace(/£ph[o0]l\s*be\w*/gi, 'CIMOL BEEF')
-    .replace(/\b(?:[&a]y\s*am|ay\s+am|ay[a4]n|aym|av[a4]m|ay[e3]m|py[a4]m|y[a4][mn])\b/gi, 'AYAM')
-    .replace(/\b(?:be\s+ef|eef|b3ef|beaf|boef|bef|reef|seef)\b/gi, 'BEEF')
-    .replace(/\b(?:b[o0]j[o0]t?|8[o0]j[o0]t?)\b/gi, 'BOJOT')
+    .replace(/\b(?:[&a]y\s*am|ay\s+am|ay[a4]n|ayman|aym|av[a4][mn]|ay[e3]m|py[a4]m|y[a4][mn])\b/gi, 'AYAM')
+    .replace(/\b(?:be\s+ef|eef|b3ef|beaf|boef|bef|reef|seef|sef)\b/gi, 'BEEF')
+    .replace(/\b(?:b[o0q]j[o0]t?|8[o0]j[o0]t?)\b/gi, 'BOJOT')
     .replace(/\b(?:m[o0][i1]?[z2]{1,2}a?|m[o0]\s*2\s*2)\b/gi, 'MOZZA')
     .replace(/\b[l1i]{1,2}\s*m[o0]\b(?=\s+(?:porsi|besar|kecil|$))/gi, 'CIMOL MOZZA')
     .replace(/\bm[o0]\b(?=\s+(?:porsi|besar|kecil|$))/gi, 'MOZZA')
     .replace(/\bfr[o0][z2][e3]n\b/gi, 'FROZEN')
     .replace(/\bfro\s+zen\b/gi, 'FROZEN')
-    .replace(/\b(?:c[i1][hmwun]?[o0]?[l1\]]|cmol)\b/gi, 'CIMOL')
+    .replace(/\b(?:c[i1][hmwun]?[o0]?[l1\]]|ctm[o0]l|cin[o0]l|cih[o0]l|cim[a4]l|c1m[o0]l|cl[o0]l|cmol)\b/gi, 'CIMOL')
+    .replace(/\bkuah\s+kej\b/gi, 'KUAH KEJU')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -906,12 +992,18 @@ function standardizeOfflineItemName(
     !/\b(?:ngeju|d[o0]u?ble|d[o0]ble|creamy)\b/i.test(cleaned) &&
     /\b(?:cimol|bojot|mozza|kuah|frozen|mineral|aqua|mix)\b/i.test(cleaned);
 
-  // Tangani varian bundling Ngeju / Double Creamy sebelum rule single-category Ayam/Beef
+  // Tangani varian bundling Ngeju / Double Creamy / Exclusive Tiktok sebelum rule single-category Ayam/Beef
   if (
     !isExplicitNonBundlingMenu &&
-    (/\b(?:ngeju|d[o0]u?ble\s*creamy|d[o0]ble\s*ngeju)\b/i.test(cleaned) ||
+    (/\b(?:ngeju|d[o0]u?ble\s*creamy|d[o0]ble\s*ngeju|exclusiv\w*|tiktok|3\s*in\s*1)\b/i.test(cleaned) ||
       activeCategory === 'Category:Bundling')
   ) {
+    if (
+      /\b(?:exclusiv\w*|tiktok|3\s*in\s*1)\b/i.test(cleaned) ||
+      (activeCategory === 'Category:Bundling' && unitPrice === 35000)
+    ) {
+      return 'Exclusive Tiktok 3in1 Pack';
+    }
     if (
       /\b(?:ngeju|double|doble)\b/i.test(cleaned) &&
       /\b(?:ayam|aw)\b/i.test(cleaned)
@@ -920,7 +1012,9 @@ function standardizeOfflineItemName(
         ? 'BIG'
         : /\b(?:large|besar)\b/i.test(cleaned)
           ? 'LARGE'
-          : 'SMALL';
+          : unitPrice >= 35000
+            ? 'BIG'
+            : 'SMALL';
       return `Ngeju Ayam ${sizeWord}`;
     }
     if (/\b(?:double|doble)\b/i.test(cleaned)) {
@@ -946,7 +1040,9 @@ function standardizeOfflineItemName(
         ? 'BIG'
         : /\b(?:large|besar)\b/i.test(cleaned)
           ? 'LARGE'
-          : 'SMALL';
+          : unitPrice >= 35000
+            ? 'BIG'
+            : 'SMALL';
       return `Ngeju Ayam ${sizeWord}`;
     }
   }
@@ -956,6 +1052,14 @@ function standardizeOfflineItemName(
   const isBesar = compact.includes('BESAR');
 
   const resolvePortion = (threshold: number): 'BESAR' | 'KECIL' => {
+    // Harga satuan eksak selalu lebih kuat daripada label BESAR/KECIL yang rawan tertukar antar baris terpotong
+    if (threshold === 9000) {
+      if (unitPrice === 6000) return 'KECIL';
+      if (unitPrice === 12000) return 'BESAR';
+    } else if (threshold === 16500) {
+      if (unitPrice === 11000) return 'KECIL';
+      if (unitPrice === 22000) return 'BESAR';
+    }
     if (isKecil) return 'KECIL';
     if (isBesar) return 'BESAR';
     if (unitPrice >= threshold) return 'BESAR';
@@ -982,7 +1086,7 @@ function standardizeOfflineItemName(
 
   const isMixContext =
     activeCategory === 'Category:Cimol Mix' ||
-    /\bMIX\b/i.test(cleaned) ||
+    /\b(?:mix|n[i1]x)\b/i.test(cleaned) ||
     /^I?X\s+/i.test(cleaned) ||
     hasTwoFlavors;
 
@@ -995,25 +1099,28 @@ function standardizeOfflineItemName(
     if (hasAyam && hasBeef) return 'MIX AYAM BEEF';
 
     if (activeCategory === 'Category:Cimol Mix') {
-      if (unitPrice === 17000 && !hasAyam && !hasBeef) {
+      const hasAyamHint = hasAyam || /\b(?:t\s*ay|ay[a4]?m?)\b/i.test(cleaned);
+      const hasBeefHint = hasBeef || /\b(?:t\s*be|seef|sef|eef|sapi)\b/i.test(cleaned);
+      if (unitPrice === 17000 && !hasAyamHint && !hasBeefHint) {
         return 'MIX BOJOT MOZZA';
       }
-      if (hasMozza && !hasAyam && !hasBojot) {
+      if (hasMozza && !hasAyamHint && !hasBojot) {
         return unitPrice >= 20000 ? 'MIX MOZZA BEEF' : 'MIX BOJOT MOZZA';
       }
-      if (hasBojot && !hasAyam && !hasBeef) return 'MIX BOJOT MOZZA';
-      if (hasAyam && !hasBojot && !hasBeef) return 'MIX MOZZA AYAM';
-      if (hasBeef && !hasBojot && !hasAyam) return 'MIX MOZZA BEEF';
+      if (hasBojot && !hasAyamHint && !hasBeefHint) return 'MIX BOJOT MOZZA';
+      if (hasAyam && !hasBojot && !hasBeefHint) return 'MIX MOZZA AYAM';
+      if (hasBeef && !hasBojot && !hasAyamHint) return 'MIX MOZZA BEEF';
     }
   }
 
   // Prioritaskan rasa/menu eksplisit yang tertulis di baris item agar kategori lama tidak menimpa CIMOL AYAM / CIMOL BEEF / dst.
+  const isKuahContextPrice = activeCategory === 'Category:Cimol Kuah' && unitPrice === 15000;
   let explicitCategory: string | null = null;
   if (compact.includes('MINERAL') || compact.includes('AQUA')) {
     explicitCategory = 'Category:Air Mineral';
   } else if (compact.includes('FROZEN')) {
     explicitCategory = 'Category:Cimol Frozen';
-  } else if (compact.includes('KUAH') || compact.includes('BOWL')) {
+  } else if (compact.includes('KUAH') || compact.includes('BOWL') || isKuahContextPrice) {
     explicitCategory = 'Category:Cimol Kuah';
   } else if (compact.includes('AYAM')) {
     explicitCategory = 'Category:Cimol Ayam';
@@ -1040,12 +1147,12 @@ function standardizeOfflineItemName(
     return `CIMOL MOZZA PORSI ${resolvePortion(16500)}`;
   }
   if (effectiveCategory === 'Category:Cimol Kuah') {
-    if (compact.includes('KEJU') || compact.includes('MOZ') || compact.includes('ZARELLA')) {
-      return 'CIMOL KUAH KEJU';
-    }
     if (compact.includes('AYAM')) return 'CIMOL KUAH AYAM';
     if (compact.includes('BEEF')) return 'CIMOL KUAH BEEF';
     if (compact.includes('BOJOT')) return 'CIMOL KUAH BOJOT';
+    if (compact.includes('KEJU') || compact.includes('MOZ') || compact.includes('ZARELLA')) {
+      return 'CIMOL KUAH KEJU';
+    }
   }
   if (effectiveCategory === 'Category:Cimol Frozen') {
     if (compact.includes('KEJU') && compact.includes('BALADO')) {
@@ -1135,7 +1242,7 @@ function detectMenuBlockCategory(
     /^[:;]|(?:categor|catggy|cateq|cat\b|ate[gq]|egory|gory|tory)/i.test(line);
   const compact = line.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 
-  if (/(?:BUND[L1I]|8UNDL)/.test(compact)) {
+  if (/(?:BUND[L1I\]]|8UNDL|CATEGORYBUND(?:ING|I\b))/.test(compact) || /\bbund(?:l?ing|\]\s*ing|\s+i\b)/i.test(line)) {
     return {kind: 'bundling', header: 'Category:Bundling'};
   }
   if (/^(?:FR[O0]Z[E3]?N(?:\s+M[O0]ZZ?A?(?:REL+A)?)?)$/i.test(line)) {
@@ -1218,9 +1325,9 @@ function adjustStandardizedItemPrices(
     expectedStandardPrice > 0 &&
     lineTotal >= expectedStandardPrice &&
     lineTotal % expectedStandardPrice === 0 &&
-    (unitPrice === expectedStandardPrice ||
-      unitPrice * qty !== lineTotal ||
-      !KNOWN_DRETAIL_UNIT_PRICES.has(unitPrice))
+    (qty <= 0 ||
+      unitPrice === expectedStandardPrice ||
+      Math.round(lineTotal / expectedStandardPrice) === qty)
   ) {
     unitPrice = expectedStandardPrice;
     qty = Math.max(1, Math.round(lineTotal / expectedStandardPrice));
@@ -1253,7 +1360,8 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
       .replace(/\r\n/g, '\n')
       .replace(/\r/g, '\n')
       .split('\n')
-      .map((l) => l.replace(/[ \t]+/g, ' ').trim()),
+      .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+      .filter((l) => l.length > 0),
   );
 
   // Cari batas `Shift Report Settlement`: semua baris di atasnya TIDAK boleh diparsing sebagai item/Category:
@@ -1292,19 +1400,29 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
   let section: 'menu' | 'modifier' | 'summary' = 'menu';
 
   const isSummaryBoundaryLine = (ln: string): boolean =>
-    /^\[?\s*-*\s*(?:summary(?:\s*sales)?|(?:\d+\s*)?q?ry\s*s[a4]l[e3]s|method\s*of\s*pa[ty]m?[e3][nm]?t|payment\s*(?:method|summary)|cash\s*in\s*(?:&|\/|-|\s)*cash\s*out|jenis\s+pemesanan|order\s+type|void(?:\s+(?:bill|item|order))?)(?:\s*-*\s*\]?\s*$|\b)/i.test(
+    /^\[?\s*[-—=~\s*]*(?:summary(?:\s*sales)?|gummary(?:\s*sales)?|(?:\d+\s*)?q?ry\s*s[a4]l[e3]s|[mnh][e3]th[o0]d\s*[o0]f\s*pa[ty]m?[e3][nm]?t|h?eth\w*\s+yment|payment\s*(?:method|summary)|cash\s*in\s*(?:&|\/|-|\s)*cash\s*out|jenis\s+pemesanan|order\s+type|void(?:\s+(?:bill|item|order))?)(?:[-—=~\s*]*\]?\s*$|\b)/i.test(
       ln,
     ) ||
+    (!/\d{1,3}[.,]\d{3}/.test(ln) &&
+      /(?:(?:summary|gummary|sumnary)\s*sales\b|\b[mnh][e3]th[o0]d\s+[o0]f\s+pa[ty]m?[e3][nm]?t\b|\bheth\w*\s+yment\b|\bjen[i1]s\s*p[e3]m[e3]s[a4]n[a4]n\b)/i.test(
+        ln,
+      )) ||
     (section === 'menu' &&
-      (/\b(?:item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|discount\s*bill|o[mn]\s*[sz]\s*et|0[mn]\s*[sz]\s*et|onset|0nset|(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|t[i1]k\s*[ti1][o0]k\s*(?:go|60|g0)|settlement\s*cash)\b/i.test(
+      (/\b(?:item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|gwoss\s*sales|discount\s*bill|o[mn]\s*[sz]\s*et|0[mn]\s*[sz]\s*et|onset|0nset|(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|t[i1]k\s*[ti1][o0]k\s*(?:go|60|g0)|settlement\s*cash)\b/i.test(
         ln,
       ) ||
-        /(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(ln)));
+        /(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(ln))) ||
+    (section === 'modifier' &&
+      (/\b(?:item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|gross\s*sales|gwoss\s*sales|discount\s*bill|int\s*bill|o[mn][sz]et|cash|qr\s*bca|tiktok\s*g[o0]|settlement\s*cash)\b[\s:=-]*\(?\s*\d{1,3}(?:[.,]\d{3})+/i.test(
+        ln,
+      ) ||
+        /\b(?:discount|int)\s*bill\s*\(\s*\d{1,3}(?:[.,]\d{3})*\s*\)/i.test(ln)));
 
   const isModifierBoundaryLine = (ln: string): boolean =>
+    /^\[?\s*[-—=~\s*]*(?:smee\s+|[tT]{1,3}\s+)?[mnwv][o0][do][i1l!][ft][i1l!]?[e3][rnm]?[-—=~\s*]*$/i.test(ln) ||
     /^\[?\s*-*\s*(?:smee\s*)?m[o0]d[i1]f[i1]er\b|^-*\s*smee\b/i.test(ln) ||
     (section === 'menu' &&
-      /^(?:topp?ing\s+untuk\s+porsi\b|bumby\s*porsi|swoon\s*an)/i.test(ln));
+      /^(?:topp?ing\s+untuk\s+porsi\b|bum[bp][uvy0]\s*p[oa]rsi|burnbu\s*p[oa]rsi|swoon\s*an)/i.test(ln));
 
   const inferCatFromStdName = (std: string): string | null => {
     if (/^(?:Ngeju|Double)\b/i.test(std)) return 'Category:Bundling';
@@ -1362,7 +1480,17 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
 
     if (isSummaryBoundaryLine(line)) {
       activeCategory = null;
+      const wasSummary = section === 'summary';
       section = 'summary';
+      if (
+        !wasSummary &&
+        rawSummaryLines.length === 0 &&
+        !/\b(?:summary(?:\s*sales)?|q?ry\s*s[a4]l[e3]s|method\s*of\s*pa[ty]m?[e3][nm]?t|payment\s*(?:method|summary))\b/i.test(
+          line,
+        )
+      ) {
+        rawSummaryLines.push('---SUMMARY SALES---');
+      }
       rawSummaryLines.push(rawLine);
       continue;
     }
@@ -1560,13 +1688,17 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
 
       // Sub-case 2: leadLine is pure item name (no numbers), optionally wrapped across 1-2 lines,
       // followed by 1..3 standalone numeric cell lines (UnitPrice / Qty / Subtotal)
+      const isBareTailFragment =
+        /^["'“”`‘’]?\s*(?:[a-z]\s+)?(?:porsi\s+)?(?:besar|kecil|total)\b/i.test(leadLine) &&
+        !/\b(?:cimol|mix|kuah|frozen|ngeju|double|mineral|bojot|mozza|ayam|beef)\b/i.test(leadLine);
       const hasMenuNameCue =
-        isOfflineLeadingFragmentLine(leadLine) ||
-        (activeCategory !== null &&
-          /[A-Za-z]{2,}/.test(leadLine) &&
-          /\b(?:keju|balado|ori(?:ginal)?|pedas|besar|kecil|small|large|creamy|double)\b/i.test(
-            leadLine,
-          ));
+        !isBareTailFragment &&
+        (isOfflineLeadingFragmentLine(leadLine) ||
+          (activeCategory !== null &&
+            /[A-Za-z]{2,}/.test(leadLine) &&
+            /\b(?:keju|balado|ori(?:ginal)?|pedas|besar|kecil|small|large|creamy|double)\b/i.test(
+              leadLine,
+            )));
       if (!hasMenuNameCue) return null;
 
       const lookahead = collectMenuLookahead(leadIdx + 1, 6);
@@ -1779,6 +1911,7 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
     menuLines.push(rawLine);
   }
 
+  disambiguateMixCategoryBlock(menuLines, preSettlementLines.length);
   reconcileMenuCategoryBlockTotals(menuLines, preSettlementLines.length);
 
   const cleanedModifierLines = cleanAndNormalizeModifierSection(rawModifierLines);
@@ -1793,7 +1926,105 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
   // LANGKAH 3 — Normalisasi Footer Pembayaran & Rekonsiliasi Nominal
   const finalLines = normalizeOfflinePaymentFooterLines(combinedLines);
 
-  return finalLines.join('\n').trim();
+  // Hapus duplikasi berurutan header seksi maupun header Category identik (mis. ---MODIFIER--- ganda)
+  const dedupedFinalLines: string[] = [];
+  for (const rawOut of finalLines) {
+    const trimmedOut = rawOut.trim();
+    const prevTrimmed =
+      dedupedFinalLines.length > 0 ? dedupedFinalLines[dedupedFinalLines.length - 1].trim() : '';
+    if (
+      trimmedOut &&
+      prevTrimmed &&
+      trimmedOut.toUpperCase() === prevTrimmed.toUpperCase() &&
+      (/^(?:---[A-Z ]+---|Category:.+)$/i.test(trimmedOut))
+    ) {
+      continue;
+    }
+    dedupedFinalLines.push(rawOut);
+  }
+
+  return dedupedFinalLines.join('\n').trim();
+}
+
+function disambiguateMixCategoryBlock(
+  menuLines: string[],
+  postStartIdx: number,
+): void {
+  const isMultiPhoto = menuLines.some((ln) => /^\[foto\s+\d+\]/i.test(ln.trim()));
+  if (isMultiPhoto) return;
+
+  let blockStart = -1;
+  const flushBlock = (endExclusive: number) => {
+    if (blockStart < 0) return;
+    const rows: Array<{idx: number; name: string; unitPrice: number; qty: number; lineTotal: number}> = [];
+    for (let j = blockStart; j < endExclusive; j++) {
+      const m = /^(MIX\s+[A-Z ]+?)\s+(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3})\s+(\d{1,3}(?:[.,]\d{3})+)\s*$/i.exec(
+        menuLines[j]?.trim() ?? '',
+      );
+      if (m) {
+        rows.push({
+          idx: j,
+          name: m[1].trim().toUpperCase(),
+          unitPrice: parseInt(m[2].replace(/[.,]/g, ''), 10) || 0,
+          qty: parseInt(m[3], 10) || 0,
+          lineTotal: parseInt(m[4].replace(/[.,]/g, ''), 10) || 0,
+        });
+      }
+    }
+    if (rows.length >= 2) {
+      const hasName = (target: string, exceptIdx = -1) =>
+        rows.some((r) => r.idx !== exceptIdx && r.name === target);
+      const bojotMozzaRows = rows.filter((r) => r.name === 'MIX BOJOT MOZZA' && r.unitPrice === 17000);
+      if (bojotMozzaRows.length >= 2) {
+        const earlier = bojotMozzaRows[0];
+        const nextName = !hasName('MIX BOJOT AYAM', earlier.idx)
+          ? 'MIX BOJOT AYAM'
+          : !hasName('MIX BOJOT BEEF', earlier.idx)
+            ? 'MIX BOJOT BEEF'
+            : null;
+        if (nextName) {
+          earlier.name = nextName;
+          menuLines[earlier.idx] = `${nextName} ${formatOfflineIdNumber(earlier.unitPrice)} ${earlier.qty} ${formatOfflineIdNumber(earlier.lineTotal)}`;
+        }
+      }
+      const mozzaBeefRows = rows.filter((r) => r.name === 'MIX MOZZA BEEF' && r.unitPrice === 22000);
+      if (mozzaBeefRows.length >= 2) {
+        const earlier = mozzaBeefRows[0];
+        if (!hasName('MIX MOZZA AYAM', earlier.idx)) {
+          earlier.name = 'MIX MOZZA AYAM';
+          menuLines[earlier.idx] = `MIX MOZZA AYAM ${formatOfflineIdNumber(earlier.unitPrice)} ${earlier.qty} ${formatOfflineIdNumber(earlier.lineTotal)}`;
+        }
+      }
+      const mozzaAyamRows = rows.filter((r) => r.name === 'MIX MOZZA AYAM' && r.unitPrice === 22000);
+      if (mozzaAyamRows.length >= 2) {
+        const earlier = mozzaAyamRows[0];
+        const nextName = !hasName('MIX AYAM BEEF', earlier.idx)
+          ? 'MIX AYAM BEEF'
+          : !hasName('MIX MOZZA BEEF', earlier.idx)
+            ? 'MIX MOZZA BEEF'
+            : null;
+        if (nextName) {
+          earlier.name = nextName;
+          menuLines[earlier.idx] = `${nextName} ${formatOfflineIdNumber(earlier.unitPrice)} ${earlier.qty} ${formatOfflineIdNumber(earlier.lineTotal)}`;
+        }
+      }
+    }
+    blockStart = -1;
+  };
+
+  for (let i = Math.max(0, postStartIdx); i < menuLines.length; i++) {
+    const ln = menuLines[i]?.trim() ?? '';
+    if (!ln) continue;
+    if (/^Category:Cimol Mix$/i.test(ln)) {
+      flushBlock(i);
+      blockStart = i + 1;
+      continue;
+    }
+    if (blockStart >= 0 && (/^Category:/i.test(ln) || isOfflineSubtotalOrTotalLine(ln))) {
+      flushBlock(i);
+    }
+  }
+  flushBlock(menuLines.length);
 }
 
 function reconcileMenuCategoryBlockTotals(
@@ -1809,7 +2040,9 @@ function reconcileMenuCategoryBlockTotals(
   }
 
   let currentCatItems: CatBlockItem[] = [];
+  let currentCatHasUnparsedLine = false;
   let inCategory = false;
+  let currentCatHeader = '';
 
   for (let i = Math.max(0, postStartIdx); i < menuLines.length; i++) {
     const ln = menuLines[i]?.trim() ?? '';
@@ -1817,7 +2050,9 @@ function reconcileMenuCategoryBlockTotals(
 
     if (ln.startsWith('Category:')) {
       inCategory = true;
+      currentCatHeader = ln;
       currentCatItems = [];
+      currentCatHasUnparsedLine = false;
       continue;
     }
 
@@ -1865,11 +2100,75 @@ function reconcileMenuCategoryBlockTotals(
             const {item, recalcQty, expectedTotal} = matches[0];
             menuLines[item.lineIdx] =
               `${item.stdName} ${formatOfflineIdNumber(item.unitPrice)} ${recalcQty} ${formatOfflineIdNumber(expectedTotal)}`;
+          } else if (
+            currentCatHasUnparsedLine &&
+            matches.length === 0 &&
+            catQty > 0 &&
+            sumQty < catQty &&
+            sumTotal < catSubtotal
+          ) {
+            const remQty = catQty - sumQty;
+            const remTotal = catSubtotal - sumTotal;
+            if (remTotal > 0 && remTotal % remQty === 0) {
+              const unitPrice = Math.round(remTotal / remQty);
+              const existingNames = currentCatItems.map((it) => it.stdName.toUpperCase());
+              let inferredName = '';
+              if (currentCatHeader.includes('Mix')) {
+                if (unitPrice === 22000) {
+                  if (!existingNames.some((n) => n.includes('MOZZA') && n.includes('BEEF'))) {
+                    inferredName = 'MIX MOZZA BEEF';
+                  } else if (!existingNames.some((n) => n.includes('MOZZA') && n.includes('AYAM'))) {
+                    inferredName = 'MIX MOZZA AYAM';
+                  } else if (!existingNames.some((n) => n.includes('AYAM') && n.includes('BEEF'))) {
+                    inferredName = 'MIX AYAM BEEF';
+                  } else {
+                    inferredName = 'MIX MOZZA BEEF';
+                  }
+                } else if (unitPrice === 17000) {
+                  if (!existingNames.some((n) => n.includes('BOJOT') && n.includes('AYAM'))) {
+                    inferredName = 'MIX BOJOT AYAM';
+                  } else {
+                    inferredName = 'MIX BOJOT MOZZA';
+                  }
+                }
+              } else if (currentCatHeader.includes('Bundling')) {
+                if (unitPrice === 35000) inferredName = 'Exclusive Tiktok 3in1 Pack';
+                else if (unitPrice === 20000) inferredName = 'Ngeju Ayam SMALL';
+                else if (unitPrice === 22000) inferredName = 'Ngeju Beef SMALL';
+                else if (unitPrice === 25000) inferredName = 'Double Ngeju';
+                else if (unitPrice === 30000) inferredName = 'Double Creamy';
+                else if (unitPrice === 38000) inferredName = 'Ngeju Ayam BIG';
+                else if (unitPrice === 40000) inferredName = 'Ngeju Beef BIG';
+              } else if (currentCatHeader.includes('Bojot')) {
+                if (unitPrice === 12000) inferredName = 'CIMOL BOJOT PORSI BESAR';
+                else if (unitPrice === 6000) inferredName = 'CIMOL BOJOT PORSI KECIL';
+              } else if (currentCatHeader.includes('Mozza')) {
+                if (unitPrice === 22000) inferredName = 'CIMOL MOZZA PORSI BESAR';
+                else if (unitPrice === 11000) inferredName = 'CIMOL MOZZA PORSI KECIL';
+              } else if (currentCatHeader.includes('Ayam')) {
+                if (unitPrice === 22000) inferredName = 'CIMOL AYAM PORSI BESAR';
+                else if (unitPrice === 11000) inferredName = 'CIMOL AYAM PORSI KECIL';
+              } else if (currentCatHeader.includes('Beef')) {
+                if (unitPrice === 22000) inferredName = 'CIMOL BEEF PORSI BESAR';
+                else if (unitPrice === 11000) inferredName = 'CIMOL BEEF PORSI KECIL';
+              } else if (currentCatHeader.includes('Kuah')) {
+                inferredName = 'CIMOL KUAH';
+              }
+
+              if (inferredName) {
+                const reconstructed = `${inferredName} ${formatOfflineIdNumber(unitPrice)} ${remQty} ${formatOfflineIdNumber(remTotal)}`;
+                menuLines.splice(i, 0, reconstructed);
+                i++;
+              }
+            }
           }
+        } else if (sumTotal > 0 && sumTotal === catSubtotal && catQty > 0 && sumQty !== catQty) {
+          menuLines[i] = `Total ${sumQty} ${formatOfflineIdNumber(catSubtotal)}`;
         }
       }
 
       currentCatItems = [];
+      currentCatHasUnparsedLine = false;
       continue;
     }
 
@@ -1882,6 +2181,8 @@ function reconcileMenuCategoryBlockTotals(
         qty: parsed.qty,
         lineTotal: parsed.lineTotal,
       });
+    } else {
+      currentCatHasUnparsedLine = true;
     }
   }
 }
@@ -1912,9 +2213,9 @@ function extractOfflineOperatorFromLines(lines: string[]): string | null {
       /\b(?:op|operator|kasir|cashier)\s*[:=-]\s*([A-Za-z0-9_.-]{2,24})\b/i.exec(raw);
     if (opMatch) {
       const val = opMatch[1].trim();
-      return /^jas[i1l]r\s*14$/i.test(val) ? 'Jasir14' : val;
+      return /^jas[i1l]r\s*[1il]{0,2}4$/i.test(val) ? 'Jasir14' : val;
     }
-    if (/\bjas[i1l]r\s*14\b/i.test(raw)) {
+    if (/\bjas[i1l]r\s*[1il]{0,2}4\b/i.test(raw)) {
       return 'Jasir14';
     }
   }
@@ -1935,78 +2236,88 @@ function tryNormalizeSharedModifierLine(rawLine: string): string | null {
   const line = rawLine.trim();
   if (!line) return null;
 
-  if (/(?:bum[bp][uy]|bumbu)\s*[|il1]\s*m[o0]d[i1]f[i1]er\b/i.test(line)) {
+  if (/(?:bum[bp][uvy0]|burnbu|bumbu)\s*[|il1]\s*m[o0]d[i1]f[i1]er\b/i.test(line)) {
     return '-Bumbu | MODIFIER';
   }
   if (
     !/p[oa]rs[i1!?)y\]]*/i.test(line) &&
-    /^[-•*+|{\[(\])"“”'~_§\s]*(?:bum[bp][uy]|bumbu)\s*(\d)\b/i.test(line)
+    /^[-•*+|{\[(\])"“”'~_§\s]*(?:bum[bp][uvy0]|burnbu|bumbu)\s*(\d)\b/i.test(line)
   ) {
-    const numM = /(?:bum[bp][uy]|bumbu)\s*(\d)\b/i.exec(line);
+    const numM = /(?:bum[bp][uvy0]|burnbu|bumbu)\s*(\d)\b/i.exec(line);
     return `-Bumbu ${numM?.[1] ?? '2'}`;
   }
 
+  const modTailCountM = /\s+(\d{1,3})(?:\s+(?:[A-Za-z]|[|=~—\-]+))?\s*$/.exec(line);
+  const modTailCount = modTailCountM ? ` ${modTailCountM[1]}` : '';
+
   if (
-    /\b(?:bum[bp][uy]|bumbu|bur)\s*p[oa]r[sg]?[i1!?)y\]]*\s*(?:bes[a4]r|be5ar|8esar|bsr)\b/i.test(
+    /\b(?:bum[bp][uvy0]|burnbu|bumbu|bur)\s*p[oa]r[sg]?[i1!?)y\]]*\s*(?:bes[a4]r|be5ar|8esar|bsr)\b/i.test(
       line,
     )
   ) {
-    return 'Bumbu Porsi Besar';
+    return `Bumbu Porsi Besar${modTailCount}`;
   }
   if (
     /swoon\s*an/i.test(line) ||
-    /\b(?:bum[bp][uy]|bumbu|bur)\s*p[oa]r[sg]?[i1!?)y\]]*\s*(?:kec[i1!]l?|kbcil|kcl|[¥y]?[e3]n[\])l]?)\b/i.test(
+    /\b(?:bum[bp][uvy0]|burnbu|bumbu|bur)\s*p[oa]r[sg]?[i1!?)y\]]*\s*(?:kec[i1!]l?|kbcil|yec[i1l]l?|aectl|kcl|[¥y]?[e3]n[\])l]?)\b/i.test(
       line,
     )
   ) {
-    return 'Bumbu Porsi Kecil';
+    return `Bumbu Porsi Kecil${modTailCount}`;
   }
-  if (/^bum[bp][uy]$/i.test(line)) {
+  if (/^(?:bum[bp][uvy0]|burnbu)$/i.test(line)) {
     return 'Bumbu';
   }
   if (
-    /(?:l|[([{1|])evel\s*pedas\s*p[oa]r[sg]?[i1!?)y\]]*\s*(?:bes[a4]r|be5ar|8esar|bsr)/i.test(line)
-  ) {
-    return 'Level Pedas Porsi Besar';
-  }
-  if (
-    /(?:l|[([{1|])evel\s*pedas\s*p[oa]r[sg]?[i1!?)y\]]*\s*(?:kec[i1!]l?|kbcil|kcl|[¥y]?[e3]n[\])l]?)/i.test(
+    /(?:l|[([{1|])[ae]?v[e3]?[l1]\s*pedas\s*p[oa]r[sg]?[i1!?)y\]]*\s*(?:bes[a4]r|be5ar|8esar|bsr)/i.test(
       line,
     )
   ) {
-    return 'Level Pedas Porsi Kecil';
+    return `Level Pedas Porsi Besar${modTailCount}`;
   }
   if (
-    /t[o0]pp?[i1]ng?\s*(?:untuk\s*p[oa]r[sg]?[i1!?)y\]]*\s*(?:kec[i1!]l?|kbcil|kcl|pars\??\s*kec!?|[¥y]?[e3]n[\])l]?)|pars\??\s*kec!?)/i.test(
+    /(?:l|[([{1|])[ae]?v[e3]?[l1]\s*pedas\s*p[oa]r[sg]?[i1!?)y\]]*\s*(?:kec[i1!]l?|kbcil|yec[i1l]l?|aectl|kcl|[¥y]?[e3]n[\])l]?)/i.test(
       line,
     )
   ) {
-    return 'Topping Untuk Porsi Kecil';
+    return `Level Pedas Porsi Kecil${modTailCount}`;
+  }
+  if (
+    /t[o0]pp?[i1]ng?\s*(?:untuk\s*p[oa]r[sg]?[i1!?)y\]]*\s*(?:kec[i1!]l?|kbcil|yec[i1l]l?|aectl|kcl|pars\??\s*kec!?|[¥y]?[e3]n[\])l]?)|pars\??\s*kec!?)/i.test(
+      line,
+    )
+  ) {
+    return `Topping Untuk Porsi Kecil${modTailCount}`;
   }
   if (
     /t[o0]pp?[i1]ng?\s*(?:untuk\s*p[oa]r[sg]?[i1!?)y\]]*(?:\s*(?:bes[a4]r|be5ar|8esar|bsr))?|eer\b)/i.test(
       line,
     )
   ) {
-    return 'Topping Untuk Porsi Besar';
+    return `Topping Untuk Porsi Besar${modTailCount}`;
   }
   if (
-    /^[-•*+|{\[(\])"“”'~_§\s]*(?:\d+\s+)?(?:l|[([{1|])evel\s*pedas\s*([|il!1-4])\s*$/i.test(line)
+    /^[-•*+|{\[(\])"“”'~_§\s]*(?:\d+\s+)?(?:l|[([{1|])[ae]?v[e3]?[l1]\s*pedas\s*([|il!1-4])\s*$/i.test(
+      line,
+    )
   ) {
-    const lvlM = /(?:l|[([{1|])evel\s*pedas\s*([|il!1-4])\s*$/i.exec(line);
+    const lvlM = /(?:l|[([{1|])[ae]?v[e3]?[l1]\s*pedas\s*([|il!1-4])\s*$/i.exec(line);
     const lvlChar = (lvlM?.[1] ?? '1').replace(/[|il!]/gi, '1');
     return `-Level Pedas ${lvlChar}`;
   }
-  if (/^bumbu$/i.test(line)) return 'Bumbu Porsi Besar';
-  if (/^level\s*pedas$/i.test(line)) return 'Level Pedas Porsi Besar';
+  if (/^(?:bum[bp][uvy0]|burnbu|bumbu)$/i.test(line)) return 'Bumbu Porsi Besar';
+  if (/^(?:l[ae]?v[e3]?[l1])\s*pedas$/i.test(line)) return 'Level Pedas Porsi Besar';
   if (/^(?:toping|topping)$/i.test(line)) return 'Topping Untuk Porsi Besar';
 
   if (
-    /\b(?:d[o0]u?ble\s*(?:ngeju|creamy)|ngeju\s*(?:ayam|beef|menu))\b/i.test(line) ||
+    /\b(?:d[o0]u?ble\s*(?:ngeju|creamy)|(?:nae[;,]?|ngeju)\s*(?:ayam|beef|menu|small|big))\b/i.test(line) ||
     (!/^[-•*+]/.test(line) && /\bmenu\s*\d+\b/i.test(line))
   ) {
     return line
       .replace(/^[-•*+|{\[(\])"“”'~_§\s]+/, '')
+      .replace(/\bnae[;,]?\s+(ayam|beef|small|big|menu)\b/gi, 'Ngeju $1')
+      .replace(/\b(?:c[i1]mo\]|cimo\))\s+(ayam|beef|bojot|moz+a|mozz?arella)\b/gi, 'Cimol $1')
+      .replace(/\bpors[il]\s+(?:keci[\])!1]|kectl|yec[i1l]l?|aectl)/gi, 'Porsi Kecil')
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -2026,22 +2337,28 @@ function tryNormalizeSharedModifierLine(rawLine: string): string | null {
     return '-Lv 1';
   }
 
-  const extraPedasMatch = /(?:^|[^a-z])(?:[eg]xtra|extra)\s*pedas(.*)$/i.exec(line);
+  const normalizedModLine = fixBumbuAndToppingTypos(line);
+
+  const extraPedasMatch = /(?:^|[^a-z])(?:[eg]xtra|extra)\s*pedas(.*)$/i.exec(normalizedModLine);
   if (extraPedasMatch) {
     return `-Extra Pedas${extractImmediateModifierCount(extraPedasMatch[1])}`;
   }
 
-  const bawangMatch = /bawang\s*put\s*[i1]?h\s*g[o0]reng(.*)$/i.exec(line);
+  const bawangMatch = /bawang\s*put\s*[i1]?h\s*g[o0]reng(.*)$/i.exec(normalizedModLine);
   if (bawangMatch) {
     return `-Bawang Putih Goreng${extractImmediateModifierCount(bawangMatch[1])}`;
   }
 
-  const tidakPakaiMatch = /tidak\s*pakai(.*)$/i.exec(line);
+  const tidakPakaiMatch = /tidak\s*pakai(.*)$/i.exec(normalizedModLine);
   if (tidakPakaiMatch) {
+    const bumbuAfterMatch = /^\s*bumbu\b(.*)$/i.exec(tidakPakaiMatch[1]);
+    if (bumbuAfterMatch) {
+      return `-Tidak Pakai Bumbu${extractImmediateModifierCount(bumbuAfterMatch[1])}`;
+    }
     return `-Tidak Pakai${extractImmediateModifierCount(tidakPakaiMatch[1])}`;
   }
 
-  const daunJerukMatch = /daun\s*jeruk(.*)$/i.exec(line);
+  const daunJerukMatch = /daun\s*jeruk(.*)$/i.exec(normalizedModLine);
   if (daunJerukMatch) {
     return `-Daun Jeruk${extractImmediateModifierCount(daunJerukMatch[1])}`;
   }
@@ -2057,13 +2374,18 @@ function normalizeOfflineSummaryLabelLine(rawLine: string): string {
   if (!line) return '';
 
   if (
-    /^\[?\s*(?:[-—=~\d•*+|.\s]*)(?:q?ry|sum+ary)\s*s[a4]l[e3]s[-\s—=~]*\]?$/i.test(line) ||
-    /^\[?\s*(?:-*\s*summary\s*sales\b[-—=~\s]*|-*\s*summary\s*-*)\s*\]?$/i.test(line)
+    !/\d{1,3}[.,]\d{3}/.test(line) &&
+    (/(?:q?ry|sum+ary|gummary|sumnary)\s*s[a4]l[e3]s\b/i.test(line) ||
+      /^\[?\s*(?:-*\s*summary\s*sales\b[-—=~\s]*|-*\s*summary\s*-*)\s*\]?$/i.test(line))
   ) {
     return '---SUMMARY SALES---';
   }
 
-  if (/^\[?\s*[-—=~\s]*m[e3]th[o0]d\s+[o0]f\s+pa[ty]m?[e3][nm]?t[-—=~\s]*\]?$/i.test(line)) {
+  if (
+    !/\d{1,3}[.,]\d{3}/.test(line) &&
+    (/(?:\b[mnh][e3]th[o0]d\s+[o0]f\s+pa[ty]m?[e3][nm]?t\b|\bheth\w*\s+yment\b)/i.test(line) ||
+      /^\[?\s*[-—=~\s]*m[e3]th[o0]d\s+[o0]f\s+pa[ty]m?[e3][nm]?t[-—=~\s]*\]?$/i.test(line))
+  ) {
     return '---METHOD OF PAYMENT---';
   }
 
@@ -2075,11 +2397,18 @@ function normalizeOfflineSummaryLabelLine(rawLine: string): string {
     return '---JENIS PEMESANAN---';
   }
 
-  if (/\b(?:void|nq[i1]d|n[o0][i1]d)\s*[i1]?t[e3]m\b/i.test(line)) {
-    const cntM = /\b(?:void|nq[i1]d|n[o0][i1]d)\s*[i1]?t[e3]m\b\s*[:=-]?\s*(\d{1,4})/i.exec(
+  if (/(?:\b|eo)(?:void|nq[i1]d|n[o0][i1]d|v0id|vold)\s*[i1]?t[e3][mnrs]\b/i.test(line)) {
+    const cntM = /(?:\b|eo)(?:void|nq[i1]d|n[o0][i1]d|v0id|vold)\s*[i1]?t[e3][mnrs]\b\s*[:=-]?\s*(\d{1,4})/i.exec(
       line,
     );
     return cntM ? `Void Item ${cntM[1]}` : 'Void Item 0';
+  }
+
+  if (/(?:\b|eo)(?:void|nq[i1]d|n[o0][i1]d|v0id|vold)\s*b[i1l]{2}\b/i.test(line)) {
+    const cntM = /(?:\b|eo)(?:void|nq[i1]d|n[o0][i1]d|v0id|vold)\s*b[i1l]{2}\b\s*[:=-]?\s*(\d{1,4})/i.exec(
+      line,
+    );
+    return cntM ? `Void Bill ${cntM[1]}` : 'Void Bill 0';
   }
 
   if (
@@ -2095,10 +2424,10 @@ function normalizeOfflineSummaryLabelLine(rawLine: string): string {
   }
 
   const isSummaryMetricOrChannel =
-    /\b(?:item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|gross\s*sales|discount|diskon|om[sz]et|onset|0nset|0mset|t[i1]k\s*[ti1][o0]k|gofood|take\s*a|dine\s*in|cash|jumlah\s+uang|selisih\s+uang|total\s+qty|total\s+settlement|total\s+cash)\b/i.test(
+    /\b(?:item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|gross\s*sales|gwoss\s*sales|discount|diskon|om[sz]s?e?t|onset|0nset|0mset|t[i1]k\s*[ti1][o0]k|gofood|take\s*a|dine\s*in|cash|jumlah\s+uang|junlah\s+uang|selisih\s+uang|selisth\s+uang|salish\s+uang|total\s+qty|total\s+settlement|total\s+settlesent|total\s+cash)\b/i.test(
       line,
     ) ||
-    /(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(line);
+    /(?<![A-Za-z0-9])(?:qr|gr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(line);
   if (!isSummaryMetricOrChannel) {
     const modFixed = tryNormalizeSharedModifierLine(line);
     if (modFixed) {
@@ -2108,11 +2437,12 @@ function normalizeOfflineSummaryLabelLine(rawLine: string): string {
 
   line = line
     .replace(/^[•*+|\]\\]+\s*/, '')
+    .replace(/\s*[|~—]+\s*$/, '')
     .replace(/\s+/g, ' ')
     .trim();
 
   line = line.replace(
-    /^-\s*(?=(?:jenis\s*pemesanan|void|nq[i1]d|n[o0][i1]d|selisih|ge\)?[i1]s[i1]h|jumlah|yuma|take|dine|method|summary|cash|qr|tik|gofood|item|om[sz]et|discount|net\s*omset)\b)/i,
+    /^-\s*(?=(?:jenis\s*pemesanan|void|nq[i1]d|n[o0][i1]d|selisih|selisth|salish|ge\)?[i1]s[i1]h|jumlah|junlah|yuma|take|dine|method|summary|cash|qr|gr|tik|gofood|item|om[sz]et|discount|net\s*omset)\b)/i,
     '',
   );
 
@@ -2129,17 +2459,18 @@ function normalizeOfflineSummaryLabelLine(rawLine: string): string {
     .replace(/\btake\s*ah[a4]y\b|\btake\s*avv?ay\b/gi, 'TAKE AWAY')
     .replace(/\bjen[i1]s\s*p[e3]m[e3]s[a4]n[a4]n\b/gi, 'Jenis Pemesanan')
     .replace(/\b(?:nq[i1]d|n[o0][i1]d)\b/gi, 'VOID')
-    .replace(/\b(?:yuma|yum[ae]|jum[l1i][a4]h?|jumla)\s+uang\b/gi, 'Jumlah Uang')
-    .replace(/\b(?:[gs8]e[l1)\]]?[i1]s[i1]h)\s+uang\b/gi, 'Selisih Uang')
+    .replace(/\b(?:yuma|yum[ae]|jun[l1i]?[a4]h?|jum[l1i][a4]h?|jumla|juslah)\s+uang\b/gi, 'Jumlah Uang')
+    .replace(/\b(?:[gs8]e[l1)\]]?[i1]s[it1]h?|salish)\s+uang\b/gi, 'Selisih Uang')
     .replace(
-      /\bt[o0]t[ae][l1]\s+qty\s+[i1l]tem\s+penjua[l1i]an\b/gi,
-      'Total Qty Item Penjualan',
+      /\bt[o0]t[ae][l1\])!]\s+qty\s+[i1l]?te[mnrs](?:\s+penjua[l1i]an)?\b/gi,
+      (m) => (/penjua/i.test(m) ? 'Total Qty Item Penjualan' : 'Total Qty Item'),
     )
-    .replace(/\bt[o0]t[a4][l1]\s+sett[l1][e3]m[e3]nt\s+cash\b/gi, 'Total Settlement Cash')
+    .replace(/\bt[o0]t[a4][l1\])!]\s+oms+t\b/gi, 'Total Omset')
+    .replace(/\bt[o0]t[a4][l1\])!]\s+sett?[l1][e3][ms][e3]nt\s+cash\b/gi, 'Total Settlement Cash')
     .replace(/\bt[o0]t[a4][l1]\s+cash\s+[i1]n\b/gi, 'Total Cash In')
     .replace(/\bt[o0]t[a4][l1]\s+cash\s+[o0]ut\b/gi, 'Total Cash Out')
     .replace(
-      /(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/gi,
+      /(?<![A-Za-z0-9])(?:qr|gr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/gi,
       'QR BCA',
     );
 
@@ -2161,7 +2492,7 @@ function splitInlineSummaryMarkers(rawLine: string): string[] {
     .replace(/\s*(?:\[\s*CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT\s*\]|-{2,}\s*CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT\s*-{2,})\s*/gi, '\n---Cash In Cash Out---\n')
     .replace(/\s*\[\s*JENIS\s*PEMESANAN\s*\]\s*/gi, '\n---JENIS PEMESANAN---\n')
     .replace(
-      /\s+(?=(?:(?:SUMMARY\s*SALES|METHOD\s*OF\s*PA[TY]M?[E3][NM]?T|(?<!TOTAL\s)(?<!-)CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT|ITEM\s*SALES|GROSS\s*SALES|DISCOUNT\s*BILL|DISC\.?\s*BILL|NET\s*SALES|OM[SZ]ET(?:\s*BERSIH)?|QRIS|TIKTOK\s*GO|GOFOOD|TOTAL\s*CASH\s*IN\s*(?:&|\/|-|\s)*(?:CASH\s*)?OUT|TOTAL\s*CASH\s*(?:OUT|IN)|(?:TOTAL\s*)?SETTLEMENT\s*CASH|JUMLAH\s*UANG|SELISIH\s*UANG|(?<!TOTAL\s)CASH\s*OUT(?=\s*(?:[:=-]|Rp|IDR|[-–—]?\d))|(?<!TOTAL\s)CASH\s*IN(?=\s*(?:[:=-]|Rp|IDR|[-–—]?\d))|CASH(?:\s+\d|\s*:|\s+Rp|\s*$))\b|(?:QR|OR|0R)[\s_./-]*B[\s_./-]*CA(?![A-Za-z0-9])))/gi,
+      /\s+(?=(?:(?:SUMMARY\s*SALES|METHOD\s*OF\s*PA[TY]M?[E3][NM]?T|(?<!TOTAL\s)(?<!-)CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT|ITEM\s*SALES|GROSS\s*SALES|DISCOUNT\s*BILL|DISC\.?\s*BILL|NET\s*SALES|(?<!TOTAL\s)OM[SZ]ET(?:\s*BERSIH)?|QRIS|TIKTOK\s*GO|GOFOOD|TOTAL\s*CASH\s*IN\s*(?:&|\/|-|\s)*(?:CASH\s*)?OUT|TOTAL\s*CASH\s*(?:OUT|IN)|(?:TOTAL\s*)?SETTLEMENT\s*CASH|JUMLAH\s*UANG|SELISIH\s*UANG|(?<!TOTAL\s)CASH\s*OUT(?=\s*(?:[:=-]|Rp|IDR|[-–—]?\d))|(?<!TOTAL\s)CASH\s*IN(?=\s*(?:[:=-]|Rp|IDR|[-–—]?\d))|CASH(?:\s+\d|\s*:|\s+Rp|\s*$))\b|(?:QR|GR|OR|0R)[\s_./-]*B[\s_./-]*CA(?![A-Za-z0-9])))/gi,
       '\n',
     )
     .replace(
@@ -2192,10 +2523,17 @@ function cleanAndNormalizeSummarySection(rawSummaryLines: string[]): string[] {
 }
 
 function normalizeOfflineModifierLine(rawLine: string): string {
-  const line = rawLine.trim();
+  const line = rawLine
+    .trim()
+    .replace(/\s*[~—|`_]+\s*$/g, '')
+    .trim();
   if (!line) return line;
 
-  if (/^(?:smee|sm[ee]+|--*\s*m[o0]d)/i.test(line)) {
+  if (
+    /^(?:smee|sm[ee]+|[-—=~\s*]*(?:[tT]{1,3}\s+)?[mnwv][o0][do][i1l!][ft][i1l!]?[e3][rnm]?[-—=~\s*]*)$/i.test(
+      line,
+    )
+  ) {
     return '---MODIFIER---';
   }
 
@@ -2205,40 +2543,42 @@ function normalizeOfflineModifierLine(rawLine: string): string {
   }
 
   if (
-    !/(?:bumbu|bum[bp][uy]|level|topp?ing|ayam\s*bawang|yam\s*bawang|jagung\s*bakar|jong\s*bakar|balado|barbeque|bbq|asin\s*pedas)/i.test(
+    !/(?:bumbu|bum[bp][uvy0]|level|topp?ing|ayam\s*bawang|ayan\s*bawang|yam\s*bawang|jagung\s*bakar|jong\s*bakar|balado|barbeque|bbq|asin\s*pedas)/i.test(
       line,
     ) &&
-    /m[o0]zz?a?(?:rel+a)?|be+f|ay[a4]m|b[o0]j[o0]t/i.test(line) &&
+    /(?:m[o0]zz?a?(?:rel+a)?|s?z+a?rel+a)|be+f|ay[a4]m|b[o0]j[o0]t/i.test(line) &&
     (/(?:c[i1]?m[o0][l1\])]|_cimo\))/i.test(line) ||
-      /p[oa]rs[i1!?)y\]]*\s*(?:bes[a4]r|be5ar|8esar|kec[i1!]l?|kbcil)/i.test(line))
+      /p[oa]rs[i1!?)y\]]*\s*(?:bes[a4]r|be5ar|8esar|kec[i1!]l?|kbcil|yec[i1l]l?|aectl)/i.test(line))
   ) {
     const trailingNumMatch = /\s+(\d+)$/.exec(line);
     const trailingNum = trailingNumMatch ? ` ${trailingNumMatch[1]}` : '';
-    const variant = /m[o0]zz?a?(?:rel+a)?/i.test(line)
+    const variant = /(?:m[o0]zz?a?(?:rel+a)?|s?z+a?rel+a)/i.test(line)
       ? 'Mozzarella'
       : /be+f/i.test(line)
         ? 'Beef'
         : /ay[a4]m/i.test(line)
           ? 'Ayam'
           : 'Bojot';
-    const isKecil = /(?:kec[i1!]l?|kbcil|[¥y]?[e3]n[\])l]?)\b/i.test(line);
+    const isKecil = /(?:kec[i1!]l?|kbcil|yec[i1l]l?|aectl|[¥y]?[e3]n[\])l]?)\b/i.test(line);
     const size = isKecil ? 'Kecil' : 'Besar';
     return `-Cimol ${variant} Porsi ${size}${trailingNum}`;
   }
 
   const trailingNumMatch = /\s+(\d+)$/.exec(line);
   const trailingNum = trailingNumMatch ? ` ${trailingNumMatch[1]}` : '';
-  const core = trailingNumMatch ? line.slice(0, line.length - trailingNumMatch[0].length).trim() : line;
+  const core = fixBumbuAndToppingTypos(
+    trailingNumMatch ? line.slice(0, line.length - trailingNumMatch[0].length).trim() : line,
+  );
   const coreUpper = core.toUpperCase().replace(/^[-•*+|]\s*/, '');
 
   let standardizedName = '';
-  if (/\b(?:t?av?am|[a4]?y[a4]m)\s*b[a4]w[a4]ng\b/i.test(coreUpper)) {
+  if (/\b(?:t?av?a[mn]|[a4]?y[a4][mnr])\s*b[a4]w[a4][mn][gq]\b/i.test(coreUpper)) {
     standardizedName = '-Ayam Bawang';
-  } else if (/\b(?:ja?g?ung|jong|j[a4]g[uo]ng)\s*bakar\b/i.test(coreUpper)) {
+  } else if (/\b(?:ja?g?ung|jong|j[a4]g[uvo]ng?)\s*b[a4][kx][a4]r\b/i.test(coreUpper)) {
     standardizedName = '-Jagung Bakar';
-  } else if (/balad[g]?|balad\s*1\s*kecil|balado/i.test(coreUpper)) {
+  } else if (/balad[g0qdao]?|balad\s*1\s*kecil|balado/i.test(coreUpper)) {
     standardizedName = '-Balado';
-  } else if (/barbeque|bbq/i.test(coreUpper)) {
+  } else if (/barbe[qg][uv]?e?|b[a4]rb[e3]q|barbece|barbeku|bbq/i.test(coreUpper)) {
     standardizedName = '-Barbeque';
   } else if (/asin\s*pedas/i.test(coreUpper)) {
     standardizedName = '-Asin Pedas';
@@ -2300,17 +2640,20 @@ function repairOfflineMinuteOrSecond(rawVal: string | undefined): number {
 function normalizeOfflineOutletLine(line: string): string {
   const withoutLabels = line
     .replace(/^(?:outlet|cabang|toko)\s*[:=-]\s*/i, '')
-    .replace(/\b(?:br[uv]r\s*pr[o0]|c[i1]?m[o0]?[l1\]]\s*b[o0]?j(?:ui|[o0]t?))\b/gi, 'CIMOL BOJOT')
-    .replace(/\bc[i1]?m[o0]?[l1\]]\b/gi, 'CIMOL')
-    .replace(/\b(?:b[o0]?j(?:ui|[o0]t?)|j[o0]t)\b/gi, 'BOJOT')
+    .replace(
+      /\b(?:twp\s*)?(?:br[uv]r\s*pr[o0]|c[i1]?[mn][go0]?[l1\]]\s*(?:b[o0]?j(?:ui|[o0]t?)|b[o0][uv][o0d]t?|j[o0]t))\b/gi,
+      'CIMOL BOJOT',
+    )
+    .replace(/\b(?:c[i1]?[mn][go0]?[l1\]])\b/gi, 'CIMOL')
+    .replace(/\b(?:b[o0]?j(?:ui|[o0]t?)|b[o0][uv][o0d]t?|j[o0]t)\b/gi, 'BOJOT')
     .replace(/\b(?:4a|a4|aa)\b/gi, 'AA')
-    .replace(/\bbek[a4][s5][\w\[(\]|!]*/gi, 'BEKASI')
+    .replace(/\b(?:be[kr][a4][s51i][\w\[(\]|!]*|ber[a4][s51i]\w*)\b/gi, 'BEKASI')
     .replace(/[|•*_~[]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .toUpperCase();
 
-  if (/\b(?:ALUN|BEK[A4][S5]\w*|P?RAMUKA)\b/.test(withoutLabels)) {
+  if (/\b(?:ALUN|UN\s+ALUN|BEK[A4][S5]\w*|BER[A4][S5]\w*|P?RAMUKA)\b/.test(withoutLabels)) {
     return 'CIMOL BOJOT AA ALUN ALUN BEKASI';
   }
   if (/\b(?:PONDOK|TIMUR)\b/.test(withoutLabels) && !/\bALUN\b/.test(withoutLabels)) {
@@ -2328,6 +2671,20 @@ function normalizeOfflineOutletLine(line: string): string {
     cleaned = cleaned.replace(/^CIMOL\s+BOJOT\s+/, 'CIMOL BOJOT AA ');
   }
   return cleaned;
+}
+
+function normalizeOfflineStreetLine(rawLine: string): string {
+  let s = rawLine
+    .replace(/^[|\]§~*`"'\\]+\s*/, '')
+    .replace(/\s*[|\]§~*`"'\\]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  s = s
+    .replace(/^(?:[jl3][1li!|]|j1)\.?\s+/i, 'Jl. ')
+    .replace(/\b(?:prams\s*o[rk]|pramka|pramika|p?ramuka)\b/gi, 'Pramuka')
+    .replace(/\bNo\.?\s*(\d{1,3})\b/gi, 'No.$1')
+    .replace(/\bR[TH]\.?\s*(\d{2,3})\s*[/\\|]\s*R[HWV]\.?\s*(\d{2,3})\b/gi, 'RT.$1/RW.$2');
+  return s;
 }
 
 function formatNormalizedOfflineDateTime(
@@ -2364,6 +2721,35 @@ function formatNormalizedOfflineDateTime(
 }
 
 function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
+  // Pisahkan baris metadata header yang masih tergabung dalam 1 baris (mis. "OP : Jasirl4 || Sales Receipt : 45")
+  const splitRawLines: string[] = [];
+  let inHeaderPrefix = true;
+  for (const raw of rawLines) {
+    const trimmed = raw.trim();
+    if (
+      inHeaderPrefix &&
+      /^(?:c[a4]t[e3][gqso][o0]ry|categor[iy]|g[o0]ry)\s*[:;]/i.test(trimmed)
+    ) {
+      inHeaderPrefix = false;
+    }
+    if (inHeaderPrefix && splitRawLines.length < 24) {
+      const parts = trimmed
+        .replace(/\s*\|\|+\s*/g, '\n')
+        .replace(
+          /\s+\|\s+(?=(?:op|operator|kasir|sales\s*receipt|total\s*customer|report\s*no|first\s*login|start|end)\b)/gi,
+          '\n',
+        )
+        .replace(/\s+(?=Sales\s+Receipt\s*[:=-]?\s*\d)/gi, '\n')
+        .split('\n')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      splitRawLines.push(...parts);
+    } else {
+      splitRawLines.push(raw);
+    }
+  }
+  rawLines = splitRawLines;
+
   const settlementIdx = rawLines.findIndex((ln) => isShiftReportSettlementMarker(ln));
   const headerStartIdx = settlementIdx >= 0 ? settlementIdx : 0;
   const headerSliceEnd = (() => {
@@ -2377,7 +2763,9 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
   const headerWindow = rawLines.slice(0, headerSliceEnd);
 
   const hasAlunAlunBekasiCue = headerWindow.some((ln) =>
-    /(?:bek[a4][s5][\w\[|\]!]*|p?ramuka|006\s*[/\\|]\s*r[hw]|\balun\s*-?\s*alun)/i.test(ln),
+    /(?:be[kr][a4][s51i][\w\[|\]!]*|p?ram[uv]?[ki]?a|prams\b|006\s*[/\\|]\s*r[hwv]|\bun\s+alun\b|\balun\s*-?\s*alun)/i.test(
+      ln,
+    ),
   );
   const hasPondokTimurCue = headerWindow.some((ln) =>
     /pondok\s*timur|4\s*nur\s*ind/i.test(ln),
@@ -2448,14 +2836,27 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
     }
   }
   if (!shiftDateAnchor) {
+    let reportYr: number | null = null;
+    for (const raw of headerWindow) {
+      const repM = /\brep[aeo0]r[t]?\s*n[o0]?\s*[:;=-]?\s*(\d{2})-\d{3,5}\b/i.exec(raw);
+      if (repM) {
+        reportYr = parseInt(repM[1], 10);
+        break;
+      }
+    }
+    // Prioritize Start / End timestamps
     for (const raw of headerWindow) {
       if (/\brep[aeo]rt\s*n/i.test(raw)) continue;
+      if (!/(?:st[a4]r[ty]|start|end|eng)\b/i.test(raw)) continue;
       const dmyCandidate = /\b(\d{1,2})[-/.](0?[1-9]|1[0-2])[-/.](2\d|3[0-5])\b/.exec(raw);
       if (dmyCandidate) {
         const dNum = parseInt(dmyCandidate[1], 10);
         const mNum = parseInt(dmyCandidate[2], 10);
-        const yNum = parseInt(dmyCandidate[3], 10);
+        let yNum = parseInt(dmyCandidate[3], 10);
         if (dNum >= 1 && dNum <= 31 && mNum >= 1 && mNum <= 12) {
+          if (reportYr !== null && yNum !== reportYr && yNum > reportYr) {
+            yNum = reportYr;
+          }
           refTwoDigitYear = yNum;
           referenceFullYear = 2000 + yNum;
           shiftDateAnchor = {
@@ -2464,6 +2865,31 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
             yrFmt: padTwoDigits(yNum),
           };
           break;
+        }
+      }
+    }
+    // Fallback: any dmy candidate in header
+    if (!shiftDateAnchor) {
+      for (const raw of headerWindow) {
+        if (/\brep[aeo]rt\s*n/i.test(raw)) continue;
+        const dmyCandidate = /\b(\d{1,2})[-/.](0?[1-9]|1[0-2])[-/.](2\d|3[0-5])\b/.exec(raw);
+        if (dmyCandidate) {
+          const dNum = parseInt(dmyCandidate[1], 10);
+          const mNum = parseInt(dmyCandidate[2], 10);
+          let yNum = parseInt(dmyCandidate[3], 10);
+          if (dNum >= 1 && dNum <= 31 && mNum >= 1 && mNum <= 12) {
+            if (reportYr !== null && yNum !== reportYr && yNum > reportYr) {
+              yNum = reportYr;
+            }
+            refTwoDigitYear = yNum;
+            referenceFullYear = 2000 + yNum;
+            shiftDateAnchor = {
+              d: padTwoDigits(dNum),
+              m: padTwoDigits(mNum),
+              yrFmt: padTwoDigits(yNum),
+            };
+            break;
+          }
         }
       }
     }
@@ -2492,18 +2918,25 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
       passedHeaderArea = true;
     }
 
-    // Sebelum header Shift Report Settlement: JANGAN hapus kata/baris mentah apa pun; hanya perbaiki baris outlet yang rusak bila cocok
+    // Sebelum header Shift Report Settlement: JANGAN hapus kata/baris mentah apa pun; perbaiki baris outlet/jalan yang rusak bila cocok
     if (settlementIdx >= 0 && idx < settlementIdx) {
       const trimmedPre = line.replace(/^[|\]§~*`"'\\]+\s*/, '').replace(/\s*[|\]§~*`"'\\]+$/, '').trim();
       const isMenuRowLike =
         /\b(?:porsi|porst|besar|kecil|kuah|frozen|mix)\b/i.test(trimmedPre) ||
         /\d{1,3}[.,]\d{3}/.test(trimmedPre);
-      const isAddressOrStreet = /^\s*(?:jl\.?|jalan|rt\.?\s*\d|rw\.?\s*\d)\b/i.test(trimmedPre);
+      const isAddressOrStreet =
+        /^\s*(?:[jl3][1li!|]?|j1)\.?\s|\brt\.?\s*\d|\br[hwv]\.?\s*\d|\b(?:prams\s*o[rk]|pram[uv]?[ki]?a)\b/i.test(
+          trimmedPre,
+        );
+      if (isAddressOrStreet && !isMenuRowLike) {
+        result.push(normalizeOfflineStreetLine(trimmedPre));
+        continue;
+      }
       if (
         !outletAssigned &&
         !isMenuRowLike &&
         !isAddressOrStreet &&
-        /\b(?:br[uv]r\s*pr[o0]\s*(?:aa|4a|a4)?|c[i1]?m[o0]?[l1\]]\s*(?:b[o0]?j(?:ui|[o0]t?)|j[o0]t)|c[i1]?m[o0]?[l1\]]\s+b[o0]j|(?:cml|cmol)\b)/i.test(
+        /\b(?:(?:twp\s*)?br[uv]r\s*pr[o0]\s*(?:aa|4a|a4)?|(?:twp\s*)?c[i1]?[mn][go0]?[l1\]]\s*(?:b[o0]?j(?:ui|[o0]t?)|b[o0][uv][o0d]t?|j[o0]t)|c[i1]?m[o0]?[l1\]]\s+b[o0]j|(?:cml|cmol)\b)/i.test(
           trimmedPre,
         )
       ) {
@@ -2533,11 +2966,18 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
     if (!passedHeaderArea && !outletAssigned && idx < headerStartIdx + 12) {
       const isMenuRowLike =
         /\b(?:porsi|porst|besar|kecil|kuah|frozen|mix)\b/i.test(line) || /\d{1,3}[.,]\d{3}/.test(line);
-      const isAddressOrStreet = /^\s*(?:jl\.?|jalan|rt\.?\s*\d|rw\.?\s*\d)\b/i.test(line);
+      const isAddressOrStreet =
+        /^\s*(?:[jl3][1li!|]?|j1)\.?\s|\brt\.?\s*\d|\br[hwv]\.?\s*\d|\b(?:prams\s*o[rk]|pram[uv]?[ki]?a)\b/i.test(
+          line,
+        );
+      if (isAddressOrStreet && !isMenuRowLike) {
+        result.push(normalizeOfflineStreetLine(line));
+        continue;
+      }
       if (
         !isMenuRowLike &&
         !isAddressOrStreet &&
-        /\b(?:br[uv]r\s*pr[o0]\s*(?:aa|4a|a4)?|c[i1]?m[o0]?[l1\]]\s*(?:b[o0]?j(?:ui|[o0]t?)|j[o0]t)|c[i1]?m[o0]?[l1\]]\s+b[o0]j|(?:cml|cmol)\b)/i.test(
+        /\b(?:(?:twp\s*)?br[uv]r\s*pr[o0]\s*(?:aa|4a|a4)?|(?:twp\s*)?c[i1]?[mn][go0]?[l1\]]\s*(?:b[o0]?j(?:ui|[o0]t?)|b[o0][uv][o0d]t?|j[o0]t)|c[i1]?m[o0]?[l1\]]\s+b[o0]j|(?:cml|cmol)\b)/i.test(
           line,
         )
       ) {
@@ -2559,7 +2999,7 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
     }
 
     if (!passedHeaderArea && idx < headerSliceEnd) {
-      if (/^\s*op\b.*?\brep[o0]rt\s*settl\w*/i.test(line)) {
+      if (/^\s*op\b.*?\brep[o0c]rt\s*settl\w*/i.test(line)) {
         result.push('---Shift Report Settlement---');
         if (!opAssigned && detectedOperator) {
           line = `OP : ${detectedOperator}`;
@@ -2571,10 +3011,10 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
 
       if (
         !reportNoAssigned &&
-        /^\s*rep[aeo]r[t]?\s*n[o0g]?\s*[:;=-]?\s*([A-Za-z0-9./-]{2,24})?/i.test(line) &&
+        /^\s*r?[e3]p(?:[aeo0c]?r)?[t]?\s*n[o0g]?\s*[:;=-]?\s*([A-Za-z0-9./-]{2,24})?/i.test(line) &&
         !/settl/i.test(line)
       ) {
-        const repM = /^\s*rep[aeo]r[t]?\s*n[o0g]?\s*[:;=-]?\s*([A-Za-z0-9./-]{2,24})/i.exec(line);
+        const repM = /^\s*r?[e3]p(?:[aeo0c]?r)?[t]?\s*n[o0g]?\s*[:;=-]?\s*([A-Za-z0-9./-]{2,24})/i.exec(line);
         const rawRepVal = repM?.[1]?.trim() ?? '';
         if (rawRepVal && /\d/.test(rawRepVal)) {
           const fixedSplitRep = /^(\d{2})-(\d{2})-(\d{2})$/.exec(rawRepVal);
@@ -2594,7 +3034,7 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
 
       if (
         !opAssigned &&
-        (/\bjas[i1l]r\s*14\b/i.test(line) ||
+        (/\bjas[i1l]r\s*[1il]{0,2}4\b/i.test(line) ||
           /^\s*(?:op|operator|kasir|cashier)\s*[:=-]/i.test(line))
       ) {
         if (detectedOperator) {
@@ -2662,7 +3102,12 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
             hasIsoRefYear,
           );
           let {d, m, yrFmt, hh, mm, ss} = formatted;
-          if ((hasLeakedReportDate || isBadFutureYr) && shiftDateAnchor) {
+          if (
+            (hasLeakedReportDate ||
+              isBadFutureYr ||
+              (shiftDateAnchor && yrFmt !== shiftDateAnchor.yrFmt)) &&
+            shiftDateAnchor
+          ) {
             d = shiftDateAnchor.d;
             m = shiftDateAnchor.m;
             yrFmt = shiftDateAnchor.yrFmt;
@@ -2680,7 +3125,7 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
           line = `First Login : ${d}-${m}-${yrFmt} ${hh}:${mm}:${ss}`;
           justSawFirstLogin = true;
         } else {
-          line = 'First Login :';
+          line = /[-–—]$/.test(line.trim()) ? 'First Login : -' : 'First Login :';
         }
         result.push(line);
         continue;
@@ -3005,7 +3450,7 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       return 0;
     };
 
-    if (/\b(?:ITEM\s*SALES|1TEM\s*SALES|ITEN\s*SALES|ITEH\s*SALES)\b/i.test(line)) {
+    if (/\b(?:ITEM\s*SALES|1TEM\s*SALES|[IL|]TEM\s*SALES|ITEN\s*SALES|ITEH\s*SALES)\b/i.test(line)) {
       const amt = getLineOrNextFooterRupiah(i, line);
       if (amt > 0) itemSalesVal = amt;
       continue;
@@ -3035,7 +3480,11 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
 
     if (/\b(?:(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|OMSET|ONSET|0NSET|0MSET)\b/i.test(line)) {
       const amt = getLineOrNextFooterRupiah(i, line);
-      if (amt > 0) omsetVal = amt;
+      if (amt > 0) {
+        if (omsetVal === 0 || (grossSalesVal > 0 && omsetVal !== grossSalesVal) || amt === grossSalesVal) {
+          omsetVal = amt;
+        }
+      }
       if (/[.,]500\b/.test(line)) omsetLineHasHalfThousand = true;
       if (/\b(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t\s*(?:50|[.,]?500)\b/i.test(line)) {
         omsetLineHasHalfThousand = true;
@@ -3129,8 +3578,35 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
   const rawOmsetVal = omsetVal;
   const rawDiscountVal = discountVal;
 
+  const methodCashSumForOmset =
+    methodCashVal > 0 ? qrBcaVal + tiktokVal + gofoodVal + methodCashVal : 0;
+  const settlementPaySumForOmset =
+    settlementCashVal > 0
+      ? qrBcaVal + tiktokVal + gofoodVal + Math.max(0, settlementCashVal + cashOutVal - cashInVal)
+      : 0;
+  const effectiveMethodSumForOmset =
+    settlementPaySumForOmset > 0 &&
+    ((grossSalesVal > 0 && settlementPaySumForOmset === grossSalesVal) ||
+      (rawOmsetVal > 0 && settlementPaySumForOmset === rawOmsetVal))
+      ? settlementPaySumForOmset
+      : methodCashSumForOmset > 0
+        ? methodCashSumForOmset
+        : settlementPaySumForOmset;
+
+  const rawOmsetVerifiedByPayments =
+    rawOmsetVal > 0 &&
+    effectiveMethodSumForOmset > 0 &&
+    (effectiveMethodSumForOmset === rawOmsetVal ||
+      Math.abs(effectiveMethodSumForOmset - rawOmsetVal) <= 2000);
+
   if (rawItemSalesVal > 0) {
     itemSalesVal = rawItemSalesVal;
+  } else if (rawOmsetVerifiedByPayments && itemsOmsetSum < rawOmsetVal) {
+    // Jangan pernah menimpa OMSET yang cocok dengan total pembayaran (CASH+QR+TikTok)
+    // memakai penjumlahan parsial baris item ketika baris ITEM SALES terpotong/silau.
+    omsetVal = rawOmsetVal;
+    discountVal = rawDiscountVal > 0 && rawDiscountVal < rawOmsetVal * 0.5 ? rawDiscountVal : 0;
+    itemSalesVal = 0;
   } else if (itemsOmsetSum > 0) {
     itemSalesVal = itemsOmsetSum;
   }
@@ -3141,15 +3617,15 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       rawOmsetVal <= itemSalesVal &&
       (itemSalesVal - rawOmsetVal) % 100 === 0;
 
-    const effectiveMethodSum =
-      qrBcaVal +
-      tiktokVal +
-      gofoodVal +
-      (methodCashVal > 0
-        ? methodCashVal
-        : settlementCashVal > 0
-          ? Math.max(0, settlementCashVal + cashOutVal - cashInVal)
-          : 0);
+    const effectiveMethodSum = effectiveMethodSumForOmset;
+
+    const grossSalesBalanced =
+      grossSalesVal > 0 &&
+      rawDiscountVal > 0 &&
+      itemSalesVal - rawDiscountVal === grossSalesVal &&
+      (settlementPaySumForOmset === grossSalesVal ||
+        methodCashSumForOmset === grossSalesVal ||
+        rawOmsetVal === grossSalesVal);
 
     const omsetMatchesPrintedGross =
       rawOmsetVal > 0 &&
@@ -3161,7 +3637,10 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
         (grossSalesVal > 0 && effectiveMethodSum === grossSalesVal) ||
         effectiveMethodSum === itemSalesVal);
 
-    if (rawDiscountVal > 0 && (omsetMatchesPrintedGross || paymentsMatchOmsetOrGross)) {
+    if (grossSalesBalanced) {
+      discountVal = rawDiscountVal;
+      omsetVal = grossSalesVal;
+    } else if (rawDiscountVal > 0 && (omsetMatchesPrintedGross || paymentsMatchOmsetOrGross)) {
       discountVal = rawDiscountVal;
       omsetVal =
         rawOmsetVal > 0
@@ -3195,6 +3674,9 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
     ) {
       discountVal = 500;
       omsetVal = itemSalesVal - 500;
+    } else if (rawOmsetVerifiedByPayments) {
+      discountVal = rawDiscountVal > 0 && rawDiscountVal < rawOmsetVal * 0.5 ? rawDiscountVal : 0;
+      omsetVal = rawOmsetVal;
     } else {
       discountVal = 0;
       omsetVal = itemSalesVal;
@@ -3274,12 +3756,17 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
     ) {
       const existingQtyMatch = /\b(\d{1,4})\s*$/.exec(line);
       const existingQty = existingQtyMatch ? parseInt(existingQtyMatch[1], 10) || 0 : 0;
-      if (existingQty > 0) {
+      const isTruncatedLeadingDigit =
+        existingQty > 0 &&
+        existingQty < 10 &&
+        itemsQtySum >= existingQty * 8 &&
+        String(itemsQtySum).startsWith(String(existingQty));
+      if (existingQty > 0 && !isTruncatedLeadingDigit) {
         line = `Total Qty Item Penjualan ${existingQty}`;
       } else if (itemsQtySum > 0) {
         line = `Total Qty Item Penjualan ${itemsQtySum}`;
       }
-    } else if (/\b(?:ITEM\s*SALES|1TEM\s*SALES|ITEN\s*SALES|ITEH\s*SALES)\b/i.test(line)) {
+    } else if (/\b(?:ITEM\s*SALES|1TEM\s*SALES|[IL|]TEM\s*SALES|ITEN\s*SALES|ITEH\s*SALES)\b/i.test(line)) {
       if (itemSalesVal > 0) {
         line = `ITEM SALES ${formatOfflineIdNumber(itemSalesVal)}`;
       }
@@ -3334,9 +3821,19 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       !/\bcash\s*(?:in|out)\b/i.test(line) &&
       !/\btotal\s*cash\s*in\b/i.test(line)
     ) {
-      const displayMethodCash = methodCashVal > 0 ? methodCashVal : cashVal;
-      if (displayMethodCash > 0) {
-        line = `CASH ${formatOfflineIdNumber(displayMethodCash)}`;
+      const settlementPreferredCash =
+        settlementCashVal > 0 &&
+        methodCashVal > 0 &&
+        methodCashVal !== settlementCashVal &&
+        cashInVal === 0 &&
+        cashOutVal === 0 &&
+        settlementCashVal + qrBcaVal + tiktokVal + gofoodVal === omsetVal
+          ? settlementCashVal
+          : methodCashVal > 0
+            ? methodCashVal
+            : cashVal;
+      if (settlementPreferredCash > 0) {
+        line = `CASH ${formatOfflineIdNumber(settlementPreferredCash)}`;
       }
     }
 

@@ -5,6 +5,15 @@ import {
   type SanitizableParsedReceipt,
 } from '../constants/categories';
 import type {OcrBlurCheckSummary} from '../types/cimol';
+import {
+  evaluateOfflineOcrTextQuality,
+} from './PendukungOCRoffline';
+import {clearAndReleaseCanvas} from './Canvas/canvasLifecycle';
+import {normalizeOnlineReceiptLineTypos} from './Normalizer/appsScriptTypoRules';
+import {
+  BoundedLruCache,
+  getDeviceResourceProfile,
+} from './Optimize';
 
 export interface NormalizedCropRect {
   /** Posisi kiri relatif [0..1] */
@@ -75,12 +84,12 @@ export const SALES_OCR_JPEG_QUALITY = 0.84;
 export const SALES_OCR_CONTRAST = 1.18;
 export const SALES_OCR_BRIGHTNESS = 1.02;
 
-const MAX_PREPARED_URL_CACHE = 48;
+const MAX_PREPARED_URL_CACHE = getDeviceResourceProfile().maxCacheEntries;
 const preparedBlobSet = new WeakSet<Blob>();
 const preparedBlurByBlob = new WeakMap<Blob, OcrBlurCheckSummary>();
-const preparedDataUrlCache: string[] = [];
-const preparedDataUrlSet = new Set<string>();
-const preparedBlurByUrl = new Map<string, OcrBlurCheckSummary>();
+const preparedUrlCache = new BoundedLruCache<string, OcrBlurCheckSummary | null>({
+  maxEntries: MAX_PREPARED_URL_CACHE,
+});
 
 function rememberPreparedOutput(
   blob: Blob,
@@ -94,21 +103,8 @@ function rememberPreparedOutput(
     preparedBlurByBlob.set(blob, blurAssessment);
     preparedBlurByBlob.set(file, blurAssessment);
   }
-  if (dataUrl && !preparedDataUrlSet.has(dataUrl)) {
-    preparedDataUrlSet.add(dataUrl);
-    if (blurAssessment) {
-      preparedBlurByUrl.set(dataUrl, blurAssessment);
-    }
-    preparedDataUrlCache.push(dataUrl);
-    while (preparedDataUrlCache.length > MAX_PREPARED_URL_CACHE) {
-      const oldest = preparedDataUrlCache.shift();
-      if (oldest) {
-        preparedDataUrlSet.delete(oldest);
-        preparedBlurByUrl.delete(oldest);
-      }
-    }
-  } else if (dataUrl && blurAssessment) {
-    preparedBlurByUrl.set(dataUrl, blurAssessment);
+  if (dataUrl) {
+    preparedUrlCache.set(dataUrl, blurAssessment ?? preparedUrlCache.get(dataUrl) ?? null);
   }
 }
 
@@ -116,7 +112,7 @@ export function getCachedSalesOcrBlurAssessment(
   source: File | Blob | string,
 ): OcrBlurCheckSummary | undefined {
   if (typeof source === 'string') {
-    return preparedBlurByUrl.get(source);
+    return preparedUrlCache.get(source) ?? undefined;
   }
   return preparedBlurByBlob.get(source);
 }
@@ -305,7 +301,7 @@ export function analyzeCanvasSharpnessMetrics(
 
 export function isSalesOcrAlreadyPrepared(source: File | Blob | string): boolean {
   if (typeof source === 'string') {
-    return preparedDataUrlSet.has(source);
+    return preparedUrlCache.has(source);
   }
   return preparedBlobSet.has(source);
 }
@@ -651,23 +647,6 @@ function canvasToJpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<B
   });
 }
 
-function releaseCanvasMemory(
-  canvas: HTMLCanvasElement | null,
-  ctx?: CanvasRenderingContext2D | null,
-): void {
-  if (ctx && canvas && canvas.width > 0 && canvas.height > 0) {
-    try {
-      ctx.filter = 'none';
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-    } catch {
-      // Ignore cleanup error
-    }
-  }
-  if (canvas) {
-    canvas.width = 0;
-    canvas.height = 0;
-  }
-}
 
 async function resolveFallbackResult(
   source: File | Blob | string,
@@ -821,7 +800,7 @@ async function exportCanvasWithinByteBudget(
         }
       }
     } finally {
-      releaseCanvasMemory(downCanvas, downCtx);
+      clearAndReleaseCanvas(downCanvas, downCtx);
     }
   }
 
@@ -1008,7 +987,7 @@ export async function prepareSalesOcrImage(
     console.warn('Pra-proses kanvas OCR gagal, memakai file asli sebagai cadangan:', err);
     return resolveFallbackResult(source, false, incomingName, mimeType, true);
   } finally {
-    releaseCanvasMemory(canvas, ctx);
+    clearAndReleaseCanvas(canvas, ctx);
     ctx = null;
     canvas = null;
     if (cleanup) {
@@ -1206,47 +1185,42 @@ export function cleanOcrNoiseAndStandardizeTerms(rawText: string): string {
       ) {
         continue;
       }
-      // Standarkan ejaan typo OCR umum, angka spasi, header kategori, & metode pembayaran (tanpa mengubah nominal atau nama cabang)
-      ln = ln
-        .replace(/\bm[o0][z27]{2}a?\b/gi, 'MOZZA')
-        .replace(/\bp[o0u]r[s5][it1l\]!)j]+(?=\s|$)/gi, 'PORSI')
-        .replace(/\bke\s*c(?:[i1]l\]?|[i1]{1,2}|l)?(?=\s|$)/gi, 'KECIL')
-        .replace(/(?<![\d.,:-])(\d{1,3})\s+(000)(?!\d)/g, '$1.$2')
-        .replace(
-          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+ay[a4]m\b/gi,
-          'Category: Cimol Ayam',
-        )
-        .replace(
-          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+be[e3]f\b/gi,
-          'Category: Cimol Beef',
-        )
-        .replace(
-          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+b[o0]j[o0]t\b/gi,
-          'Category: Cimol Bojot',
-        )
-        .replace(
-          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+m[i1l]x\b/gi,
-          'Category: Cimol Mix',
-        )
-        .replace(
-          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+m[o0]z+(?:a(?:rel+a)?)?\b/gi,
-          'Category: Cimol Mozza',
-        )
-        .replace(
-          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+ku[a4]h\b/gi,
-          'Category: Cimol Kuah',
-        )
-        .replace(
-          /\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l)\s+fr[o0]z[e3]n\b/gi,
-          'Category: Cimol Frozen',
-        )
-        .replace(/\bcim[o0]l\s+fr[o0]z[e3]n\b/gi, 'Cimol Frozen')
-        .replace(/\bair\s+mineral(?:\s*600\s*ml)?\b/gi, 'Air Mineral 600 ML')
-        .replace(/\bpaper\s*bag\b/gi, 'Paper Bag')
-        .replace(/\bpaper\s*bowl(?:\s*\(\s*kuah\s*\))?\b/gi, 'Paper Bowl (Kuah)')
-        .replace(/\bqr\s*bca\b/gi, 'QR BCA')
-        .replace(/\btik\s*tok\s*go\b/gi, 'TIKTOK GO')
-        .replace(/\bcash\b(?=\s+\d)/gi, 'CASH');
+      // Rapikan header seksi dengan awalan/akhiran noise OCR tanpa mengubah isi angka/nominal
+      if (!/\d{1,3}[.,]\d{3}/.test(ln)) {
+        if (
+          /(?:summary|gummary|sumnary)\s*sales\b/i.test(ln) &&
+          !/^summary\s*sales\s*:/i.test(ln)
+        ) {
+          cleanedLines.push('---SUMMARY SALES---');
+          continue;
+        }
+        if (
+          /(?:\b[mnh][e3]th[o0]d\s+(?:of\s+)?pa[ty]m?[e3][nm]?t\b|\bheth\w*\s+yment\b)/i.test(ln) &&
+          !/^method\s*of\s*payment\s*:/i.test(ln)
+        ) {
+          cleanedLines.push('---METHOD OF PAYMENT---');
+          continue;
+        }
+        if (
+          /\bjen[i1]s\s*p[e3]m[e3]s[a4]n[a4]n\b/i.test(ln) &&
+          !/^jenis\s*pemesanan\s*:/i.test(ln)
+        ) {
+          cleanedLines.push('---JENIS PEMESANAN---');
+          continue;
+        }
+        if (
+          /^(?:[-—=~\s*•+]*)(?:[tT]{1,3}\s+|smee\s+)?[mnwv][o0][do][i1l!][ft][i1l!]?[e3][rnm]?[-—=~\s*•+]*$/i.test(
+            ln,
+          ) &&
+          !/^modifier\s*:/i.test(ln)
+        ) {
+          cleanedLines.push('---MODIFIER---');
+          continue;
+        }
+      }
+
+      // Standarkan ejaan typo OCR umum, angka spasi, header kategori, & metode pembayaran melalui satu kamus induk Normalizer
+      ln = normalizeOnlineReceiptLineTypos(ln);
     }
 
     cleanedLines.push(ln);
@@ -1262,99 +1236,7 @@ export function cleanOcrNoiseAndStandardizeTerms(rawText: string): string {
  */
 export function assessSalesOcrTextQuality(rawText: string): SalesOcrQualityReport {
   const cleaned = cleanOcrNoiseAndStandardizeTerms(rawText || '');
-  const lines = cleaned
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0 && /[A-Za-z0-9]/.test(l));
-
-  if (lines.length === 0) {
-    return {
-      isReadable: false,
-      score: 0,
-      nonEmptyLines: 0,
-      alnumRatio: 0,
-      matchedKeywords: [],
-      hasStructuredItemOrAmount: false,
-      reason: 'Teks hasil pemindaian kosong atau hanya berisi simbol tidak terbaca.',
-    };
-  }
-
-  const compact = cleaned.replace(/\s+/g, '');
-  const alnumCount = (compact.match(/[A-Za-z0-9]/g) ?? []).length;
-  const alnumRatio = compact.length > 0 ? alnumCount / compact.length : 0;
-
-  const keywordChecks: Array<{label: string; re: RegExp}> = [
-    {label: 'Shift Report', re: /\bshift\s*report\b/i},
-    {label: 'Report No', re: /\breport\s*no\b/i},
-    {label: 'Category', re: /\bcategory\s*:/i},
-    {label: 'ITEM SALES', re: /\bitem\s*sales\b/i},
-    {label: 'GROSS SALES', re: /\bgross\s*sales\b/i},
-    {label: 'OMSET', re: /\bomset\b/i},
-    {label: 'METHOD OF PAYMENT', re: /\bmethod\s*of\s*payment\b/i},
-    {label: 'CASH', re: /\bcash\b/i},
-    {label: 'QR BCA', re: /\bqr\s*bca\b/i},
-    {label: 'TIKTOK GO', re: /\btiktok\s*go\b/i},
-    {label: 'Total', re: /\btotal\b/i},
-    {label: 'Cimol', re: /\bcim[o0]l\b|\bmix\b/i},
-    {label: 'Z-Report', re: /\bz[-\s]*report\b|\bpowered\s+by\s+klikit\b/i},
-    {label: 'Stock Opname', re: /\[STOCK\s*OPNAME\]|\bSO_ROW\s*:/i},
-  ];
-  const matchedKeywords = keywordChecks
-    .filter((item) => item.re.test(cleaned))
-    .map((item) => item.label);
-
-  // Cek baris item/nominal yang punya struktur uang (mis. 6.000, 11.000, 22.000, Rp15.000)
-  const amountMatches =
-    cleaned.match(/\b\d{1,3}(?:[.,]\d{3})+\b|\brp\.?\s*\d[\d.,]*/gi) ?? [];
-  const hasStructuredItemOrAmount =
-    amountMatches.length >= 1 &&
-    (matchedKeywords.some((k) =>
-      ['Cimol', 'Category', 'ITEM SALES', 'OMSET', 'CASH', 'QR BCA', 'TIKTOK GO', 'Z-Report'].includes(k),
-    ) ||
-      amountMatches.length >= 3);
-
-  let score = 0;
-  if (alnumRatio >= 0.72) score += 25;
-  else if (alnumRatio >= 0.55) score += 15;
-  else if (alnumRatio >= 0.4) score += 5;
-
-  if (lines.length >= 8) score += 20;
-  else if (lines.length >= 4) score += 12;
-  else if (lines.length >= 2) score += 5;
-
-  score += Math.min(35, matchedKeywords.length * 7);
-  if (hasStructuredItemOrAmount) score += 20;
-  score = Math.min(100, score);
-
-  const isStockOpname = matchedKeywords.includes('Stock Opname');
-  const isReadable = isStockOpname
-    ? lines.length >= 2
-    : alnumRatio >= 0.42 &&
-      (score >= 38 || (matchedKeywords.length >= 2 && hasStructuredItemOrAmount)) &&
-      (hasStructuredItemOrAmount || matchedKeywords.length >= 3);
-
-  let reason: string | null = null;
-  if (!isReadable) {
-    if (lines.length <= 2) {
-      reason = 'Hasil teks terlalu sedikit (kurang dari 3 baris terbaca).';
-    } else if (alnumRatio < 0.42) {
-      reason = 'Terlalu banyak karakter acak atau noise pada hasil scan.';
-    } else if (matchedKeywords.length === 0) {
-      reason = 'Tidak ditemukan kata kunci struk (Shift Report, Category, ITEM SALES, atau OMSET).';
-    } else {
-      reason = 'Struktur item atau nominal struk belum terbaca dengan jelas.';
-    }
-  }
-
-  return {
-    isReadable,
-    score,
-    nonEmptyLines: lines.length,
-    alnumRatio: Number(alnumRatio.toFixed(2)),
-    matchedKeywords,
-    hasStructuredItemOrAmount,
-    reason,
-  };
+  return evaluateOfflineOcrTextQuality(cleaned);
 }
 
 /**

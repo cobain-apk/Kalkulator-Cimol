@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {Suspense, lazy, useEffect, useMemo, useState} from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -36,8 +36,11 @@ import {
 import type {HybridOcrSource} from '../ocr/ocrContract';
 import {formatThousandsID} from '../utils/numberFormat';
 import {PaymentChannelCard} from './PaymentChannelCard';
-import {PortionPriceModal} from './PortionPriceModal';
 import {SafeNumericInput} from './SafeNumericInput';
+
+const PortionPriceModal = lazy(() =>
+  import('./PortionPriceModal').then((m) => ({default: m.PortionPriceModal})),
+);
 import type {
   AppView,
   CategoryStock,
@@ -114,7 +117,14 @@ export function LiveSummarySidebar({
   onApplyQrMissingSale,
 }: LiveSummarySidebarProps) {
   const [priceModalOpen, setPriceModalOpen] = useState(false);
+  const [priceModalMounted, setPriceModalMounted] = useState(false);
   const [mobileTableOpen, setMobileTableOpen] = useState(false);
+
+  useEffect(() => {
+    if (priceModalOpen) {
+      setPriceModalMounted(true);
+    }
+  }, [priceModalOpen]);
 
   const kuahSummary = useMemo(
     () => formatKuahVariantsSummary(kuahVariants),
@@ -967,12 +977,16 @@ export function LiveSummarySidebar({
         </section>
       </aside>
 
-      <PortionPriceModal
-        isOpen={priceModalOpen}
-        initialPrices={portionPrices}
-        onClose={() => setPriceModalOpen(false)}
-        onSave={onUpdatePortionPrices}
-      />
+      {priceModalMounted && (
+        <Suspense fallback={null}>
+          <PortionPriceModal
+            isOpen={priceModalOpen}
+            initialPrices={portionPrices}
+            onClose={() => setPriceModalOpen(false)}
+            onSave={onUpdatePortionPrices}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

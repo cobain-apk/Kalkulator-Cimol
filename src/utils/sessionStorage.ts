@@ -19,6 +19,12 @@ import {
   extractReceiptHeaderMeta,
   parseReceiptFromText,
 } from './receiptParser';
+import {
+  migrateLegacyStorageIfNeeded,
+  readActiveSoId,
+  readStorageJson,
+  readTrimmedStorageString,
+} from './Optimize';
 import type {
   CalculationRecord,
   CategoryStock,
@@ -85,21 +91,11 @@ export interface DraftState {
 }
 
 export function loadJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
+  return readStorageJson(key, fallback);
 }
 
 export function loadStoredString(key: string): string {
-  try {
-    return localStorage.getItem(key)?.trim() || '';
-  } catch {
-    return '';
-  }
+  return readTrimmedStorageString(key);
 }
 
 export function loadStoredPetugas(): string {
@@ -153,13 +149,8 @@ export function resolveInitialSalesBreakdown(draft: Partial<DraftState>): SalesB
 }
 
 export function computeInitialBootstrap() {
-  const savedActiveSoId = (() => {
-    try {
-      return localStorage.getItem(STORAGE_ACTIVE_SO_ID_KEY);
-    } catch {
-      return null;
-    }
-  })();
+  migrateLegacyStorageIfNeeded();
+  const savedActiveSoId = readActiveSoId();
   const initialRecords = loadJson<CalculationRecord[]>(STORAGE_HISTORY_KEY, []);
   const hasSavedActiveSo = Boolean(
     savedActiveSoId && initialRecords.some((item) => item.id === savedActiveSoId),

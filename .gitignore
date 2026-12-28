@@ -3,6 +3,12 @@ build/
 dist/
 coverage/
 .aistudio/
+artifacts/
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
 server.js
 *.tsbuildinfo
 tmp/
@@ -10,3 +16,4 @@ tmp/
 *.log
 .env*
 !.env.example
+

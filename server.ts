@@ -18,7 +18,11 @@ function resolveListenPort(): number {
     const cliPort = Number(eqArg.split('=')[1]);
     if (Number.isFinite(cliPort) && cliPort > 0) return cliPort;
   }
-  return Number(process.env.PORT) || 3000;
+  const envPort = Number(process.env.PORT);
+  if (Number.isFinite(envPort) && envPort > 0 && envPort !== 8080) {
+    return envPort;
+  }
+  return 3000;
 }
 
 const PORT = resolveListenPort();

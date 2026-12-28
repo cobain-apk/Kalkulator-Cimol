@@ -1,9 +1,16 @@
-import {PSM} from 'tesseract.js';
 import type Tesseract from 'tesseract.js';
 import {
+  OCR_PSM,
   createLocalTesseractWorker,
   terminateTesseractWorkerSafely,
 } from './tesseractWorker';
+import {
+  estimateCanvasBrightness,
+  invertCanvasPixels,
+  normalizeDarkCanvasIfNeeded,
+} from './Canvas/canvasEnhancement';
+import {clearAndReleaseCanvas} from './Canvas/canvasLifecycle';
+import {normalizeStockOpnameWords} from './Normalizer/stockOpnameWordNormalizer';
 import type {
   ImportedSoImagePayload,
   ImportedSoImageRowInput,
@@ -80,8 +87,7 @@ function buildColorCropCanvas(
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    canvas.width = 0;
-    canvas.height = 0;
+    clearAndReleaseCanvas(canvas);
     throw new Error('Browser tidak mendukung pemrosesan kanvas gambar.');
   }
 
@@ -94,42 +100,11 @@ function buildColorCropCanvas(
 }
 
 export function getCanvasBrightness(canvas: HTMLCanvasElement): number {
-  try {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return 255;
-    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const data = imgData.data;
-    let sum = 0;
-    let count = 0;
-    const step = Math.max(1, Math.floor(data.length / (5000 * 4))) * 4;
-    for (let i = 0; i < data.length; i += step) {
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      sum += 0.299 * r + 0.587 * g + 0.114 * b;
-      count++;
-    }
-    return count > 0 ? sum / count : 255;
-  } catch {
-    return 255;
-  }
+  return estimateCanvasBrightness(canvas);
 }
 
 export function invertCanvasColors(canvas: HTMLCanvasElement): void {
-  try {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const data = imgData.data;
-    for (let i = 0; i < data.length; i += 4) {
-      data[i] = 255 - data[i];
-      data[i + 1] = 255 - data[i + 1];
-      data[i + 2] = 255 - data[i + 2];
-    }
-    ctx.putImageData(imgData, 0, 0);
-  } catch {
-    // ignore
-  }
+  invertCanvasPixels(canvas);
 }
 
 function buildWideCellCanvas(
@@ -215,8 +190,7 @@ function buildHighContrastNumericBlockCanvas(
   canvas.height = targetH;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    canvas.width = 0;
-    canvas.height = 0;
+    clearAndReleaseCanvas(canvas);
     throw new Error('Browser tidak mendukung pemrosesan kanvas gambar.');
   }
 
@@ -1132,8 +1106,9 @@ const STANDARD_EXTRA_SO_NAMES = [
 ];
 
 function matchSoItemInText(text: string): {rule: SoItemRule; index: number; length: number} | null {
+  const normalized = normalizeStockOpnameWords(text);
   for (const rule of SO_ITEM_RULES) {
-    const m = rule.match(text);
+    const m = rule.match(normalized) ?? (normalized !== text ? rule.match(text) : null);
     if (m) {
       return {rule, index: m.index, length: m.length};
     }
@@ -1786,9 +1761,7 @@ export async function scanStockOpnameImageOffline(
     desiredW,
     Math.round(desiredH * headerRatio),
   );
-  if (getCanvasBrightness(headerCanvas) < 110) {
-    invertCanvasColors(headerCanvas);
-  }
+  normalizeDarkCanvasIfNeeded(headerCanvas, 110);
 
   const worker = await createLocalTesseractWorker('eng');
 
@@ -1797,7 +1770,7 @@ export async function scanStockOpnameImageOffline(
 
   try {
     await worker.setParameters({
-      tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+      tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK,
       preserve_interword_spaces: '1',
     });
 
@@ -1842,9 +1815,7 @@ export async function scanStockOpnameImageOffline(
     // Dark Mode invert: jika rata-rata brightness piksel gambar awal < 110 sebelum invert,
     // jalankan proses invert warna (255 - R, 255 - G, 255 - B) hanya satu kali pada tableCanvas
     // sebelum colCal (kalibrasi kolom X) dihitung!
-    if (getCanvasBrightness(tableCanvas) < 110) {
-      invertCanvasColors(tableCanvas);
-    }
+    normalizeDarkCanvasIfNeeded(tableCanvas, 110);
 
     const tableResult = await worker.recognize(
       tableCanvas,
@@ -2085,7 +2056,7 @@ export async function scanStockOpnameImageOffline(
         numericBlockCanvas = hc.canvas;
         try {
           await worker.setParameters({
-            tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+            tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK,
             tessedit_char_whitelist: '0123456789-',
             preserve_interword_spaces: '1',
           });
@@ -2255,11 +2226,8 @@ export async function scanStockOpnameImageOffline(
             }
           }
         } finally {
-          if (numericBlockCanvas) {
-            numericBlockCanvas.width = 0;
-            numericBlockCanvas.height = 0;
-            numericBlockCanvas = null;
-          }
+          clearAndReleaseCanvas(numericBlockCanvas);
+          numericBlockCanvas = null;
         }
       }
 
@@ -2274,7 +2242,7 @@ export async function scanStockOpnameImageOffline(
         const cellCanvas = buildWideCellCanvas(tableCanvas!, leftX, y0, rightX, y1);
         try {
           await worker.setParameters({
-            tessedit_pageseg_mode: PSM.SINGLE_LINE,
+            tessedit_pageseg_mode: OCR_PSM.SINGLE_LINE,
             tessedit_char_whitelist: allowSigned ? '+-0123456789' : '0123456789',
           });
           const res = await worker.recognize(cellCanvas, {}, {text: true});
@@ -2294,15 +2262,14 @@ export async function scanStockOpnameImageOffline(
           }
           // Fallback tanpa whitelist untuk menangkap angka "4" bulat (terbaca "u"/"U") atau "48" ("ug")
           await worker.setParameters({
-            tessedit_pageseg_mode: PSM.SINGLE_LINE,
+            tessedit_pageseg_mode: OCR_PSM.SINGLE_LINE,
             tessedit_char_whitelist: '',
           });
           const rawRes = await worker.recognize(cellCanvas, {}, {text: true});
           const cleaned = cleanNumericToken((rawRes?.data?.text ?? '').trim());
           return cleaned !== null && cleaned >= 0 ? cleaned : null;
         } finally {
-          cellCanvas.width = 0;
-          cellCanvas.height = 0;
+          clearAndReleaseCanvas(cellCanvas);
         }
       };
 
@@ -2604,16 +2571,9 @@ export async function scanStockOpnameImageOffline(
     };
   } finally {
     img.src = '';
-    headerCanvas.width = 0;
-    headerCanvas.height = 0;
-    if (tableCanvas) {
-      tableCanvas.width = 0;
-      tableCanvas.height = 0;
-    }
-    if (nameStripCanvas) {
-      nameStripCanvas.width = 0;
-      nameStripCanvas.height = 0;
-    }
+    clearAndReleaseCanvas(headerCanvas);
+    clearAndReleaseCanvas(tableCanvas);
+    clearAndReleaseCanvas(nameStripCanvas);
     await terminateTesseractWorkerSafely(worker);
   }
 }
