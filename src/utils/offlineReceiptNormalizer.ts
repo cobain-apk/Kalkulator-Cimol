@@ -1,14 +1,18 @@
 import {OCR_SUBTOTAL_TOLERANCE_RP} from '../constants/categories';
 import {fixBumbuAndToppingTypos} from './PendukungOCRoffline/thermalTypoDictionary';
+import {
+  isValidUnitPriceForCategory,
+  reconcileCategoryAwarePriceQtyTotal,
+} from './PendukungOCRoffline/categoryPriceGuard';
 
 const OFFLINE_FOOTER_MARKER_REGEX =
   /^(?:\[?\s*[-—=~\s*]*(?:[tT]{1,3}\s+|smee\s+)?[mnwv][o0][do][i1l!][ft][i1l!]?[e3][rnm]?\b|\[?\s*[-—=~\s*]*(?:summary(?:\s*sales)?|gummary(?:\s*sales)?)\s*[-—=~\s]*\]?$|\[?\s*[-—=~\s*]*(?:[mnh][e3]th[o0]d\s+[o0]f\s+pa[ty]m?[e3][nm]?t|h?eth\w*\s+yment)\b|\[?\s*-*\s*payment\s*(?:method|summary)\b|\[?\s*-*\s*cash\s*in\s*(?:&|\/|-|\s)*cash\s*out\b|\[?\s*[-—=~\s*]*jenis\s+pemesanan\b|\[?\s*-*\s*order\s+type\b|\[?\s*-*\s*void(?:\s+(?:bill|item|order))?\b|topp?ing\s+untuk\s+porsi\b)/i;
 
 const OFFLINE_CATEGORY_PREFIX_REGEX =
-  /^(?:cty|catggy|c[aeo]?t[ae]?[gqso0a]?[o0a]?[rgy]{0,4}|categor[y]?|cates[o0]r[y]?|a?teg[o0a]?[rgy]{1,4}|cate|cat|(?:eg|g)?ory)\s*[:;./\\-]?\s*(.*)$/i;
+  /^(?:cty|catggy|ca[it1r]e[gq]or[yv]|c[aeo]?t[ae]?[gqso0a]?[o0a]?[rgy]{0,4}|categor[y]?|cates[o0]r[y]?|a?teg[o0a]?[rgy]{1,4}|cate|cat|(?:eg|g)?ory)\s*[:;./\\-]?\s*(.*)$/i;
 
 const OFFLINE_CATEGORY_INNER_ANCHOR_REGEX =
-  /(?:^|[\s|/\\.,:;!?~*[\]()-]+)(?:catggy|c[aeo]?t[ae]?[gqso0a]?[o0a]?[rgy]{0,4}|categor[y]?|cates[o0]r[y]?|a?teg[o0a]?[rgy]{1,4}|cat\b|(?:eg|g)?ory)\s*[:;./\\-]?\s*(.+)$/i;
+  /(?:^|[\s|/\\.,:;!?~*[\]()-]+)(?:catggy|ca[it1r]e[gq]or[yv]|c[aeo]?t[ae]?[gqso0a]?[o0a]?[rgy]{0,4}|categor[y]?|cates[o0]r[y]?|a?teg[o0a]?[rgy]{1,4}|cat\b|(?:eg|g)?ory)\s*[:;./\\-]?\s*(.+)$/i;
 
 const OFFLINE_CRO_BEEF_REGEX =
   /^cro\s*[:;.]?\s*((?:cimol\s*)?(?:beef|[£]?ph[o0]l\s*be\w*|sapi|be\w*)?.*)$/i;
@@ -136,12 +140,12 @@ function normalizeOfflineCategoryHeader(rawHeaderLine: string): string | null {
   } else {
     const catMatch = OFFLINE_CATEGORY_PREFIX_REGEX.exec(trimmed);
     if (catMatch) {
-      const hasColon = /[:;]/.test(trimmed.slice(0, trimmed.length - catMatch[1].length));
+      const hasColon = /[:;.]/.test(trimmed.slice(0, trimmed.length - catMatch[1].length));
       const candidateBody = catMatch[1].trim();
       const bodyCheck = candidateBody.toUpperCase();
       if (
         hasColon ||
-        /(?:AYA|AYAN|AYAR|AVAN|AYAM|AYM|EMM|PYAM|BEE|BEEF|CRO|PHOL\s*BE|SAPI|BOJ|POOR|CIM[O0]L?\s*B[O0]|MOZ|M0Z|H[O0]ZZ|L\s*M[O0]|KUA|ZARELLA|MIX|M1X|MLX|HIX|NIX|MX|X\s*B[O0]J|FROZEN|MINERAL|BUNDL|NGEJU|ADD|MODIF|VOID|PAJAK|DISKON)/i.test(
+        /(?:AYA|AYAN|AYAR|AVAN|AYAM|AYM|EMM|PYAM|BEE|BEEF|BEET|CRO|PHOL\s*BE|SAPI|CIM[UO][I1L]\s*[PB]?E[SF]?|BOJ|POOR|CIM[O0]L?\s*B[O0]|MOZ|M0Z|H[O0]ZZ|L\s*M[O0]|KUA|ZARELLA|MIX|M1X|MLX|HIX|NIX|MX|X\s*B[O0]J|FROZEN|MINERAL|BUNDL|NGEJU|ADD|MODIF|VOID|PAJAK|DISKON)/i.test(
           bodyCheck,
         )
       ) {
@@ -152,7 +156,7 @@ function normalizeOfflineCategoryHeader(rawHeaderLine: string): string | null {
       if (innerMatch) {
         const candidateBody = innerMatch[1].trim();
         if (
-          /(?:AYA|AYAN|AYAR|AVAN|AYAM|AYM|EMM|PYAM|BEE|BEEF|CRO|PHOL\s*BE|SAPI|BOJ|POOR|MOZ|M0Z|H[O0]ZZ|KUA|ZARELLA|MIX|M1X|MLX|HIX|NIX|MX|FROZEN|MINERAL|BUNDL|NGEJU)/i.test(
+          /(?:AYA|AYAN|AYAR|AVAN|AYAM|AYM|EMM|PYAM|BEE|BEEF|BEET|CRO|PHOL\s*BE|SAPI|CIM[UO][I1L]\s*[PB]E[SF]?|BOJ|POOR|MOZ|M0Z|H[O0]ZZ|KUA|ZARELLA|MIX|M1X|MLX|HIX|NIX|MX|FROZEN|MINERAL|BUNDL|NGEJU)/i.test(
             candidateBody,
           )
         ) {
@@ -168,7 +172,7 @@ function normalizeOfflineCategoryHeader(rawHeaderLine: string): string | null {
   if (!compact) return trimmed;
   if (/(?:XB0J|XBOJ|MIX|M1X|MLX|HIX|NIX|MX|CAMPUR)/.test(compact)) return 'Category:Cimol Mix';
   if (/(?:AYAM|AYAN|AYAR|AVAN|AVAM|AYM|AYA|AY\b|EMM|PYAM)/.test(compact)) return 'Category:Cimol Ayam';
-  if (/(?:BEEF|BEET|BEE|BE\b|CRO|PHOLBE|SAPI)/.test(compact)) return 'Category:Cimol Beef';
+  if (/(?:BEEF|BEET|BEE|BE\b|CRO|PHOLBE|SAPI|CIM[UO][I1L][PB]E[SF]?)/.test(compact)) return 'Category:Cimol Beef';
   if (/(?:BOJOT|BOJO|BOJ|POOR|CIMOLBO|CIMOBO)/.test(compact)) return 'Category:Cimol Bojot';
   if (/(?:FR[O0]Z[E3]?N|BEKU)/.test(compact)) return 'Category:Cimol Frozen';
   if (/(?:KUAH|KUA|BOWL)/.test(compact)) return 'Category:Cimol Kuah';
@@ -198,6 +202,18 @@ function repairOfflineNumericTokens(rawLine: string): string {
     .trim();
 
   line = line.replace(/(^|\s)(\d{1,3})[.,]00(?=$|\s|[,;])/g, '$1$2.000');
+  // Normalize hyphenated thousands from tablet screen glare (e.g. "17-000" -> "17.000", "39-500" -> "39.500")
+  line = line.replace(/(^|\s)(\d{1,3})-(\d00)(?=$|\s|[,;|A-Za-z])/g, '$1$2.$3');
+  // Strip leading tablet-bezel dash/punctuation before priced menu item lines (never touches modifier sub-items without prices)
+  line = line.replace(
+    /^[-—–_=~•·|'"`]+\s*((?:CIMOL|MIX|NGEJU|DOUBLE|KUAH|FROZEN|AIR\s+MINERAL)\b.*\d{1,3}[.,]\d{3})/i,
+    '$1',
+  );
+  // Strip trailing tablet-bezel single digit or border tag (e.g. " 3", " Su", " =|", " FE", " NN") after a complete unit + qty/token + rupiah subtotal
+  line = line.replace(
+    /(\d{1,3}(?:[.,]\d{3})+\s+[^\s]{1,3}\s+\d{1,3}(?:[.,]\d{3})+)\s+(?:\d|[BFGE]E|Su|NN|LL|II|[=|—–~•·]+)\s*[-=|—–~]*$/i,
+    '$1',
+  );
 
   line = line.replace(
     /((?:rp|idr)?\.?\s*)?(\d{1,3}(?:[.,]\d{3})+)\s*([^\d\s.,]{1,2})\s*((?:rp|idr)?\.?\s*)?(\d{1,3}(?:[.,]\d{3})+)(?:,-)?[.,|\]})'"~]*\s*$/i,
@@ -271,7 +287,10 @@ function repairOfflineNumericTokens(rawLine: string): string {
   return line.replace(/[ \t]+/g, ' ').trim();
 }
 
-function splitOfflineItemLine(line: string): {
+function splitOfflineItemLine(
+  line: string,
+  activeCategory: string | null = null,
+): {
   namePart: string;
   numericTail: string;
   unitPrice: number;
@@ -292,43 +311,17 @@ function splitOfflineItemLine(line: string): {
     if (namePart && isOfflineSubtotalOrTotalLine(namePart)) return null;
     const nums = tripleMatch[2].match(/\d{1,3}(?:[.,]\d{3})+|\d+/g) ?? [];
     if (nums.length >= 3) {
-      let unitPrice = parseInt((nums[0] ?? '0').replace(/[.,]/g, ''), 10) || 0;
-      let qty = parseInt(nums[1] ?? '0', 10) || 0;
-      let lineTotal = parseInt((nums[2] ?? '0').replace(/[.,]/g, ''), 10) || 0;
-
-      if (unitPrice > 0 && lineTotal >= 1000 && unitPrice * qty !== lineTotal) {
-        if (
-          lineTotal >= unitPrice &&
-          lineTotal % unitPrice === 0 &&
-          Math.round(lineTotal / unitPrice) >= 1 &&
-          Math.round(lineTotal / unitPrice) <= 50 &&
-          (qty === 0 || KNOWN_DRETAIL_UNIT_PRICES.has(unitPrice))
-        ) {
-          qty = Math.round(lineTotal / unitPrice);
-        } else if (
-          qty > 0 &&
-          lineTotal % qty === 0 &&
-          KNOWN_DRETAIL_UNIT_PRICES.has(Math.round(lineTotal / qty)) &&
-          !KNOWN_DRETAIL_UNIT_PRICES.has(unitPrice)
-        ) {
-          unitPrice = Math.round(lineTotal / qty);
-        } else if (
-          unitPrice >= 5000 &&
-          unitPrice % 1000 === 0 &&
-          qty >= 1 &&
-          qty <= 50 &&
-          (KNOWN_DRETAIL_UNIT_PRICES.has(unitPrice) || lineTotal % qty !== 0)
-        ) {
-          lineTotal = unitPrice * qty;
-        } else if (
-          qty > 0 &&
-          lineTotal % qty === 0 &&
-          Math.round(lineTotal / qty) >= 1000 &&
-          Math.round(lineTotal / qty) % 1000 === 0
-        ) {
-          unitPrice = Math.round(lineTotal / qty);
-        }
-      }
+      const rawUnitPrice = parseInt((nums[0] ?? '0').replace(/[.,]/g, ''), 10) || 0;
+      const rawQty = parseInt(nums[1] ?? '0', 10) || 0;
+      const rawLineTotal = parseInt((nums[2] ?? '0').replace(/[.,]/g, ''), 10) || 0;
+      const rec = reconcileUnitQtyTotal(
+        rawUnitPrice,
+        rawQty,
+        rawLineTotal,
+        activeCategory,
+        namePart,
+      );
+      const {unitPrice, qty, lineTotal} = rec;
 
       const formattedTail = `${formatOfflineIdNumber(unitPrice)} ${qty} ${formatOfflineIdNumber(lineTotal)}`;
       return {
@@ -405,7 +398,12 @@ function splitOfflineItemLine(line: string): {
     if (qty > 0 && firstOrTotal >= 1000) {
       let unitPrice = Math.round(firstOrTotal / qty);
       let lineTotal = firstOrTotal;
-      if (KNOWN_DRETAIL_UNIT_PRICES.has(firstOrTotal) && qty > 1) {
+      if (
+        qty > 1 &&
+        KNOWN_DRETAIL_UNIT_PRICES.has(firstOrTotal) &&
+        (!activeCategory ||
+          isValidUnitPriceForCategory(firstOrTotal, activeCategory, namePart))
+      ) {
         unitPrice = firstOrTotal;
         lineTotal = unitPrice * qty;
       }
@@ -470,7 +468,7 @@ function splitOfflineItemLine(line: string): {
       val >= 5000 &&
       val <= 40000 &&
       val % 1000 === 0 &&
-      !/^(?:discount|diskon|cash|tunai|qris|(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca|tiktok|gofood|gojek|kembalian|summary|no\.?|telp|hp|kasir|cashier|outlet)(?![A-Za-z0-9])/i.test(
+      !/^(?:discount|diskon|cash|tunai|qris|(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca|tiktok|gofood|gojek|kembalian|summary|no\.?|telp|hp|kasir|cashier|outlet)(?![A-Za-z0-9])/i.test(
         namePart,
       )
     ) {
@@ -610,49 +608,22 @@ function reconcileUnitQtyTotal(
   rawUnitPrice: number,
   rawQty: number,
   rawLineTotal: number,
+  activeCategory: string | null = null,
+  itemName: string | null = null,
 ): {unitPrice: number; qty: number; lineTotal: number} {
-  let unitPrice = rawUnitPrice;
-  let qty = rawQty;
-  let lineTotal = rawLineTotal;
-
-  if (unitPrice > 0 && lineTotal >= 1000 && unitPrice * qty !== lineTotal) {
-    if (
-      lineTotal >= unitPrice &&
-      lineTotal % unitPrice === 0 &&
-      Math.round(lineTotal / unitPrice) >= 1 &&
-      Math.round(lineTotal / unitPrice) <= 100 &&
-      (qty <= 0 || KNOWN_DRETAIL_UNIT_PRICES.has(unitPrice))
-    ) {
-      qty = Math.round(lineTotal / unitPrice);
-    } else if (
-      qty > 0 &&
-      lineTotal % qty === 0 &&
-      KNOWN_DRETAIL_UNIT_PRICES.has(Math.round(lineTotal / qty)) &&
-      !KNOWN_DRETAIL_UNIT_PRICES.has(unitPrice)
-    ) {
-      unitPrice = Math.round(lineTotal / qty);
-    } else if (
-      unitPrice >= 5000 &&
-      unitPrice % 1000 === 0 &&
-      qty >= 1 &&
-      qty <= 100 &&
-      (KNOWN_DRETAIL_UNIT_PRICES.has(unitPrice) || lineTotal % qty !== 0)
-    ) {
-      lineTotal = unitPrice * qty;
-    } else if (
-      qty > 0 &&
-      lineTotal % qty === 0 &&
-      Math.round(lineTotal / qty) >= 1000 &&
-      Math.round(lineTotal / qty) % 1000 === 0
-    ) {
-      unitPrice = Math.round(lineTotal / qty);
-    }
-  }
-  return {unitPrice, qty: Math.max(1, qty), lineTotal};
+  const res = reconcileCategoryAwarePriceQtyTotal(rawUnitPrice, rawQty, rawLineTotal, {
+    categoryHint: activeCategory,
+    itemName,
+    knownGlobalPrices: KNOWN_DRETAIL_UNIT_PRICES,
+    maxQty: 100,
+  });
+  return {unitPrice: res.unitPrice, qty: res.qty, lineTotal: res.lineTotal};
 }
 
 function resolveMultiLineNumericCells(
   cells: OfflineNumericCell[],
+  activeCategory: string | null = null,
+  itemName: string | null = null,
 ): {unitPrice: number; qty: number; lineTotal: number; consumedCount: number} | null {
   if (cells.length === 0) return null;
   const c0 = cells[0];
@@ -662,15 +633,15 @@ function resolveMultiLineNumericCells(
   // 3 separate cell lines
   if (c0 && c1 && c2) {
     if (c0.kind === 'money' && c1.kind === 'qty' && c2.kind === 'money') {
-      const rec = reconcileUnitQtyTotal(c0.value, c1.qty, c2.value);
+      const rec = reconcileUnitQtyTotal(c0.value, c1.qty, c2.value, activeCategory, itemName);
       return {...rec, consumedCount: 3};
     }
     if (c0.kind === 'qty' && c1.kind === 'money' && c2.kind === 'money') {
-      const rec = reconcileUnitQtyTotal(c1.value, c0.qty, c2.value);
+      const rec = reconcileUnitQtyTotal(c1.value, c0.qty, c2.value, activeCategory, itemName);
       return {...rec, consumedCount: 3};
     }
     if (c0.kind === 'money' && c1.kind === 'money' && c2.kind === 'qty') {
-      const rec = reconcileUnitQtyTotal(c0.value, c2.qty, c1.value);
+      const rec = reconcileUnitQtyTotal(c0.value, c2.qty, c1.value, activeCategory, itemName);
       return {...rec, consumedCount: 3};
     }
   }
@@ -720,15 +691,15 @@ function resolveMultiLineNumericCells(
       };
     }
     if (c0.kind === 'moneyQty' && c1.kind === 'money') {
-      const rec = reconcileUnitQtyTotal(c0.unitPrice, c0.qty, c1.value);
+      const rec = reconcileUnitQtyTotal(c0.unitPrice, c0.qty, c1.value, activeCategory, itemName);
       return {...rec, consumedCount: 2};
     }
     if (c0.kind === 'money' && c1.kind === 'qtyMoney') {
-      const rec = reconcileUnitQtyTotal(c0.value, c1.qty, c1.money);
+      const rec = reconcileUnitQtyTotal(c0.value, c1.qty, c1.money, activeCategory, itemName);
       return {...rec, consumedCount: 2};
     }
     if (c0.kind === 'qtyMoney' && c1.kind === 'money') {
-      const rec = reconcileUnitQtyTotal(c0.money, c0.qty, c1.value);
+      const rec = reconcileUnitQtyTotal(c0.money, c0.qty, c1.value, activeCategory, itemName);
       return {...rec, consumedCount: 2};
     }
   }
@@ -736,11 +707,11 @@ function resolveMultiLineNumericCells(
   // 1 cell line
   if (c0) {
     if (c0.kind === 'moneyQtyMoney') {
-      const rec = reconcileUnitQtyTotal(c0.unitPrice, c0.qty, c0.lineTotal);
+      const rec = reconcileUnitQtyTotal(c0.unitPrice, c0.qty, c0.lineTotal, activeCategory, itemName);
       return {...rec, consumedCount: 1};
     }
     if (c0.kind === 'qtyMoneyMoney') {
-      const rec = reconcileUnitQtyTotal(c0.unitPrice, c0.qty, c0.lineTotal);
+      const rec = reconcileUnitQtyTotal(c0.unitPrice, c0.qty, c0.lineTotal, activeCategory, itemName);
       return {...rec, consumedCount: 1};
     }
     if (c0.kind === 'moneyMoney') {
@@ -1102,23 +1073,32 @@ function standardizeOfflineItemName(
     if (hasAyam && hasBeef) return 'MIX AYAM BEEF';
 
     if (activeCategory === 'Category:Cimol Mix') {
-      const hasAyamHint = hasAyam || /\b(?:t\s*ay|ay[a4]?m?)\b/i.test(cleaned);
+      const hasAyamHint = hasAyam || /\b(?:t\s*ay|ayman|aymn|ay[a4]?m?)\b/i.test(cleaned);
       const hasBeefHint =
         hasBeef || /\b(?:t\s*be|beff|beep|8eef|peef|mef|meef|be3f|seef|sef|eef|sapi)\b/i.test(cleaned);
-      if (hasBojot && hasAyamHint && !hasBeefHint && !hasMozza) return 'MIX BOJOT AYAM';
-      if (hasBojot && hasBeefHint && !hasAyamHint && !hasMozza) return 'MIX BOJOT BEEF';
-      if (hasMozza && hasAyamHint && !hasBeefHint && !hasBojot) return 'MIX MOZZA AYAM';
-      if (hasMozza && hasBeefHint && !hasAyamHint && !hasBojot) return 'MIX MOZZA BEEF';
-      if (hasAyamHint && hasBeefHint && !hasMozza && !hasBojot) return 'MIX AYAM BEEF';
+      const hasMozzaWrapHint =
+        hasMozza ||
+        /\b[a4]\s+ay[a4]m\b/i.test(cleaned) ||
+        /\b[a4]\s+be[e3]f\b/i.test(cleaned) ||
+        /\bm[o0]?[z2]{2}[a4]?\b|\b(?:t\s*m[co0][iz1][tz][a4]|mcita|mczta)\b/i.test(cleaned);
+      if (hasBojot && hasAyamHint && !hasBeefHint && !hasMozzaWrapHint) return 'MIX BOJOT AYAM';
+      if (hasBojot && hasBeefHint && !hasAyamHint && !hasMozzaWrapHint) return 'MIX BOJOT BEEF';
+      if (hasMozzaWrapHint && hasAyamHint && !hasBeefHint && !hasBojot) return 'MIX MOZZA AYAM';
+      if (hasMozzaWrapHint && hasBeefHint && !hasAyamHint && !hasBojot) return 'MIX MOZZA BEEF';
+      if (hasAyamHint && hasBeefHint && !hasMozzaWrapHint && !hasBojot) return 'MIX AYAM BEEF';
       if (unitPrice === 17000 && !hasAyamHint && !hasBeefHint) {
         return 'MIX BOJOT MOZZA';
       }
-      if (hasMozza && !hasAyamHint && !hasBojot) {
+      if (hasMozzaWrapHint && !hasAyamHint && !hasBojot) {
         return unitPrice >= 20000 ? 'MIX MOZZA BEEF' : 'MIX BOJOT MOZZA';
       }
       if (hasBojot && !hasAyamHint && !hasBeefHint) return 'MIX BOJOT MOZZA';
-      if (hasAyamHint && !hasBojot && !hasBeefHint) return 'MIX MOZZA AYAM';
-      if (hasBeefHint && !hasBojot && !hasAyamHint) return 'MIX MOZZA BEEF';
+      if (hasAyamHint && !hasBojot && !hasBeefHint) {
+        return unitPrice > 0 && unitPrice <= 19000 ? 'MIX BOJOT AYAM' : 'MIX AYAM BEEF';
+      }
+      if (hasBeefHint && !hasBojot && !hasAyamHint) {
+        return unitPrice > 0 && unitPrice <= 19000 ? 'MIX BOJOT BEEF' : 'MIX MOZZA BEEF';
+      }
     }
   }
 
@@ -1420,7 +1400,7 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
       (/\b(?:item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|gwoss\s*sales|discount\s*bill|o[mn]\s*[sz]\s*et|0[mn]\s*[sz]\s*et|onset|0nset|(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|t[i1]k\s*[ti1][o0]k\s*(?:go|60|g0)|settlement\s*cash)\b/i.test(
         ln,
       ) ||
-        /(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(ln))) ||
+        /(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(ln))) ||
     (section === 'modifier' &&
       (/\b(?:item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|gross\s*sales|gwoss\s*sales|discount\s*bill|int\s*bill|o[mn][sz]et|cash|qr\s*bca|tiktok\s*g[o0]|settlement\s*cash)\b[\s:=-]*\(?\s*\d{1,3}(?:[.,]\d{3})+/i.test(
         ln,
@@ -1431,7 +1411,11 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
     /^\[?\s*[-—=~\s*]*(?:smee\s+|[tT]{1,3}\s+)?[mnwv][o0][do][i1l!][ft][i1l!]?[e3][rnm]?[-—=~\s*]*$/i.test(ln) ||
     /^\[?\s*-*\s*(?:smee\s*)?m[o0]d[i1]f[i1]er\b|^-*\s*smee\b/i.test(ln) ||
     (section === 'menu' &&
-      /^(?:topp?ing\s+untuk\s+porsi\b|bum[bp][uvy0]\s*p[oa]rsi|burnbu\s*p[oa]rsi|swoon\s*an)/i.test(ln));
+      (/^(?:topp?ing\s+untuk\s+porsi\b|bum[bp][uvy0]\s*p[oa]rsi|burnbu\s*p[oa]rsi|swoon\s*an)/i.test(ln) ||
+        (!/\d{1,3}[.,]\d{3}/.test(ln) &&
+          /^(?:[-•*+|_]\s*)?(?:double\s*(?:ngeju|creamy)|ngeju\s+(?:ayam|beef)(?:\s+(?:small|big|large))?|exclusive\s+tiktok\b)\s+menu\s*\d+\b/i.test(
+            ln,
+          ))));
 
   const inferCatFromStdName = (std: string): string | null => {
     if (/^(?:Ngeju|Double)\b/i.test(std)) return 'Category:Bundling';
@@ -1566,7 +1550,7 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
     }
 
     const normalizedCatPrefixLine = line.replace(
-      /^(?:cty|catggy|cate(?:g(?:o(?:ry?)?)?)?)\s*[:;]\s*/i,
+      /^(?:cty|catggy|cate(?:g(?:o(?:ry?)?)?)?)\s*[:;.]\s*/i,
       'Category:',
     );
 
@@ -1575,28 +1559,30 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
         /^(Category\s*:\s*(?:Add[\s-]*On|Bundl?ing|Jenis\s*Pemesanan|Order\s*Type|Void(?:\s*(?:Bill|Item))?|Modifier|Topp?ing|Bumbu|Level\s*Pedas|Pajak|Tax|Diskon|Discount|Frozen(?:\s+Mozz?a?(?:rel+a)?)?|Cimol\s+Kuah(?:\s+(?:Mozz?a?(?:rel+a)?|Keju|Ayam|Beef|Bojot))?|Cimol\s+(?:Bojot|Mozz?a?(?:rel+a)?|Keju|Ayam|Beef|Kuah|Mix|Frozen)|Air\s*Mineral(?:\s*600\s*ML)?|Bundling))\s+(.+)$/i.exec(
           normalizedCatPrefixLine,
         );
-      if (catWithInlineItemMatch && splitOfflineItemLine(catWithInlineItemMatch[2])) {
-        const normHeader =
+      if (catWithInlineItemMatch) {
+        const inlineHeader =
           normalizeOfflineCategoryHeader(catWithInlineItemMatch[1]) ??
           catWithInlineItemMatch[1].replace(/^Category\s*:\s*/i, 'Category:');
-        activeCategory = normHeader;
-        menuLines.push(normHeader);
-        const inlineParsed = splitOfflineItemLine(catWithInlineItemMatch[2])!;
-        const stdName = standardizeOfflineItemName(
-          inlineParsed.namePart,
-          activeCategory,
-          inlineParsed.unitPrice,
-        );
-        const {unitPrice, qty, lineTotal} = adjustStandardizedItemPrices(
-          stdName,
-          inlineParsed.unitPrice,
-          inlineParsed.qty,
-          inlineParsed.lineTotal,
-        );
-        menuLines.push(
-          `${stdName} ${formatOfflineIdNumber(unitPrice)} ${qty} ${formatOfflineIdNumber(lineTotal)}`.trim(),
-        );
-        continue;
+        const inlineParsed = splitOfflineItemLine(catWithInlineItemMatch[2], inlineHeader);
+        if (inlineParsed) {
+          activeCategory = inlineHeader;
+          menuLines.push(inlineHeader);
+          const stdName = standardizeOfflineItemName(
+            inlineParsed.namePart,
+            activeCategory,
+            inlineParsed.unitPrice,
+          );
+          const {unitPrice, qty, lineTotal} = adjustStandardizedItemPrices(
+            stdName,
+            inlineParsed.unitPrice,
+            inlineParsed.qty,
+            inlineParsed.lineTotal,
+          );
+          menuLines.push(
+            `${stdName} ${formatOfflineIdNumber(unitPrice)} ${qty} ${formatOfflineIdNumber(lineTotal)}`.trim(),
+          );
+          continue;
+        }
       }
       const normalizedCatLine =
         normalizeOfflineCategoryHeader(normalizedCatPrefixLine) ??
@@ -1628,10 +1614,11 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
       if (baseItem.tailMode === 'singlePrice') {
         const trailingCells = collectFollowingNumericCells(afterIdx + 1, 2);
         if (trailingCells.length > 0) {
-          const resolved = resolveMultiLineNumericCells([
-            {kind: 'money', value: baseItem.unitPrice},
-            ...trailingCells.map((t) => t.cell),
-          ]);
+          const resolved = resolveMultiLineNumericCells(
+            [{kind: 'money', value: baseItem.unitPrice}, ...trailingCells.map((t) => t.cell)],
+            activeCategory,
+            baseItem.namePart,
+          );
           if (resolved && resolved.consumedCount >= 2) {
             return {
               unitPrice: resolved.unitPrice,
@@ -1649,9 +1636,16 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
             m2 === baseItem.unitPrice * baseItem.qty ||
             (m2 >= baseItem.unitPrice &&
               m2 % baseItem.unitPrice === 0 &&
-              m2 / baseItem.unitPrice <= 100)
+              m2 / baseItem.unitPrice <= 100) ||
+            (baseItem.qty > 0 && m2 % baseItem.qty === 0)
           ) {
-            const rec = reconcileUnitQtyTotal(baseItem.unitPrice, baseItem.qty, m2);
+            const rec = reconcileUnitQtyTotal(
+              baseItem.unitPrice,
+              baseItem.qty,
+              m2,
+              activeCategory,
+              baseItem.namePart,
+            );
             return {
               ...rec,
               lastConsumedIdx: trailingCells[0].idx,
@@ -1679,10 +1673,11 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
       if (nameWithQty) {
         const trailingCells = collectFollowingNumericCells(leadIdx + 1, 2);
         if (trailingCells.length > 0 && trailingCells[0].cell.kind !== 'qty') {
-          const resolved = resolveMultiLineNumericCells([
-            {kind: 'qty', qty: nameWithQty.qty},
-            ...trailingCells.map((t) => t.cell),
-          ]);
+          const resolved = resolveMultiLineNumericCells(
+            [{kind: 'qty', qty: nameWithQty.qty}, ...trailingCells.map((t) => t.cell)],
+            activeCategory,
+            nameWithQty.namePart,
+          );
           if (resolved && resolved.consumedCount >= 2) {
             return {
               name: nameWithQty.namePart,
@@ -1721,7 +1716,7 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
         cursor < lookahead.length &&
         cursor < 2 &&
         parseOfflineNumericCellLine(lookahead[cursor].line) === null &&
-        splitOfflineItemLine(lookahead[cursor].line) === null &&
+        splitOfflineItemLine(lookahead[cursor].line, activeCategory) === null &&
         isOfflineContinuationLine(lookahead[cursor].line)
       ) {
         combinedName = joinOfflineWrappedFragment(combinedName, lookahead[cursor].line);
@@ -1731,7 +1726,11 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
 
       const trailingCells = collectFollowingNumericCells(lastNameIdx + 1, 3);
       if (trailingCells.length > 0) {
-        const resolved = resolveMultiLineNumericCells(trailingCells.map((t) => t.cell));
+        const resolved = resolveMultiLineNumericCells(
+          trailingCells.map((t) => t.cell),
+          activeCategory,
+          combinedName,
+        );
         if (resolved && resolved.consumedCount > 0) {
           return {
             name: combinedName,
@@ -1788,12 +1787,12 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
 
     // Cek kasus baris patah 3 baris atau terbalik: baris atas fragmen nama tanpa angka, baris bawah punya angka item
     if (
-      splitOfflineItemLine(line) === null &&
+      splitOfflineItemLine(line, activeCategory) === null &&
       isOfflineLeadingFragmentLine(line) &&
       i + 1 < postSettlementLines.length
     ) {
       const nextRaw = cleanOfflineMenuMarginLine(postSettlementLines[i + 1]);
-      const nextParsed = splitOfflineItemLine(nextRaw);
+      const nextParsed = splitOfflineItemLine(nextRaw, activeCategory);
       if (nextParsed) {
         let combinedName = joinOfflineWrappedFragment(line, nextParsed.namePart);
         let advanceIdx = i + 1;
@@ -1838,7 +1837,7 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
         i + 2 < postSettlementLines.length
       ) {
         const thirdRaw = cleanOfflineMenuMarginLine(postSettlementLines[i + 2]);
-        const thirdParsed = splitOfflineItemLine(thirdRaw);
+        const thirdParsed = splitOfflineItemLine(thirdRaw, activeCategory);
         if (thirdParsed) {
           const mergedTwo = joinOfflineWrappedFragment(line, nextRaw);
           const combinedName = joinOfflineWrappedFragment(mergedTwo, thirdParsed.namePart);
@@ -1861,7 +1860,7 @@ export function normalizeOfflineReceiptText(rawTesseractText: string): string {
       }
     }
 
-    const itemParsed = splitOfflineItemLine(line);
+    const itemParsed = splitOfflineItemLine(line, activeCategory);
     if (itemParsed) {
       let combinedName = itemParsed.namePart;
       const mergedTail = tryMergeSingleOrPartialTailWithNextNumbers(itemParsed, i);
@@ -1963,20 +1962,28 @@ function disambiguateMixCategoryBlock(
   if (isMultiPhoto) return;
 
   let blockStart = -1;
+  const VALID_MIX_NAMES = new Set([
+    'MIX BOJOT AYAM',
+    'MIX BOJOT MOZZA',
+    'MIX BOJOT BEEF',
+    'MIX MOZZA AYAM',
+    'MIX MOZZA BEEF',
+    'MIX AYAM BEEF',
+  ]);
   const flushBlock = (endExclusive: number) => {
     if (blockStart < 0) return;
     const rows: Array<{idx: number; name: string; unitPrice: number; qty: number; lineTotal: number}> = [];
     for (let j = blockStart; j < endExclusive; j++) {
-      const m = /^(MIX\s+[A-Z ]+?)\s+(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3})\s+(\d{1,3}(?:[.,]\d{3})+)\s*$/i.exec(
-        menuLines[j]?.trim() ?? '',
-      );
-      if (m) {
+      const trimmed = menuLines[j]?.trim() ?? '';
+      if (!trimmed || /^Category:/i.test(trimmed) || isOfflineSubtotalOrTotalLine(trimmed)) continue;
+      const parsed = splitOfflineItemLine(trimmed);
+      if (parsed && parsed.qty > 0 && parsed.unitPrice >= 10000) {
         rows.push({
           idx: j,
-          name: m[1].trim().toUpperCase(),
-          unitPrice: parseInt(m[2].replace(/[.,]/g, ''), 10) || 0,
-          qty: parseInt(m[3], 10) || 0,
-          lineTotal: parseInt(m[4].replace(/[.,]/g, ''), 10) || 0,
+          name: parsed.namePart.trim().toUpperCase(),
+          unitPrice: parsed.unitPrice,
+          qty: parsed.qty,
+          lineTotal: parsed.lineTotal,
         });
       }
     }
@@ -2015,6 +2022,40 @@ function disambiguateMixCategoryBlock(
         if (nextName) {
           earlier.name = nextName;
           menuLines[earlier.idx] = `${nextName} ${formatOfflineIdNumber(earlier.unitPrice)} ${earlier.qty} ${formatOfflineIdNumber(earlier.lineTotal)}`;
+        }
+      }
+      const ayamBeefRows = rows.filter((r) => r.name === 'MIX AYAM BEEF' && r.unitPrice === 22000);
+      if (ayamBeefRows.length >= 2) {
+        const later = ayamBeefRows[ayamBeefRows.length - 1];
+        const nextName = !hasName('MIX MOZZA AYAM', later.idx)
+          ? 'MIX MOZZA AYAM'
+          : !hasName('MIX MOZZA BEEF', later.idx)
+            ? 'MIX MOZZA BEEF'
+            : null;
+        if (nextName) {
+          later.name = nextName;
+          menuLines[later.idx] = `${nextName} ${formatOfflineIdNumber(later.unitPrice)} ${later.qty} ${formatOfflineIdNumber(later.lineTotal)}`;
+        }
+      }
+
+      // Recover garbled/missing Mix flavor rows (e.g. ", 1 2.i 000 22.000 3 66.000" or "oO 22.000 3 66.000")
+      // deterministically from the unused Mix flavor pair at that unit price
+      for (const row of rows) {
+        if (VALID_MIX_NAMES.has(row.name)) continue;
+        let inferred: string | null = null;
+        if (row.unitPrice >= 15000 && row.unitPrice <= 19000) {
+          const candidates = ['MIX BOJOT MOZZA', 'MIX BOJOT AYAM', 'MIX BOJOT BEEF'];
+          inferred = candidates.find((c) => !hasName(c, row.idx)) ?? null;
+        } else if (row.unitPrice >= 20000 && row.unitPrice <= 26000) {
+          const candidates =
+            row.unitPrice === 24000
+              ? ['MIX MOZZA BEEF', 'MIX MOZZA AYAM', 'MIX AYAM BEEF']
+              : ['MIX MOZZA AYAM', 'MIX MOZZA BEEF', 'MIX AYAM BEEF'];
+          inferred = candidates.find((c) => !hasName(c, row.idx)) ?? null;
+        }
+        if (inferred) {
+          row.name = inferred;
+          menuLines[row.idx] = `${inferred} ${formatOfflineIdNumber(row.unitPrice)} ${row.qty} ${formatOfflineIdNumber(row.lineTotal)}`;
         }
       }
     }
@@ -2324,9 +2365,10 @@ function tryNormalizeSharedModifierLine(rawLine: string): string | null {
   ) {
     return line
       .replace(/^[-•*+|{\[(\])"“”'~_§\s]+/, '')
+      .replace(/\s+(?:[0-9][A-Fa-f]|[A-Z]a)\s*$/, '')
       .replace(/\bnae[;,]?\s+(ayam|beef|small|big|menu)\b/gi, 'Ngeju $1')
       .replace(/\b(?:c[i1]mo\]|cimo\))\s+(ayam|beef|bojot|moz+a|mozz?arella)\b/gi, 'Cimol $1')
-      .replace(/\bpors[il]\s+(?:keci[\])!1]|kectl|yec[i1l]l?|aectl)/gi, 'Porsi Kecil')
+      .replace(/\bpors[il]\s+(?:kec[i1l]?[\])!1]|kei[\])!1l]?|kectl|yec[i1l]l?|aectl)/gi, 'Porsi Kecil')
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -2436,7 +2478,7 @@ function normalizeOfflineSummaryLabelLine(rawLine: string): string {
     /\b(?:item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|gross\s*sales|gwoss\s*sales|discount|diskon|om[sz]s?e?t|onset|0nset|0mset|t[i1]k\s*[ti1][o0]k|gofood|take\s*a|dine\s*in|cash|jumlah\s+uang|junlah\s+uang|selisih\s+uang|selisth\s+uang|salish\s+uang|total\s+qty|total\s+settlement|total\s+settlesent|total\s+cash)\b/i.test(
       line,
     ) ||
-    /(?<![A-Za-z0-9])(?:qr|gr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(line);
+    /(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(line);
   if (!isSummaryMetricOrChannel) {
     const modFixed = tryNormalizeSharedModifierLine(line);
     if (modFixed) {
@@ -2451,7 +2493,7 @@ function normalizeOfflineSummaryLabelLine(rawLine: string): string {
     .trim();
 
   line = line.replace(
-    /^-\s*(?=(?:jenis\s*pemesanan|void|nq[i1]d|n[o0][i1]d|selisih|selisth|salish|ge\)?[i1]s[i1]h|jumlah|junlah|yuma|take|dine|method|summary|cash|qr|gr|tik|gofood|item|om[sz]et|discount|net\s*omset)\b)/i,
+    /^-\s*(?=(?:jenis\s*pemesanan|void|nq[i1]d|n[o0][i1]d|selisih|selisth|salish|ge\)?[i1]s[i1]h|jumlah|junlah|yuma|take|dine|method|summary|cash|qr|gr|@r|tik|gofood|item|om[sz]et|discount|net\s*omset)\b)/i,
     '',
   );
 
@@ -2479,7 +2521,7 @@ function normalizeOfflineSummaryLabelLine(rawLine: string): string {
     .replace(/\bt[o0]t[a4][l1]\s+cash\s+[i1]n\b/gi, 'Total Cash In')
     .replace(/\bt[o0]t[a4][l1]\s+cash\s+[o0]ut\b/gi, 'Total Cash Out')
     .replace(
-      /(?<![A-Za-z0-9])(?:qr|gr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/gi,
+      /(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/gi,
       'QR BCA',
     );
 
@@ -2501,7 +2543,7 @@ function splitInlineSummaryMarkers(rawLine: string): string[] {
     .replace(/\s*(?:\[\s*CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT\s*\]|-{2,}\s*CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT\s*-{2,})\s*/gi, '\n---Cash In Cash Out---\n')
     .replace(/\s*\[\s*JENIS\s*PEMESANAN\s*\]\s*/gi, '\n---JENIS PEMESANAN---\n')
     .replace(
-      /\s+(?=(?:(?:SUMMARY\s*SALES|METHOD\s*OF\s*PA[TY]M?[E3][NM]?T|(?<!TOTAL\s)(?<!-)CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT|ITEM\s*SALES|GROSS\s*SALES|DISCOUNT\s*BILL|DISC\.?\s*BILL|NET\s*SALES|(?<!TOTAL\s)OM[SZ]ET(?:\s*BERSIH)?|QRIS|TIKTOK\s*GO|GOFOOD|TOTAL\s*CASH\s*IN\s*(?:&|\/|-|\s)*(?:CASH\s*)?OUT|TOTAL\s*CASH\s*(?:OUT|IN)|(?:TOTAL\s*)?SETTLEMENT\s*CASH|JUMLAH\s*UANG|SELISIH\s*UANG|(?<!TOTAL\s)CASH\s*OUT(?=\s*(?:[:=-]|Rp|IDR|[-–—]?\d))|(?<!TOTAL\s)CASH\s*IN(?=\s*(?:[:=-]|Rp|IDR|[-–—]?\d))|CASH(?:\s+\d|\s*:|\s+Rp|\s*$))\b|(?:QR|GR|OR|0R)[\s_./-]*B[\s_./-]*CA(?![A-Za-z0-9])))/gi,
+      /\s+(?=(?:(?:SUMMARY\s*SALES|METHOD\s*OF\s*PA[TY]M?[E3][NM]?T|(?<!TOTAL\s)(?<!-)CASH\s*IN\s*(?:&|\/|-|\s)*CASH\s*OUT|ITEM\s*SALES|GROSS\s*SALES|DISCOUNT\s*BILL|DISC\.?\s*BILL|NET\s*SALES|(?<!TOTAL\s)OM[SZ]ET(?:\s*BERSIH)?|QRIS|TIKTOK\s*GO|GOFOOD|TOTAL\s*CASH\s*IN\s*(?:&|\/|-|\s)*(?:CASH\s*)?OUT|TOTAL\s*CASH\s*(?:OUT|IN)|(?:TOTAL\s*)?SETTLEMENT\s*CASH|JUMLAH\s*UANG|SELISIH\s*UANG|(?<!TOTAL\s)CASH\s*OUT(?=\s*(?:[:=-]|Rp|IDR|[-–—]?\d))|(?<!TOTAL\s)CASH\s*IN(?=\s*(?:[:=-]|Rp|IDR|[-–—]?\d))|CASH(?:\s+\d|\s*:|\s+Rp|\s*$))\b|(?:QR|GR|OR|0R|@R)[\s_./-]*B[\s_./-]*CA(?![A-Za-z0-9])))/gi,
       '\n',
     )
     .replace(
@@ -2535,6 +2577,7 @@ function normalizeOfflineModifierLine(rawLine: string): string {
   const line = rawLine
     .trim()
     .replace(/\s*[~—|`_]+\s*$/g, '')
+    .replace(/(\s+\d{1,3})\s+(?:[0-9]?[A-Fa-f]{1,2}|[EG]a|[|=~—\-]+)\s*$/g, '$1')
     .trim();
   if (!line) return line;
 
@@ -2557,9 +2600,9 @@ function normalizeOfflineModifierLine(rawLine: string): string {
     ) &&
     /(?:m[o0]zz?a?(?:rel+a)?|s?z+a?rel+a)|be+f|ay[a4]m|b[o0]j[o0]t/i.test(line) &&
     (/(?:c[i1]?m[o0][l1\])]|_cimo\))/i.test(line) ||
-      /p[oa]rs[i1!?)y\]]*\s*(?:bes[a4]r|be5ar|8esar|kec[i1!]l?|kbcil|yec[i1l]l?|aectl)/i.test(line))
+      /p[oa]rs[i1!?)y\]]*\s*(?:bes[a4]r|be5ar|8esar|kec[i1!]l?|ke[ci1l]?[\])!]|kei[\])!1l]?|kbcil|yec[i1l]l?|aectl)/i.test(line))
   ) {
-    const trailingNumMatch = /\s+(\d+)$/.exec(line);
+    const trailingNumMatch = /\s+(\d{1,3})(?:\s+(?:[0-9]?[A-Za-z]{1,2}|[|=~—\-]+))?$/.exec(line);
     const trailingNum = trailingNumMatch ? ` ${trailingNumMatch[1]}` : '';
     const variant = /(?:m[o0]zz?a?(?:rel+a)?|s?z+a?rel+a)/i.test(line)
       ? 'Mozzarella'
@@ -2568,7 +2611,10 @@ function normalizeOfflineModifierLine(rawLine: string): string {
         : /ay[a4]m/i.test(line)
           ? 'Ayam'
           : 'Bojot';
-    const isKecil = /(?:kec[i1!]l?|kbcil|yec[i1l]l?|aectl|[¥y]?[e3]n[\])l]?)\b/i.test(line);
+    const isKecil =
+      /(?:kec[i1!]l?|kei[\])!1l]?|ke[ci1l]?[\])!]|kbcil|yec[i1l]l?|aectl|[¥y]?[e3]n[\])l]?)(?=$|[^A-Za-z])/i.test(
+        line,
+      );
     const size = isKecil ? 'Kecil' : 'Besar';
     return `-Cimol ${variant} Porsi ${size}${trailingNum}`;
   }
@@ -2784,7 +2830,7 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
   const detectedOperator = extractOfflineOperatorFromLines(headerWindow);
 
   const extractHeaderCountDigits = (tail: string): string => {
-    const tokenM = /^\s*[:;=-]?\s*([0-9OoIl|]{1,4})(?:\s|$)/.exec(tail);
+    const tokenM = /^\s*[:;=-]?\s*([0-9OoIl|]{1,4})(?:\s|[,.;:]|$)/.exec(tail);
     if (!tokenM) return '';
     const digits = tokenM[1].replace(/[Oo]/g, '0').replace(/[Il|]/g, '1');
     return /^\d{1,4}$/.test(digits) ? digits : '';
@@ -2811,12 +2857,13 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
 
   let recoveredReportNo = '';
   for (const raw of headerWindow) {
-    const directRep = /\b(\d{2}-\d{4})\b/.exec(raw);
+    const repPre = raw.replace(/\b(\d{2}-\d{3})[!|Il\]]\b/g, '$11');
+    const directRep = /\b(\d{2}-\d{4})\b/.exec(repPre);
     if (directRep) {
       recoveredReportNo = directRep[1];
       break;
     }
-    const splitRep = /\b(2\d)-(0[1-9]|1[0-2])-([4-9]\d)\b/.exec(raw);
+    const splitRep = /\b(2\d)-(0[1-9]|1[0-2])-([4-9]\d)\b/.exec(repPre);
     if (splitRep) {
       recoveredReportNo = `${splitRep[1]}-${splitRep[2]}${splitRep[3]}`;
       break;
@@ -3020,11 +3067,11 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
 
       if (
         !reportNoAssigned &&
-        /^\s*r?[e3]p(?:[aeo0c]?r)?[t]?\s*n[o0g]?\s*[:;=-]?\s*([A-Za-z0-9./-]{2,24})?/i.test(line) &&
+        /^\s*r?[e3]p(?:[aeo0c]?r)?[t]?\s*n[o0g]?\s*[:;=-]?\s*([A-Za-z0-9./\-!|\]]{2,24})?/i.test(line) &&
         !/settl/i.test(line)
       ) {
-        const repM = /^\s*r?[e3]p(?:[aeo0c]?r)?[t]?\s*n[o0g]?\s*[:;=-]?\s*([A-Za-z0-9./-]{2,24})/i.exec(line);
-        const rawRepVal = repM?.[1]?.trim() ?? '';
+        const repM = /^\s*r?[e3]p(?:[aeo0c]?r)?[t]?\s*n[o0g]?\s*[:;=-]?\s*([A-Za-z0-9./\-!|\]]{2,24})/i.exec(line);
+        const rawRepVal = (repM?.[1]?.trim() ?? '').replace(/^(\d{2}-\d{3})[!|Il\]]$/, '$11');
         if (rawRepVal && /\d/.test(rawRepVal)) {
           const fixedSplitRep = /^(\d{2})-(\d{2})-(\d{2})$/.exec(rawRepVal);
           const cleanedRep = fixedSplitRep
@@ -3286,7 +3333,7 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       /^(?:-*\s*summary\s*sales\b|-*\s*method\s*of\s*pa[ty]m?[e3][nm]?t\b|-*\s*cash\s*in\s*(?:&|\/|-|\s)*cash\s*out\b|payment\s*summary\b)/i.test(
         line,
       ) ||
-      /\b(?:t[o0]t[ae][l1]\s*qty\s*[i1l]tem\s*penjua[l1i]an|qty\s*[i1l]tem\s*penjua[l1i]an|total\s*items?\s*sold|item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|discount\s*bill|o[mn]\s*[sz]\s*et|0[mn]\s*[sz]\s*et|onset|0nset|(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|t[i1]k\s*[ti1][o0]k\s*(?:go|60|g0)|settlement\s*cash)\b|(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(
+      /\b(?:t[o0]t[ae][l1]\s*qty\s*[i1l]tem\s*penjua[l1i]an|qty\s*[i1l]tem\s*penjua[l1i]an|total\s*items?\s*sold|item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|discount\s*bill|o[mn]\s*[sz]\s*et|0[mn]\s*[sz]\s*et|onset|0nset|(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|t[i1]k\s*[ti1][o0]k\s*(?:go|60|g0)|settlement\s*cash)\b|(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(
         line,
       ),
   );
@@ -3330,6 +3377,8 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
   let hasTiktokLine = false;
   let methodCashVal = 0;
   let settlementCashVal = 0;
+  let jumlahUangVal = 0;
+  let hasSelisihZero = false;
   let qrBcaVal = 0;
   let gofoodVal = 0;
   let tiktokVal = 0;
@@ -3412,14 +3461,17 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       continue;
     }
 
-    if (/\bselisih\s*uang\b/i.test(line)) {
+    if (/\b(?:sel[i1l]s[i1l]h|selish|salish)\s+(?:u?ang|lang)\b/i.test(line)) {
+      if (/\b(?:sel[i1l]s[i1l]h|selish|salish)\s+(?:u?ang|lang)\b[^\n\d]{0,12}[~<\-]?\s*0(?:\b|$)/i.test(line)) {
+        hasSelisihZero = true;
+      }
       cashFlowSection = 'none';
       continue;
     }
 
     if (
       cashFlowSection !== 'none' &&
-      /\b(?:settlement\s*cash|jumlah\s*uang|selisih\s*uang|summary\s*sales|method\s*of\s*payment|item\s*sales|om[sz]et|tiktok\s*go|gofood)\b|(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(
+      /\b(?:settlement\s*cash|jumlah\s*uang|selisih\s*uang|summary\s*sales|method\s*of\s*payment|item\s*sales|om[sz]et|tiktok\s*go|gofood)\b|(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(
         line,
       )
     ) {
@@ -3502,13 +3554,13 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       continue;
     }
 
-    if (/(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(line)) {
+    if (/(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(line)) {
       const fullAmt = parseOfflineFooterRupiah(line);
       if (fullAmt > 0) {
         qrBcaVal = fullAmt;
       } else {
         const hundredsInline =
-          /(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])\s*[:=-]?\s*(\d{2,3})(?=\s*(?:[.,]00)?(?:\s|$))/i.exec(
+          /(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])\s*[:=-]?\s*(\d{2,3})(?=\s*(?:[.,]00)?(?:\s|$))/i.exec(
             line,
           );
         if (hundredsInline) {
@@ -3544,6 +3596,12 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
     if (/\bsettlement\s*cash\b/i.test(line)) {
       const amt = getLineOrNextFooterRupiah(i, line);
       if (amt > 0) settlementCashVal = amt;
+      continue;
+    }
+
+    if (/\bjumlah\s+uang\b/i.test(line)) {
+      const amt = getLineOrNextFooterRupiah(i, line);
+      if (amt > 0) jumlahUangVal = amt;
       continue;
     }
 
@@ -3808,7 +3866,7 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       } else if (isNetOmset) {
         line = 'Net Omset';
       }
-    } else if (/(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(line)) {
+    } else if (/(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(line)) {
       if (qrBcaVal > 0) {
         line = `QR BCA ${formatOfflineIdNumber(qrBcaVal)}`;
       }
@@ -3821,7 +3879,19 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
         line = `GOFOOD ${formatOfflineIdNumber(gofoodVal)}`;
       }
     } else if (/\bsettlement\s*cash\b/i.test(line)) {
-      const sc = settlementCashVal > 0 ? settlementCashVal : cashVal;
+      const sc =
+        settlementCashVal > 0 &&
+        methodCashVal > 0 &&
+        settlementCashVal !== methodCashVal &&
+        cashInVal === 0 &&
+        cashOutVal === 0 &&
+        omsetVal > 0 &&
+        methodCashVal + qrBcaVal + tiktokVal + gofoodVal === omsetVal &&
+        (jumlahUangVal === methodCashVal || hasSelisihZero)
+          ? methodCashVal
+          : settlementCashVal > 0
+            ? settlementCashVal
+            : cashVal;
       if (sc > 0) {
         line = `Total Settlement Cash ${formatOfflineIdNumber(sc)}`;
       }

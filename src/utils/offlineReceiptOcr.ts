@@ -1,8 +1,8 @@
 import type Tesseract from 'tesseract.js';
 import {
   OCR_PSM,
-  createLocalTesseractWorker,
-  terminateTesseractWorkerSafely,
+  acquireReusableTesseractWorker,
+  releaseReusableTesseractWorker,
 } from './tesseractWorker';
 import {
   estimateSalesOcrDataUrlBytes,
@@ -15,19 +15,33 @@ import {mergeWrappedOcrMenuLines} from '../constants/categories';
 import {normalizeOfflineReceiptText} from './offlineReceiptNormalizer';
 import {
   LOW_RAM_HIGHRES_DIM,
+  cleanAssembledStripText,
   computeSafeUpscaleFactor,
+  computeCleanSingleFrameScale,
   countMoireNoiseLines,
+  decideCategoryEarlyStop,
   extractCategoryAnchorsFromTsv,
+  extractRupiahAmountsFromSlice,
   extractSummaryMoney,
   extractSummaryTargets,
   fitDimensionsToBudget,
   fixTabletAndModifierTypos,
   getOfflineReceiptCanvasBudget,
+  hasCompleteMixFlavorPairs,
+  inspectSummaryBalance,
   isCandidateTouchingStrip,
   isSummaryOcrBalancedText,
+  isValidUnitPriceForCategory,
+  normalizeModifierLineNoise,
   parseTsvLinesAtScale,
+  prepareCleanSingleFrameGray,
+  reconcileCategoryAwarePriceQtyTotal,
+  reconstructMozzaAndTotalFragments,
   releaseCanvasMemory,
+  resolveCategoryCandidateLimit,
   sanitizeOfflineReceiptLines,
+  scoreModifierStripPass,
+  shouldMergeSingleScreenComponents,
   shouldPreferSingleFrameCandidate,
   shouldSkipBinarizationFallback,
   shouldSplitWideInterval,
@@ -43,6 +57,7 @@ import {
   rotateMask270CW,
   rotateMask90CW,
   shouldAutoSplitMultiReceiptStrips,
+  shouldRunFullSummaryRetryLoop,
   type StripBox,
 } from './Mapping';
 import {normalizeDarkCanvasIfNeeded} from './Canvas';
@@ -94,11 +109,15 @@ export function classifyReceiptPaperMask(
     const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
     gray[p] = lum;
 
-    // Kertas termal & layar tablet putih netral (atau silau lampu hangat di atas area terang), tolak meja/silau merah
+    // Kertas termal & layar tablet putih/netral/dingin/redup, tolak meja/silau merah, kayu, & granit gelap
     const isWarmWhiteScreenHighlight =
       redExcess < 28 && minC > 110 && lum > 155 && sat < 110;
+    const isCoolOrDimTabletScreen =
+      redExcess < 20 && minC > 85 && lum > 118 && sat < 95;
     const isNeutralCandidate =
-      (redExcess < 28 && sat < 52 && minC > 48) || isWarmWhiteScreenHighlight;
+      (redExcess < 28 && sat < 52 && minC > 48) ||
+      isWarmWhiteScreenHighlight ||
+      isCoolOrDimTabletScreen;
     if (isNeutralCandidate) {
       isPaper[p] = 1;
       neutralFloor[p] = 1;
@@ -623,7 +642,7 @@ export function detectReceiptStripComponents(
       bfsQueue[qTail++] = i;
     }
   }
-  const maxGrowDist = Math.max(usedPasses + 5, 10);
+  const maxGrowDist = Math.max(usedPasses + 2, 5);
   const bfsDist = new Uint16Array(dTotal);
   while (qHead < qTail) {
     const idx = bfsQueue[qHead++];
@@ -884,10 +903,10 @@ export function detectReceiptStripComponents(
     }
     if (!found) continue;
 
-    // Perluas margin kiri/kanan pada resolusi penuh (maks ~64px) melintasi huruf tinta gelap
+    // Perluas margin kiri/kanan pada resolusi penuh (proporsional, maks ~64px) melintasi huruf tinta gelap
     // tepat di tepi kertas selama masih ada kertas asli (isPaper === 1), dengan batas ketat
     // titik tengah agar tidak pernah menyeberang ke komponen struk tetangga.
-    const expandMargin = 64;
+    const expandMargin = Math.max(20, Math.min(64, Math.round(w * 0.025)));
     const x0 = Math.max(0, minDx * scale - expandMargin);
     const y0 = Math.max(0, minDy * scale - padPx);
     const x1 = Math.min(w - 1, (maxDx + 1) * scale + expandMargin);
@@ -1027,13 +1046,44 @@ export function detectReceiptStripComponents(
       }
     }
 
-    const paperFraction = ownedPixels / Math.max(1, cw * ch);
-    results.push({
-      box: {x0, y0, x1, y1, paperFraction},
-      ownerMask,
-      cw,
-      ch,
-    });
+    let tightMinX = cw;
+    let tightMaxX = -1;
+    for (let y = 0; y < ch; y++) {
+      const oRow = y * cw;
+      for (let x = 0; x < cw; x++) {
+        if (ownerMask[oRow + x]) {
+          if (x < tightMinX) tightMinX = x;
+          if (x > tightMaxX) tightMaxX = x;
+        }
+      }
+    }
+    if (tightMaxX >= tightMinX && (tightMinX > 6 || cw - 1 - tightMaxX > 6)) {
+      const tx0 = Math.max(0, x0 + tightMinX - 4);
+      const tx1 = Math.min(w - 1, x0 + tightMaxX + 4);
+      const tcw = Math.max(1, tx1 - tx0 + 1);
+      const tightMask = new Uint8Array(tcw * ch);
+      const copyOffset = tx0 - x0;
+      for (let y = 0; y < ch; y++) {
+        const srcOff = y * cw + copyOffset;
+        const dstOff = y * tcw;
+        tightMask.set(ownerMask.subarray(srcOff, srcOff + tcw), dstOff);
+      }
+      const paperFraction = ownedPixels / Math.max(1, tcw * ch);
+      results.push({
+        box: {x0: tx0, y0, x1: tx1, y1, paperFraction},
+        ownerMask: tightMask,
+        cw: tcw,
+        ch,
+      });
+    } else {
+      const paperFraction = ownedPixels / Math.max(1, cw * ch);
+      results.push({
+        box: {x0, y0, x1, y1, paperFraction},
+        ownerMask,
+        cw,
+        ch,
+      });
+    }
   }
 
   return results;
@@ -1900,10 +1950,13 @@ export function parseCategoryAnchorsFromTsv(
  */
 export function mergeSplitPriceAndTotalLines(text: string): string {
   if (!text) return '';
-  const lines = text.split(/\r?\n/);
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
   const out: string[] = [];
   const headWithQtyRe = /^(.+?)\s+(\d{1,3})[.,](\d{3})\s+(\d{1,2})[^\d\n]{0,3}\s*$/;
-  const headNoQtyRe = /^(.+?)\s+(\d{1,3})[.,](\d{3})\s*$/;
+  const headNoQtyRe = /^(.+?)\s+(\d{1,3})[.,](\d{3})(?:\s*[|\]\)'"]+)?\s*$/;
   const tailQtyTotalRe = /^(?:[^\d\n]{0,20}\s+)?(\d{1,2})\s+(\d{1,3})[.,](\d{3})\s*$/;
   const tailTotalRe = /^(?:.{0,24}?\s+)?(\d{1,3})[.,](\d{3})\s*$/;
   const alreadyCompleteRe = /\b\d{1,3}[.,]\d{3}\s+\d{1,2}\s+\d{1,3}[.,]\d{3}\b/;
@@ -2008,12 +2061,12 @@ export function mergeSplitPriceAndTotalLines(text: string): string {
 
 export function normalizeAnchorCategoryLine(rawAnchor: string): string | null {
   const s = rawAnchor.toLowerCase();
-  if (/bundl|bung[1l]/.test(s)) return 'Category:Bundling';
-  if (/mix|m[i1l]x|h[i1l]x|n[i1l]x|col\s*mc|\b[nhk][i1l]x\b/.test(s)) return 'Category:Cimol Mix';
+  if (/bund|bung[1l]|\bbum\b|\bb[a4][il]g\b/.test(s)) return 'Category:Bundling';
+  if (/mix|m[i1l]x|h[i1l]x|n[i1l]x|col\s*mc|\b[nhk][i1l]x\b|c[i1]n[o0][l1\]\)]?[\]\s]*[i1l]x\b/.test(s)) return 'Category:Cimol Mix';
   if (/moz+a|noz+a|hoz+e|maz+a|muzz?a|mazz/.test(s)) return 'Category:Cimol Mozza';
   if (/kuah|kuch|xuah/.test(s)) return 'Category:Cimol Kuah';
   if (/bojot/.test(s)) return 'Category:Cimol Bojot';
-  if (/beef|beet/.test(s)) return 'Category:Cimol Beef';
+  if (/(?:beef|beet|cim[uo][i1l]\s*[pb]?e[sf]?\b)/.test(s)) return 'Category:Cimol Beef';
   if (/ayam|ayan|ayar|av[a4][mn]|\by[a4][mn]\b/.test(s)) return 'Category:Cimol Ayam';
   if (/frozen/.test(s)) return 'Category:Cimol Frozen';
   if (/mineral|aqua/.test(s)) return 'Category:Air Mineral';
@@ -2026,13 +2079,17 @@ export function scoreHeaderOcrPass(text: string, conf: number): number {
   if (/\breport\s*n[o0]\s*[:;=-]?\s*\d{2}-\d{4}\b/i.test(text)) score += 35;
   else if (/\breport\s*n[o0]\b/i.test(text)) score += 10;
   if (/\b(?:op|operator|kasir)\s*[:;=-]\s*[A-Za-z0-9_.-]{2,}/i.test(text)) score += 20;
-  if (/\bsales\s+receipt\s*[:;=-]?\s*\d{1,4}\b/i.test(text)) score += 10;
-  if (/\btotal\s+customer\s*[:;=-]?\s*\d{1,4}\b/i.test(text)) score += 10;
+  if (/\bsales\s+receipt\s*[:;=-]?\s*\d{2,4}\b/i.test(text)) score += 10;
+  else if (/\bsales\s+receipt\s*[:;=-]?\s*\d{1}\b/i.test(text)) score += 6;
+  if (/\btotal\s+customer\s*[:;=-]?\s*\d{2,4}\b/i.test(text)) score += 10;
+  else if (/\btotal\s+customer\s*[:;=-]?\s*\d{1}\b/i.test(text)) score += 6;
   if (/\bfirst\s+login\s*[:;=-]?\s*\d{2}-\d{2}-\d{2}/i.test(text)) score += 10;
   if (/\bstart\s*[:;=-]?\s*\d{2}-\d{2}-\d{2}/i.test(text)) score += 10;
   if (/\bend\s*[:;=-]?\s*\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/i.test(text)) score += 12;
+  if (/\bshift\s+report\s+settlement\b/i.test(text)) score += 6;
   if (/\bcimol\s+bojot\b/i.test(text)) score += 10;
   if (/\b(?:alun[\s-]+alun|pramuka|bekasi|outlet|cabang)\b/i.test(text)) score += 8;
+  if (/\b(?:jl\.?|pramuka)\b.*\br[t1i]\.?\s*00[1-9]\b/i.test(text)) score += 5;
   return score;
 }
 
@@ -2052,11 +2109,26 @@ export function evaluateCategoryBlock(
   cleanedText: string;
   score: number;
 } {
-  let fixed = fixThermalFragmentText(mergeSplitPriceAndTotalLines(fixThermalFragmentText(rawText)))
+  let fixed = reconstructMozzaAndTotalFragments(
+    fixThermalFragmentText(mergeSplitPriceAndTotalLines(fixThermalFragmentText(rawText))),
+  )
     .replace(/\b(?:mix\s+mozz?a?)\s+(?:mef|b[i1l]ef|b[e3]ep)\b/gi, 'MIX MOZZA BEEF')
-    .replace(/^\s*[|'"`]?\s*tota[l1\]\)]?\s+(?=\d)/gim, 'Total ')
+    .replace(/^\s*[|'"`~=\-]*\s*(?:tota[l1\]\)]?|ota[l1]?)(?:\s*[~=\-|]{1,6}\s*|\s+)(?=[Tt\d]|CT\b)/gim, 'Total ')
     .replace(/\s+\|\s*$/gm, '')
-    .replace(/(\b\d{1,3})\s+(000|500)\b(?=\s*$)/gm, '$1.$2');
+    .replace(/(\b\d{1,3})\s+(000|500)\b(?=\s*$)/gm, '$1.$2')
+    .replace(
+      /\b(\d{1,3})[.,](\d{3})\s+(\d{1,2})\s+(\d{1,3})[.,]?\s*(?:0{1,2}|[gqQ]{1,2}|[gqQ]0{1,2})(?![0-9])\b/g,
+      (full, pK: string, pR: string, qStr: string, tK: string) => {
+        const up = parseInt(pK, 10) * 1000 + parseInt(pR, 10);
+        const q = parseInt(qStr, 10);
+        const expected = parseInt(tK, 10) * 1000;
+        return q >= 1 && q <= 60 && up * q === expected ? `${pK}.${pR} ${q} ${tK}.000` : full;
+      },
+    )
+    .replace(
+      /\b(Total\s+\d{1,3}\s+\d{1,3})[.,]00(?![0-9])/gi,
+      '$1.000',
+    );
   // Drop empty lines so Tesseract blank lines ("\n\n") never split 2-line wrapped items or totals
   const rawLines = fixed
     .split(/\r?\n/)
@@ -2083,7 +2155,8 @@ export function evaluateCategoryBlock(
   let lineCount = 0;
   let hasCategoryLine = false;
   const lineRe = /\b(\d{1,3})[.,](\d{3})\s+(\d{1,2})\s+(\d{1,3})[.,](\d{3})\b/;
-  const garbledQtyLineRe = /^(.+?)\s+(\d{1,3})[.,](\d{3})\s+([Il|!i\]\)]{1,2})\s+(\d{1,3})[.,](\d{3})\s*$/;
+  const missingQtyLineRe = /^(.+?)\s+(\d{1,3})[.,](\d{3})(?:\s*[;,:]?\s+(?:[a-z]{1,8}(?:\s+[a-z]{1,8})?)?)?\s+(\d{1,3})[.,](\d{3})(?:\s+[^\d\n]{0,18})?$/i;
+  const garbledQtyLineRe = /^(.+?)\s+(\d{1,3})[.,](\d{3})\s+([Il|!i\]\)'‘’",.;:\-]{1,2})\s+(\d{1,3})[.,](\d{3})\s*$/;
   const garbledTotalLineRe = /^(.+?)\s+(\d{1,3})[.,](\d{3})\s+(\d{1,2})\s+([^\s]+)[.,](\d{2,3})\s*$/;
   const missingTotalLineRe = /^(.+?)\s+(\d{1,3})[.,](\d{3})\s+(\d{1,2})(?:[!|\]\)]?(?:\s+[.,'"`|_\-!Il]{1,3})?)\s*$/;
   const totRe = /\btotal\s+(\d{1,3}|[Tt])\s+(\d{1,3})[.,](\d{3})\b/i;
@@ -2142,9 +2215,26 @@ export function evaluateCategoryBlock(
       const up = parseInt(m[1], 10) * 1000 + parseInt(m[2], 10);
       const q = parseInt(m[3], 10);
       const amt = parseInt(m[4], 10) * 1000 + parseInt(m[5], 10);
-      if (up > 0 && q > 0 && q <= 60 && amt > 0 && Math.abs(up * q - amt) <= 100) {
+      if (up >= 5000 && up % 1000 === 0 && q > 0 && q <= 60 && amt > 0 && Math.abs(up * q - amt) <= 100) {
         sumQty += q;
         sumAmt += amt;
+        lineCount++;
+        parsedIndices.add(i);
+        continue;
+      }
+      // Recover category-aware unitPrice misread (e.g. "CIMOL AY 17.000 4 44.000" -> "11.000 4 44.000")
+      const itemPrefix = t.slice(0, m.index).trim();
+      const catRec = reconcileCategoryAwarePriceQtyTotal(up, q, amt, {
+        categoryHint: fallbackCategoryHeader,
+        itemName: itemPrefix,
+        maxQty: 60,
+      });
+      if (catRec.repairedField === 'unitPrice' && catRec.unitPrice * catRec.qty === catRec.lineTotal) {
+        const fmtUp = String(catRec.unitPrice).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        const fmtAmt = String(catRec.lineTotal).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        lines[i] = `${itemPrefix} ${fmtUp} ${catRec.qty} ${fmtAmt}`;
+        sumQty += catRec.qty;
+        sumAmt += catRec.lineTotal;
         lineCount++;
         parsedIndices.add(i);
         continue;
@@ -2168,8 +2258,38 @@ export function evaluateCategoryBlock(
         if (expectedQ >= 1 && expectedQ <= 60 && ocrConfusable(qStr, eStr)) {
           const fmtUp = String(up).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
           const fmtAmt = String(amt).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-          lines[i] = `${t.slice(0, m.index).trim()} ${fmtUp} ${expectedQ} ${fmtAmt}`;
+          lines[i] = `${itemPrefix} ${fmtUp} ${expectedQ} ${fmtAmt}`;
           sumQty += expectedQ;
+          sumAmt += amt;
+          lineCount++;
+          parsedIndices.add(i);
+          continue;
+        }
+      }
+    }
+    const mqm = missingQtyLineRe.exec(t);
+    if (mqm && !/^(?:total|category)\b/i.test(mqm[1].trim())) {
+      const up = parseInt(mqm[2], 10) * 1000 + parseInt(mqm[3], 10);
+      const amt = parseInt(mqm[4], 10) * 1000 + parseInt(mqm[5], 10);
+      const rawPrefix = mqm[1].trim();
+      const catIsValidUp =
+        up >= 5000 &&
+        up % 1000 === 0 &&
+        (isValidUnitPriceForCategory(up, fallbackCategoryHeader, rawPrefix) || up === amt);
+      if (catIsValidUp && amt > 0 && amt % up === 0) {
+        const q = amt / up;
+        if (q >= 1 && q <= 60) {
+          const fmtUp = String(up).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+          const fmtAmt = String(amt).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+          let cleanName = rawPrefix;
+          const catLower = (fallbackCategoryHeader || '').toLowerCase();
+          if (/cimol\s*ayam/.test(catLower) && !/\bcimol\s+ayam\b/i.test(cleanName)) {
+            cleanName = up === 22000 ? 'CIMOL AYAM PORSI BESAR' : 'CIMOL AYAM PORSI KECIL';
+          } else if (/bundl/.test(catLower) && /ngeju\s+ay/i.test(t) && /small/i.test(t)) {
+            cleanName = 'Ngeju Ayam SMALL';
+          }
+          lines[i] = `${cleanName} ${fmtUp} ${q} ${fmtAmt}`;
+          sumQty += q;
           sumAmt += amt;
           lineCount++;
           parsedIndices.add(i);
@@ -2226,11 +2346,11 @@ export function evaluateCategoryBlock(
   }
 
   const isPureWrapContLine = (ln: string): boolean => {
-    const trimmed = ln.trim();
+    const trimmed = ln.replace(/\s+\d{1,2}$/, '').trim();
     if (!trimmed || /\d{1,3}[.,]\d{3}/.test(trimmed) || /^(?:total|category)\b/i.test(trimmed)) {
       return false;
     }
-    return /^(?:[A-Za-z]\s+)?(?:ayam|beef|bojot|jot|moz+a|zarella|porsi\s+(?:besar|kecil)|besar|kecil|kuah\s+kej[u]?|small|big)\b/i.test(
+    return /^(?:[A-Za-z]\s+|(?:[17Il|!]?zz?a|[17Il|!]{2,4}[a4])\s+)?(?:ayam|beef|bojot|jot|moz+a|zarella|porsi\s+(?:besar|kecil)|besar|kecil|kuah\s+kej[u]?|small|big)\b/i.test(
       trimmed,
     );
   };
@@ -2271,7 +2391,7 @@ export function evaluateCategoryBlock(
         const fmtUp = String(inc.up).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
         let restoredName = inc.name;
         if (inc.idx + 1 < lines.length && !parsedIndices.has(inc.idx + 1) && isPureWrapContLine(lines[inc.idx + 1])) {
-          const contTxt = lines[inc.idx + 1].trim();
+          const contTxt = lines[inc.idx + 1].replace(/\s+\d{1,2}$/, '').trim();
           restoredName = fixThermalFragmentText(`${restoredName} ${contTxt}`).trim();
           lines[inc.idx + 1] = '';
         }
@@ -2290,6 +2410,57 @@ export function evaluateCategoryBlock(
         }
         sumQty += amtImpliedQty;
         sumAmt += remAmt;
+        lineCount++;
+        parsedIndices.add(inc.idx);
+        resolvedIncomplete = true;
+      }
+    } else if (
+      inc.q > 0 &&
+      totalQty > 0 &&
+      sumQty + inc.q === totalQty &&
+      inc.up >= 5000 &&
+      inc.up % 1000 === 0
+    ) {
+      // Single-digit OCR confusion on printed category Total (e.g. Total 22 313.000 when 154.000 + 15*11.000 = 319.000, 9 <-> 3)
+      const expectedLineAmt = inc.up * inc.q;
+      const expectedTotalAmt = sumAmt + expectedLineAmt;
+      const sRead = String(Math.round(totalAmt / 1000));
+      const sExp = String(Math.round(expectedTotalAmt / 1000));
+      const confPairs = [
+        '17', '71', '14', '41', '38', '83', '39', '93',
+        '56', '65', '58', '85', '68', '86', '08', '80',
+        '06', '60', '27', '72', '49', '94',
+      ];
+      let diffs = 0;
+      let isSingleDigitConfusable = totalAmt % 1000 === 0 && sRead.length === sExp.length;
+      if (isSingleDigitConfusable) {
+        for (let k = 0; k < sRead.length; k++) {
+          if (sRead[k] === sExp[k]) continue;
+          if (!confPairs.includes(sRead[k] + sExp[k])) {
+            isSingleDigitConfusable = false;
+            break;
+          }
+          diffs++;
+        }
+        isSingleDigitConfusable = isSingleDigitConfusable && diffs === 1;
+      }
+      if (isSingleDigitConfusable) {
+        const fmtAmt = String(expectedLineAmt).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        const fmtUp = String(inc.up).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        let restoredName = inc.name;
+        if (inc.idx + 1 < lines.length && !parsedIndices.has(inc.idx + 1) && isPureWrapContLine(lines[inc.idx + 1])) {
+          const contTxt = lines[inc.idx + 1].replace(/\s+\d{1,2}$/, '').trim();
+          restoredName = fixThermalFragmentText(`${restoredName} ${contTxt}`).trim();
+          lines[inc.idx + 1] = '';
+        }
+        lines[inc.idx] = `${restoredName} ${fmtUp} ${inc.q} ${fmtAmt}`;
+        if (totalLineIdx >= 0) {
+          const fmtTot = String(expectedTotalAmt).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+          lines[totalLineIdx] = `Total ${totalQty} ${fmtTot}`;
+        }
+        totalAmt = expectedTotalAmt;
+        sumQty += inc.q;
+        sumAmt += expectedLineAmt;
         lineCount++;
         parsedIndices.add(inc.idx);
         resolvedIncomplete = true;
@@ -2358,6 +2529,22 @@ export function evaluateCategoryBlock(
     const fmtTot = String(totalAmt).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     lines[totalLineIdx] = `Total ${sumQty} ${fmtTot}`;
     totalQty = sumQty;
+  }
+
+  // Handle dropped leading digit in printed Total amount when qty already matches exactly
+  // (e.g. "Total 15 14.000" when parsed items sum to 15 / 114.000)
+  if (
+    hasTot &&
+    totalLineIdx >= 0 &&
+    totalQty === sumQty &&
+    sumAmt > totalAmt &&
+    totalAmt > 0 &&
+    String(sumAmt).length === String(totalAmt).length + 1 &&
+    String(sumAmt).endsWith(String(totalAmt))
+  ) {
+    const fmtTot = String(sumAmt).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    lines[totalLineIdx] = `Total ${sumQty} ${fmtTot}`;
+    totalAmt = sumAmt;
   }
 
   // Handle completely garbled or missing single line when sumAmt < totalAmt and remainder is an exact multiple
@@ -2472,6 +2659,7 @@ export function evaluateCategoryBlock(
         const reconstructed = `${inferredName} ${fmtUp} ${remQty} ${fmtAmt}`;
         if (targetIdx !== undefined) {
           lines[targetIdx] = reconstructed;
+          parsedIndices.add(targetIdx);
           if (consumedNextIdx >= 0) {
             lines[consumedNextIdx] = '';
           }
@@ -2488,24 +2676,110 @@ export function evaluateCategoryBlock(
     }
   }
 
-  // Recover clipped/garbled category Total word on final line (e.g. "ET AECTL35 484.000" or "35 484.000")
-  // strictly when the printed qty and amount EXACTLY equal the sum of parsed item lines above.
-  if (!hasTot && sumQty > 0 && sumAmt > 0 && lineCount >= 1) {
+  // Recover clipped/garbled category Total word on final line (e.g. "ET AECTL35 484.000", "35 484.000", or "Total 9 143 0, |")
+  // strictly when the printed qty and amount EXACTLY equal the sum of parsed (or verified incomplete) item lines above.
+  const canUseIncForSpacedTot =
+    incompleteIndices.length >= 1 &&
+    incompleteIndices.every((inc) => inc.missingTotal && inc.q > 0 && inc.up >= 5000 && inc.up % 1000 === 0);
+  const incQtyForTot = canUseIncForSpacedTot ? incompleteIndices.reduce((s, inc) => s + inc.q, 0) : 0;
+  const incAmtForTot = canUseIncForSpacedTot ? incompleteIndices.reduce((s, inc) => s + inc.up * inc.q, 0) : 0;
+  const effSumQty = sumQty + incQtyForTot;
+  const effSumAmt = sumAmt + incAmtForTot;
+  if (!hasTot && effSumQty > 0 && effSumAmt > 0 && (lineCount >= 1 || canUseIncForSpacedTot)) {
     for (let li = lines.length - 1; li >= 0; li--) {
       const lt = lines[li].trim();
       if (!lt) continue;
       if (parsedIndices.has(li)) break;
+      if (!/\d/.test(lt) && !/total|ota[l1]?/i.test(lt) && lt.length <= 14) continue;
       const tailTotM = /(?:^|[^0-9])(\d{1,3})\s+(\d{1,3})[.,](\d{3})(?:\s+[^\d\n]{1,16})?\s*$/.exec(lt);
+      const spacedTotM = !tailTotM
+        ? /(?:^|[^0-9])(\d{1,3})\s+(\d{2,3})\s+0[,.\s|'"`]*$/.exec(lt)
+        : null;
       if (tailTotM) {
         const tq = parseInt(tailTotM[1], 10);
         const ta = parseInt(tailTotM[2], 10) * 1000 + parseInt(tailTotM[3], 10);
-        if (tq === sumQty && ta === sumAmt) {
-          const fmtTot = String(ta).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        const sSum = String(sumAmt);
+        const sTa = String(ta);
+        const droppedLeadingDigit =
+          tq === sumQty &&
+          sSum.length === sTa.length + 1 &&
+          sSum.endsWith(sTa);
+        if (tq === sumQty && (ta === sumAmt || droppedLeadingDigit)) {
+          const fmtTot = String(sumAmt).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
           hasTot = true;
           totalLineIdx = li;
           totalQty = tq;
-          totalAmt = ta;
+          totalAmt = sumAmt;
           lines[li] = `Total ${tq} ${fmtTot}`;
+        }
+      } else if (spacedTotM) {
+        const tq = parseInt(spacedTotM[1], 10);
+        const prefix = spacedTotM[2];
+        const exactWithParsed =
+          sumQty > 0 && tq === sumQty && String(sumAmt).startsWith(prefix) && sumAmt % 1000 === 0;
+        const exactWithIncomplete =
+          !exactWithParsed &&
+          canUseIncForSpacedTot &&
+          tq === effSumQty &&
+          String(effSumAmt).startsWith(prefix) &&
+          effSumAmt % 1000 === 0;
+        if (exactWithParsed || exactWithIncomplete) {
+          if (exactWithIncomplete) {
+            const contRe = /\b(?:porsi|besar|kecil|small|large|zarella|kuah|beef|ayam|mozza)\b/i;
+            for (const inc of incompleteIndices) {
+              const lineAmt = inc.up * inc.q;
+              const fmtAmt = String(lineAmt).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+              const fmtUp = String(inc.up).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+              lines[inc.idx] = `${inc.name} ${fmtUp} ${inc.q} ${fmtAmt}`;
+              for (const adj of [inc.idx + 1]) {
+                if (adj < 0 || adj >= lines.length || parsedIndices.has(adj) || !lines[adj]) continue;
+                const adjTrim = lines[adj].trim();
+                if (contRe.test(adjTrim) && /\s+(?:0{3}|\d{1,3}[.,]\d{3})\s*$/.test(adjTrim)) {
+                  lines[adj] = '';
+                }
+              }
+              sumQty += inc.q;
+              sumAmt += lineAmt;
+              lineCount++;
+              parsedIndices.add(inc.idx);
+            }
+          }
+          const finalAmt = exactWithIncomplete ? effSumAmt : sumAmt;
+          const fmtTot = String(finalAmt).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+          hasTot = true;
+          totalLineIdx = li;
+          totalQty = tq;
+          totalAmt = finalAmt;
+          lines[li] = `Total ${tq} ${fmtTot}`;
+        }
+      } else {
+        const garbledQtyTotM = /^(?:total|ota[l1]?)\s+[A-Za-z]{1,3}\s+(\d{1,3})[.,](\d{3})\s*$/i.exec(lt);
+        if (garbledQtyTotM) {
+          const ta = parseInt(garbledQtyTotM[1], 10) * 1000 + parseInt(garbledQtyTotM[2], 10);
+          if (ta === sumAmt) {
+            const fmtTot = String(ta).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+            hasTot = true;
+            totalLineIdx = li;
+            totalQty = sumQty;
+            totalAmt = ta;
+            lines[li] = `Total ${sumQty} ${fmtTot}`;
+          }
+        } else if (
+          hasTot === false &&
+          lineCount >= 1 &&
+          sumQty >= 1 &&
+          sumAmt >= 5000 &&
+          (
+            (lineCount === 1 && /^(?:total|ota[l1]?)$/i.test(lt)) ||
+            (new RegExp(`^(?:total|ota[l1]?)\\s+${sumQty}\\s+[A-Za-z]`, 'i').test(lt))
+          )
+        ) {
+          const fmtTot = String(sumAmt).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+          hasTot = true;
+          totalLineIdx = li;
+          totalQty = sumQty;
+          totalAmt = sumAmt;
+          lines[li] = `Total ${sumQty} ${fmtTot}`;
         }
       }
       break;
@@ -2527,10 +2801,34 @@ export function evaluateCategoryBlock(
   while (startTrim < lines.length && isDividerNoise(lines[startTrim])) startTrim++;
   while (endTrim > startTrim && isDividerNoise(lines[endTrim])) endTrim--;
   const trimmedLines = lines.slice(startTrim, endTrim + 1);
-  // Also ensure the line immediately before a fallback/detected Category: header isn't border noise
-  fixed = trimmedLines.filter((ln, idx) => ln.trim().length > 0 && !(idx === 1 && /^\s*category\s*:/i.test(trimmedLines[0]) && isDividerNoise(ln))).join('\n').trim();
+  // Remove trailing non-numeric divider/perforation noise below printed category Total
+  // (e.g. "[EEE Co", "CT mia a") so it never glues onto the final menu item line,
+  // and ensure the line immediately before a Category: header isn't border noise.
+  const totalPosInTrimmed =
+    hasTot && totalLineIdx >= startTrim && totalLineIdx <= endTrim
+      ? totalLineIdx - startTrim
+      : -1;
+  fixed = cleanAssembledStripText(
+    trimmedLines
+      .filter((ln, idx) => {
+        const t = ln.trim();
+        if (!t) return false;
+        if (idx === 1 && /^\s*category\s*:/i.test(trimmedLines[0]) && isDividerNoise(ln)) return false;
+        if (totalPosInTrimmed >= 0 && idx > totalPosInTrimmed && !/\d/.test(t) && !/\bcategory\s*:/i.test(t)) {
+          return false;
+        }
+        return true;
+      })
+      .join('\n')
+      .trim(),
+  );
+  const hasUnparsedMoneyLine = unparsedIndices.some((idx) => {
+    if (parsedIndices.has(idx) || idx === totalLineIdx) return false;
+    const t = (lines[idx] ?? '').trim();
+    return Boolean(t && /\d{1,3}[.,]\d{3}/.test(t) && !/^(?:total|category)\b/i.test(t));
+  });
   const matched =
-    hasTot && totalQty > 0 && sumQty === totalQty && sumAmt === totalAmt;
+    hasTot && totalQty > 0 && sumQty === totalQty && sumAmt === totalAmt && !hasUnparsedMoneyLine;
 
   // Penalize garbled item names (e.g. "T) Xb) 22.000 3 66.000" inside Mix) so cleaner flat/boost passes win
   const activeCatLow = (fallbackCategoryHeader || trimmedLines[0] || '').toLowerCase();
@@ -2684,6 +2982,91 @@ export function upscaleGrayBilinear(
   return {w: nw, h: nh, data: out};
 }
 
+/**
+ * Memperkecil citra grayscale secara rata-rata area (box average) agar huruf tipis
+ * pada foto layar tablet beresolusi besar (mis. 2400px -> 1600px) tidak bergerigi
+ * sekaligus memangkas waktu proses WASM Tesseract lebih dari 2x.
+ */
+export function downscaleGrayBilinear(
+  w: number,
+  h: number,
+  src: Uint8Array,
+  scale: number,
+): {w: number; h: number; data: Uint8Array} {
+  if (scale >= 0.99 || scale <= 0 || w < 2 || h < 2) return {w, h, data: src};
+  const nw = Math.max(2, Math.round(w * scale));
+  const nh = Math.max(2, Math.round(h * scale));
+  const out = new Uint8Array(nw * nh);
+  const ratioX = w / nw;
+  const ratioY = h / nh;
+  for (let y = 0; y < nh; y++) {
+    const sy0 = Math.floor(y * ratioY);
+    const sy1 = Math.min(h, Math.max(sy0 + 1, Math.ceil((y + 1) * ratioY)));
+    const dstRow = y * nw;
+    for (let x = 0; x < nw; x++) {
+      const sx0 = Math.floor(x * ratioX);
+      const sx1 = Math.min(w, Math.max(sx0 + 1, Math.ceil((x + 1) * ratioX)));
+      let sum = 0;
+      let count = 0;
+      for (let sy = sy0; sy < sy1; sy++) {
+        const rowOff = sy * w;
+        for (let sx = sx0; sx < sx1; sx++) {
+          sum += src[rowOff + sx];
+          count++;
+        }
+      }
+      out[dstRow + x] = count > 0 ? Math.round(sum / count) : 255;
+    }
+  }
+  return {w: nw, h: nh, data: out};
+}
+
+/**
+ * Mengukur sudut kemiringan ringan foto layar tunggal (mis. tablet dipotret miring 2-8°)
+ * pada salinan kecil (~480px) menggunakan threshold Otsu cepat tanpa binarisasi destruktif.
+ */
+function estimateCleanFrameSkewAngle(w: number, h: number, gray: Uint8Array): number {
+  const longSide = Math.max(1, w, h);
+  const sampleScale = longSide > 480 ? 480 / longSide : 1;
+  const small =
+    sampleScale < 0.99
+      ? downscaleGrayBilinear(w, h, gray, sampleScale)
+      : {w, h, data: gray};
+  const total = small.w * small.h;
+  if (total < 100) return 0;
+
+  const hist = new Uint32Array(256);
+  let sumAll = 0;
+  for (let p = 0; p < total; p++) {
+    const v = small.data[p];
+    hist[v]++;
+    sumAll += v;
+  }
+  let sumBg = 0;
+  let wBg = 0;
+  let maxVar = -1;
+  let thresh = 160;
+  for (let t = 0; t < 256; t++) {
+    wBg += hist[t];
+    if (wBg === 0) continue;
+    const wFg = total - wBg;
+    if (wFg === 0) break;
+    sumBg += t * hist[t];
+    const mBg = sumBg / wBg;
+    const mFg = (sumAll - sumBg) / wFg;
+    const between = wBg * wFg * (mBg - mFg) * (mBg - mFg);
+    if (between > maxVar) {
+      maxVar = between;
+      thresh = t;
+    }
+  }
+  const bin = new Uint8Array(total);
+  for (let p = 0; p < total; p++) {
+    bin[p] = small.data[p] < thresh ? 0 : 255;
+  }
+  return findStripSkewAngle(small.w, small.h, bin, 8, 0.5);
+}
+
 export function scoreSummaryOcrPass(text: string, conf: number): number {
   const kwPatterns = [
     /\bitem\s*sales\b/i,
@@ -2737,7 +3120,7 @@ export function scoreSummaryOcrPass(text: string, conf: number): number {
     methodTotal,
   ].filter((v) => v > 0);
   const cash = extractSummaryMoney(text, /(?<!settlement\s)(?<!total\s)\bcash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
-  const qrBca = extractSummaryMoney(text, /\b(?:qr|gr|or)\s*bca\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+  const qrBca = extractSummaryMoney(text, /(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
   const tiktokGo = extractSummaryMoney(text, /\btiktok\s*g[o0]\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
   const settlementCash = extractSummaryMoney(
     text,
@@ -2843,21 +3226,27 @@ export function fixThermalFragmentText(text: string): string {
     .replace(/\b(?:cihol|ctmol|c1mol|cimol|cimal|cinol|c[i1]kol|clol)\s+be\s*\n+\s*ef\s+p[o0]r[s5][t1l\]]?\s*(?:kecil|kectl|yecil|aectl)\b/gi, 'CIMOL BEEF PORSI KECIL')
     .replace(/\b(?:mol\s+md|cimol\s+mo)\s*\n+\s*(?:ia|za|zza)\s+p[o0]r[s5][t1l\]]?\s*bes[a4]r\b/gi, 'CIMOL MOZZA PORSI BESAR')
     .replace(/\b(?:mol\s+md|cimol\s+mo)\s*\n+\s*(?:ia|za|zza)\s+p[o0]r[s5][t1l\]]?\s*(?:kecil|kectl|yecil|aectl)\b/gi, 'CIMOL MOZZA PORSI KECIL')
-    .replace(/\b(?:cihol|ctmol|c1mol|cinol|cimal|c[i1]kol|clol|ciml)\b/gi, 'CIMOL')
+    .replace(/\b(?:cc?imol|cihol|ctmol|c1mol|cinol|cimal|c[i1]kol|clol|ciml)\b/gi, 'CIMOL')
+    .replace(/\b(?:c[i1]n[o0]l|cim[o0]l|mol)\s+m[d0]\b/gi, 'CIMOL MO')
+    .replace(/\b(Ngeju\s+Ay)\s+(20\.000)\s*[;,:]?\s*am\s+(SMALL|BIG)\s+(20\.000)\b/gi, 'Ngeju Ayam $3 $2 1 $4')
+    .replace(/\b(Ngeju\s+Ay)\s+(20\.000)\s*[!,;:]?\s*am\s+(SMALL|BIG)\b/gi, 'Ngeju Ayam $3 $2 1 $2')
+    .replace(/\b(?:c[i1]n[o0]l|cim[o0]l)\s+m0\b/gi, 'CIMOL MO')
     .replace(/\b(?:porst|pors1|por5i|pors\]|p0rsi)\b/gi, 'PORSI')
     .replace(/\b(?:be5ar|8esar|bes4r)\b/gi, 'BESAR')
     .replace(/\b(?:kectl|kbcil|kec\]l|yec[i1]l|aectl)\b/gi, 'KECIL')
     .replace(
-      /^([ \t]*)(?:["“”'`(\[]*\s*)?(?:1z[a4]|7z[a4]|[17Il|!]{2,4}[A4]?)\s+(?=p[o0]r[s5][it1l\]]\s+(?:bes[a4]r|kecil)\b(?![^\n]*\d{1,3}[.,]\d{3}))/gim,
+      /^([ \t]*)(?:["“”'`(\[]*\s*)?(?:[17Il|!]z[a4]|[17Il|!]{2,4}[A4]?|I[A4])\s+(?=p[o0]r[s5][it1l\]]\s+(?:bes[a4]r|kecil)\b(?![^\n]*\d{1,3}[.,]\d{3}))/gim,
       '$1ZZA ',
     )
     .replace(
       /^([ \t]*)(?:["“”'`(\[]+\s*1|ttt|et)\s+(?=kecil\b(?![^\n]*\d{1,3}[.,]\d{3}))/gim,
       '$1ZZA PORSI ',
     )
+    .replace(/(\breport\s*n[o0]\s*[:;=-]?\s*\d{2}-\d{3})[!|Il\]](?=$|[\s,;|])/gi, '$11')
     .replace(/\b(End\s*:\s*\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+C[oa]\b/gi, '$1')
     .replace(/\bjas[i1l]r[i1l!]?4\b/gi, 'Jasir14')
     .replace(/\bsettlesent\b/gi, 'Settlement')
+    .replace(/\btotal\s*settlement\b/gi, 'Total Settlement')
     .replace(/\b(?:[tT]{1,3}\s+)?[wv]odif[i1l]er\b/gi, 'MODIFIER')
     .replace(/\b(?:bumby|bumbv|bumb0|burnbu)\b/gi, 'Bumbu')
     .replace(/\bl[ae]vel\s*pedas\b/gi, 'Level Pedas')
@@ -2867,13 +3256,19 @@ export function fixThermalFragmentText(text: string): string {
     .replace(/\bmix\s+(?:bqo|bjo|b0[0o]|bo0)\b/gi, 'MIX BOJO')
     .replace(/\bmix\s+bojg[-\s]*/gi, 'MIX BOJO ')
     .replace(/^\s*n[i1]x\s+/gim, 'MIX ')
+    .replace(/^\s*ct\s+aya[mn]?\s*\|?\s*$/gim, 'T AYAM')
+    .replace(/^\s*a\s+aya\s*\|?\s*$/gim, 'A AYAM')
+    .replace(/\b(?:n[o0]7{2}a|m[o0]7{2}a)\b/gi, 'MOZZA')
     .replace(/\b(?:t\s+avm|ayman)\b/gi, (m) => (/ayman/i.test(m) ? 'AYAM' : 'T AYAM'))
-    .replace(/\b(?:jarella|zarella)\s+kua[hn]\s+kej[u]?\b/gi, 'ZARELLA KUAH KEJU')
+    .replace(/\b(?:jarella|zarella|1arella)\s+kua[hn]\s+kej[u]?\b/gi, 'ZARELLA KUAH KEJU')
     .replace(/\bm[o0]\s*[1il]arella\s+kuah\s+kej[u]?\b/gi, 'MOZARELLA KUAH KEJU')
+    .replace(/(\b\d{1,3}[.,]\d{3}\s+\d{1,2})\s*[=—–]+\s*(\d{1,3}[.,]\d{3})\b/g, '$1 $2')
+    .replace(/(\b\d{1,3}[.,]\d{3})\s*[©®™]+\s*$/gm, '$1')
+    .replace(/(\b(?:cimol|mix|ngeju|kuah|frozen)\b[^\n]*?\d{1,3}[.,]\d{3}\s+\d{1,3}\s+\d{1,3}[.,]\d{3})\s+[\[\]|]+(?=\s*$)/gim, '$1')
     .replace(/\bco(mix)\b/gi, '$1')
     .replace(/\b(?:[mnkh][i1l]x)\s+(boj[o0]?|bqo|mozz?a?|ayam|beef)\b/gi, 'MIX $1')
-    .replace(/\b(?:mix\s+moll|[mn][i1l]x\s+(?:w0[12]2|mlz|m0zz?a?)|[km][i1]x\s+[vw][i1][z2])\b/gi, 'MIX MOZZA')
-    .replace(/\b([tm])\s+mot+a\b/gi, 'T MOZZA')
+    .replace(/\b(?:mix\s+moll|[mn][i1l]x\s+(?:w0[12]2|mlz|m0zz?a?)|[km][i1]x\s+[vw][i1][z2]|mix\s+[0o]?j[z2]{2}|m[i1]x\s+m[o0][z2][il1])\b/gi, 'MIX MOZZA')
+    .replace(/\b([tm])\s+(?:mot+a|mc[iz1]ta|mczta)\b/gi, 'T MOZZA')
     .replace(/\b(?:mix\s+)?mozz\s+a\s+(ayam|beef)\b/gi, 'MIX MOZZA $1')
     .replace(/\bmozz\s+a\s+(ayam|beef)\b/gi, 'MOZZA $1')
     .replace(/^\s*s[li]\s*ef\s*$/gim, 'BEEF')
@@ -2891,6 +3286,7 @@ export function fixThermalFragmentText(text: string): string {
     .replace(/\b(?:category|c[ao]te?[gs]ory)\s*[:\s]\s*c[i1][mn][o0a][l1\]!I|)]?\s*l?\s*[mnkh][i1l]x\b/gi, 'Category:Cimol Mix')
     .replace(/\bcategory\s*:\s*c[i1]m[o0]\]\s*l?\s*moz+a\b/gi, 'Category:Cimol Mozza')
     .replace(/\b(?:category|c[ao]te?[gs]ory)\s*[:\s]\s*c[i1][mn][o0][l1\]!I|]?\s*l?\s*b[o0]j[o0][t!]\b/gi, 'Category:Cimol Bojot')
+    .replace(/\b(?:category|ca[it1r]e[gq]or[yv]|c[ao]te?[gs]ory)\s*[:.\s]\s*c[i1][mn][uo][i1l]\s*[pb]?e[sf]?\b/gi, 'Category:Cimol Beef')
     .replace(/\b(\d{1,3})\.00c\b/gi, '$1.000')
     // Strip OCR quote/bang noise directly attached to qty before lineTotal (e.g. "22.000 1\" 22,000", "11.000 1! 11.000")
     .replace(/(\d{1,3}[.,]\d{3}\s+\d{1,3})["'”’`!]+(?=\s+\d{1,3}[.,]\d{3})/g, '$1')
@@ -2935,11 +3331,13 @@ export function fixThermalFragmentText(text: string): string {
       /\b(\d{1,3})\s+[o0][p0]\b(?=\s*\r?\n\s*(?:[|I!]?(?:[17Il]{1,4}[A4]|Z{1,2}[A4]))\s+PORS[IT])/gi,
       '$1.000',
     )
-    // Split glued qty + ZZA continuation onto next line (e.g. "11.000 15114 PORSI KECIL 165.000", "11.000 1s71A PORSI KECIL 185.000")
+    // Split glued qty + ZZA continuation onto next line (e.g. "11.000 15114 PORSI KECIL 165.000", "22.000 471A PORSI BESAR", "11.000 §71A PORSI KECIL", "11.000 5774 PORSI KECIL")
     .replace(
-      /(\b\d{1,3}[.,]\d{3}\s+)(\d[0-9sSgGqQoO]?)\s*([17Il]{2,3}[A4])\s+(PORS[IT]\s+(?:BESAR|KECIL)\s+\d{1,3}[.,]\d{3})/gi,
-      '$1$2\n$3 $4',
+      /(\b\d{1,3}[.,]\d{3}\s+)(\d[0-9sSgGqQoO]?|§)\s*([17Il]{2,3}[A4]|774|ZZA)\s+(PORS[IT]\s+(?:BESAR|KECIL)(?:\s+\d{1,3}[.,]\d{3})?)/gi,
+      (_m, pfx: string, qTok: string, zTok: string, rest: string) =>
+        `${pfx}${qTok === '§' ? '5' : qTok}\n${zTok} ${rest}`,
     )
+    .replace(/(\b\d{1,3}[.,]\d{3}\s+)§(?=\s*(?:\r?\n\s*)?(?:ZZA|71A|771A|774|PORS[IT])\b)/gi, '$15')
     // Split glued or wrapped 'ZZA' misread '|77A' / '77A PORSI BESAR ...' / 'ZZA PORSI BESAR ...' onto its own continuation line
     .replace(
       /\b(\d{1,3}[.,]\d{3}\s+\d{1,3})[ \t]*[|I!]?\s*(?:77A|ZZA)\s+PORS[IT]\s+(BESAR|KECIL)\b[^\n]*/gi,
@@ -3010,27 +3408,57 @@ export function fixThermalFragmentText(text: string): string {
         return full;
       },
     )
+    .replace(
+      /(^|\n)[ \t]*[^\w\n]{0,4}\s*\d[\d\s]{0,3}[.,][ \t]*\r?\n[ \t]*[i1l!\|]\s+000[ \t]+(\d{1,2})[ \t]+(\d{1,3})[.,](\d{3})\b/gi,
+      (full, pfx: string, qStr: string, tK: string, tR: string) => {
+        const q = parseInt(qStr, 10);
+        const tot = parseInt(tK, 10) * 1000 + parseInt(tR, 10);
+        if (q >= 1 && q <= 50 && tot >= 10000 && tot % q === 0) {
+          const up = tot / q;
+          if (up >= 6000 && up <= 40000 && up % 1000 === 0) {
+            const fmtUp = String(up).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+            return `${pfx}MIX ${fmtUp} ${q} ${tK}.${tR}`;
+          }
+        }
+        return full;
+      },
+    )
+    .replace(
+      /^([ \t]*)(?:t?ota[l1]?)[ \t]*\r?\n[ \t]*(CT|[Tt]|\d{1,3})[ \t]+(\d{1,3})[.,](\d{3})\s*$/gim,
+      '$1Total $2 $3.$4',
+    )
     .replace(/\b(?:mix\s+mozz?a?)\s+(?:mef|b[i1l]ef|b[e3]ep)\b/gi, 'MIX MOZZA BEEF')
     .replace(/\btota[l1\]\)!]\s+qty\s+[i1l|]?te[mnrs]\b/gi, 'Total Qty Item')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:kuah|kuch|xuah|kush|kuzh)\b/gi, 'Category:Cimol Kuah')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:bojot|bojo[t!])\b/gi, 'Category:Cimol Bojot')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:beef|b[e3]mf|tee!|be[e3]t)\b/gi, 'Category:Cimol Beef')
-    .replace(/\bcategory\s*:\s*c[i1]m[o0][l1\]!I|)]?\s+[mnkh][i1l]x\b/gi, 'Category:Cimol Mix')
+    .replace(/\bcategory\s*:\s*c[i1][nm][o0][l1\]!I|)]?\s*[\]\s]*[mnkh]?[i1l]x\b/gi, 'Category:Cimol Mix')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:moz+a|m[o0]z+a)\b/gi, 'Category:Cimol Mozza')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:ayam|ay[a4]n|ay[a4]m)\b/gi, 'Category:Cimol Ayam')
-    .replace(/\b(?:gr|or|0r)[\s_./-]*b[\s_./-]*ca\b/gi, 'QR BCA')
+    .replace(/(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/gi, 'QR BCA')
     .replace(/\btiktok\s*60\b/gi, 'TIKTOK GO')
     .replace(/\b(?:gummary|sumnary)\s*sales\b/gi, 'SUMMARY SALES')
     .replace(/\b(?:nethod|hethod)\s*of\s*payment\b|\bheth\w*\s+yment\b/gi, 'METHOD OF PAYMENT')
-    .replace(/\b(?:gwoss|gr[o0]ss|goss)\s*(?:s[ae3]l[e3]s|ses|shles|shes|wes|s[mn][gq][s5]|sags)\b/gi, 'GROSS SALES')
-    .replace(/\b(?:[1il|]?tem|iten|iteh)\s*sales\b/gi, 'ITEM SALES')
+    .replace(/\b(?:gwoss|gr[o0]ss|goss)\s*(?:s[ae3]l[e3]s|ses|shles|shes|wes|s[mn][gq][s5]|sags|s[ae][e3]s|sLs|sas)\b/gi, 'GROSS SALES')
+    .replace(/(?:^|\b|\[)(?:[\[\]|1il!]*t[e3]m|[1il|]?tem|1?ten|iten|iteh|[i1l]tn)\s*[§$s5]?\s*(?:sales|ales)\b/gi, 'ITEM SALES')
     .replace(/\bdiscount\s*b(?:[il1]{1,3}|ry)\b,?/gi, 'DISCOUNT BILL')
-    .replace(/\b(?:sel1sih|selish|salish|sel1eth|selisth)\s+(?:u?ang|lang)\b/gi, 'Selisih Uang')
+    .replace(/\b(?:sel[i1l]s[i1l][nh]|selish|salish|sel1eth|selisth)\s+(?:u?ang|lang)\b/gi, 'Selisih Uang')
+    .replace(/\bselisih\s+uang\s*[:=-]?\s*[®©](?=\s|$)/gi, 'Selisih Uang 0')
     .replace(/\b(?:jumlah|juslah|junlah)\s+(?:u?ang|lang)\b/gi, 'Jumlah Uang')
     .replace(/\btota[l1\]\)!]\s+(?:[o0][mn][sz]s?[e3s]{1,2}[t!]|met|set)\b/gi, 'Total Omset')
-    .replace(/\btota[l1\]\)!]\s+settlement\s+c(?:ash|oon|ozi)\b/gi, 'Total Settlement Cash')
+    .replace(/\btota[l1\]\)!]\s*settlement\s+c(?:ash|oon|ozi)\b/gi, 'Total Settlement Cash')
     .replace(/\btota[l1\]\)!]\s+qty\b/gi, 'Total Qty')
-    .replace(/^\s*[|'"`]?\s*tota[l1\]\)!]\s+(?=\d{1,3}\s+\d{1,3}[.,]\d{3})/gim, 'Total ');
+    .replace(/^\s*[|'"`]?\s*tota[l1\]\)!]\s+(?=\d{1,3}\s+\d{1,3}[.,]\d{3})/gim, 'Total ')
+    .replace(/^[^\w\n]{0,8}sh[i1l]t\s+[pr]eport\b[^\n]*$/gim, '---Shift Report Settlement---')
+    .replace(/\b[cl1i][i1l]m[ou0]l\s*b[ou0]j[ou0]t\s+aa\b/gi, 'CIMOL BOJOT AA')
+    .replace(/\b[j1i][l1i]\.?\s*pramuk[agq]\b/gi, 'Jl. Pramuka')
+    .replace(/\b(?:bunty|bumby)\b/gi, 'Bumbu')
+    .replace(/\bavan\s+(?:bawang|bayang)\b/gi, 'Ayam Bawang')
+    .replace(/\basin\s+pedag\b/gi, 'Asin Pedas')
+    .replace(/\bnaeiu\s+avan\s+small\b/gi, 'Ngeju Ayam SMALL')
+    .replace(/\btidak\s+paka\}\s*/gi, 'Tidak Pakai ')
+    .replace(/\b(\d{1,3})\.\s+(\d{3})(?!\d)/g, '$1.$2')
+    .replace(/\b(\d{1,3}),(\d{3})(?!\d)/g, '$1.$2');
 }
 
 /**
@@ -3054,7 +3482,10 @@ export function neatOfflineSalesOcrText(rawText: string): string {
   const preMerged = mergeWrappedOcrMenuLines(fixed);
   const normalized = normalizeOfflineReceiptText(preMerged);
   const neated = neatSalesOcrText(normalized || preMerged);
-  const tabletMapped = mapTabletSettlementLayout(rawText, {cleanChrome: false});
+  const tabletMappedFromFixed = mapTabletSettlementLayout(fixed, {cleanChrome: false});
+  const tabletMapped = tabletMappedFromFixed.isTabletModal
+    ? tabletMappedFromFixed
+    : mapTabletSettlementLayout(rawText, {cleanChrome: false});
   const isTabletModal = tabletMapped.isTabletModal;
   const chromeStripped = isTabletModal ? mapTabletSettlementLayout(neated).cleanText : neated;
   return sanitizeOfflineReceiptLines(chromeStripped, {isTabletModal});
@@ -3075,10 +3506,32 @@ export function synthesizeBalancedSummaryFromPasses(
   }
   const allTexts = [bestText, ...candidateTexts.filter((t) => t && t !== bestText)];
 
-  const itemSales = extractSummaryMoney(bestText, /\bitem\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+  let itemSales = extractSummaryMoney(bestText, /\bitem\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
   const discM = /\bdiscount\s*bill\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i.exec(bestText);
-  const discount = discM ? parseInt(discM[1].replace(/[.,]/g, ''), 10) || 0 : 0;
+  let discount = discM ? parseInt(discM[1].replace(/[.,]/g, ''), 10) || 0 : 0;
 
+  // Pick ITEM SALES and DISCOUNT BILL across ALL OCR passes when bestText dropped/garbled a line
+  if (itemSales <= 0) {
+    for (const t of allTexts) {
+      const altItem = extractSummaryMoney(t, /\bitem\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+      if (altItem > 0) {
+        itemSales = altItem;
+        break;
+      }
+    }
+  }
+  if (discount <= 0) {
+    for (const t of allTexts) {
+      const altDiscM = /\bdiscount\s*bill\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i.exec(t);
+      const altDisc = altDiscM ? parseInt(altDiscM[1].replace(/[.,]/g, ''), 10) || 0 : 0;
+      if (altDisc > 0) {
+        discount = altDisc;
+        break;
+      }
+    }
+  }
+
+  const itemSalesRe = /\b(?:[i1l]?t[e3]?[mnr]|[i1l]tn)\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i;
   const omsetCounts = new Map<number, number>();
   for (const t of allTexts) {
     const cands = [
@@ -3091,7 +3544,11 @@ export function synthesizeBalancedSummaryFromPasses(
         v > 0 &&
         (itemSales <= 0 ||
           itemSales - discount === v ||
-          (itemSales > v && (itemSales - v) % 500 === 0))
+          (itemSales > v && (itemSales - v) % 500 === 0) ||
+          allTexts.some((alt) => {
+            const altItem = extractSummaryMoney(alt, itemSalesRe);
+            return altItem > 0 && altItem - discount === v;
+          }))
       ) {
         omsetCounts.set(v, (omsetCounts.get(v) ?? 0) + 1);
       }
@@ -3099,6 +3556,16 @@ export function synthesizeBalancedSummaryFromPasses(
   }
   if (omsetCounts.size === 0) return bestText;
   const targetOmset = Array.from(omsetCounts.entries()).sort((a, b) => b[1] - a[1])[0][0];
+
+  if (targetOmset > 0 && (itemSales <= 0 || itemSales - discount !== targetOmset)) {
+    for (const t of allTexts) {
+      const altItem = extractSummaryMoney(t, itemSalesRe);
+      if (altItem > 0 && altItem - discount === targetOmset) {
+        itemSales = altItem;
+        break;
+      }
+    }
+  }
 
   const collectSet = (re: RegExp, allowZero = false): number[] => {
     const set = new Set<number>();
@@ -3115,7 +3582,7 @@ export function synthesizeBalancedSummaryFromPasses(
   for (const sv of settlementVals) {
     if (sv > 0 && !cashVals.includes(sv)) cashVals.push(sv);
   }
-  const qrVals = collectSet(/\b(?:qr|gr|or)\s*bca\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, false);
+  const qrVals = collectSet(/(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, false);
   const tikVals = collectSet(/\btiktok\s*g[o0]\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, true);
 
   if (cashVals.length === 0 || qrVals.length === 0) return bestText;
@@ -3134,13 +3601,63 @@ export function synthesizeBalancedSummaryFromPasses(
       }
     }
   }
+  const isSingleDigitConfusableMoney = (aVal: number, bVal: number): boolean => {
+    if (aVal <= 0 || bVal <= 0 || aVal === bVal) return false;
+    const sa = String(Math.round(aVal));
+    const sb = String(Math.round(bVal));
+    if (sa.length !== sb.length) return false;
+    const pairs = [
+      '17', '71', '14', '41', '38', '83', '39', '93',
+      '56', '65', '58', '85', '68', '86', '08', '80',
+      '06', '60', '27', '72', '49', '94',
+    ];
+    let diffs = 0;
+    for (let k = 0; k < sa.length; k++) {
+      if (sa[k] === sb[k]) continue;
+      if (!pairs.includes(sa[k] + sb[k])) return false;
+      diffs++;
+    }
+    return diffs === 1;
+  };
+
+  if (solutions.length === 0 && targetOmset > 0) {
+    const confusableSolutions: Array<{cash: number; qr: number; tik: number}> = [];
+    for (const c of cashVals) {
+      if (c <= 0) continue;
+      for (const q of qrVals) {
+        if (q <= 0) continue;
+        const remTik = targetOmset - c - q;
+        if (
+          remTik > 0 &&
+          remTik % 100 === 0 &&
+          tikVals.some((tv) => tv > 0 && isSingleDigitConfusableMoney(remTik, tv)) &&
+          !confusableSolutions.some((s) => s.cash === c && s.qr === q && s.tik === remTik)
+        ) {
+          confusableSolutions.push({cash: c, qr: q, tik: remTik});
+        }
+      }
+    }
+    if (confusableSolutions.length === 1) {
+      solutions.push(confusableSolutions[0]);
+    } else if (confusableSolutions.length > 1) {
+      const bestJumlah = extractSummaryMoney(bestText, /\bjumlah\s+uang\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+      const anchored = confusableSolutions.filter(
+        (s) => settlementVals.includes(s.cash) && (bestJumlah <= 0 || s.cash === bestJumlah),
+      );
+      if (anchored.length === 1) {
+        solutions.push(anchored[0]);
+      }
+    }
+  }
+
+  const selisihZeroRe = /\b(?:sel[i1l]s[i1l]h|selish|salish)\s+(?:u?ang|lang)\b[^\n\d]{0,12}[~<\-]?\s*0(?:\b|$)/i;
   if (solutions.length !== 1) {
     // Even if payment breakdown isn't uniquely solved, repair Total Settlement Cash OCR misread
     // when Selisih Uang is 0, CASH == Jumlah Uang, and >=2 passes agree Settlement Cash === CASH.
     const bestCash = extractSummaryMoney(bestText, /(?<!settlement\s)(?<!total\s)\bcash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
     const bestSettlement = extractSummaryMoney(bestText, /\btotal\s+settlement\s+cash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
     const bestJumlah = extractSummaryMoney(bestText, /\bjumlah\s+uang\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
-    const selisihZero = allTexts.some((t) => /\bselisih\s+uang\s*[:=-]?\s*-?\s*0\b/i.test(t));
+    const selisihZero = allTexts.some((t) => selisihZeroRe.test(t));
     if (selisihZero && bestCash > 0 && bestJumlah === bestCash && bestSettlement > 0 && bestSettlement !== bestCash) {
       let settlementMatchCount = 0;
       for (const t of allTexts) {
@@ -3170,9 +3687,50 @@ export function synthesizeBalancedSummaryFromPasses(
       `$1${fmt(win.cash)}`,
     )
     .replace(
-      /(\b(?:qr|gr|or)\s*bca\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
+      /((?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
       `$1${fmt(win.qr)}`,
     );
+  if (itemSales > 0 && itemSales - discount === targetOmset && itemSalesRe.test(out)) {
+    out = out.replace(
+      /(\b(?:[i1l]?t[e3]?[mnr]|[i1l]tn)\s*sales\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
+      `$1${fmt(itemSales)}`,
+    );
+  } else if (!/\bitem\s*sales\s*[:=-]?\s*\d{1,3}(?:[.,]\d{3})+/i.test(out) && itemSales > 0) {
+    if (/\bsummary\s*sales\b/i.test(out)) {
+      out = out.replace(/(\bsummary\s*sales[^\n]*)/i, `$1\nITEM SALES ${fmt(itemSales)}`);
+    } else {
+      out = `ITEM SALES ${fmt(itemSales)}\n${out}`;
+    }
+  }
+  const totalOmsetRe = /(\btotal\s+om[sz]et\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
+  const curTotOm = totalOmsetRe.exec(out);
+  if (curTotOm) {
+    const curVal = parseInt(curTotOm[2].replace(/[.,]/g, ''), 10) || 0;
+    if (
+      curVal > 0 &&
+      curVal !== targetOmset &&
+      isSingleDigitConfusableMoney(curVal, targetOmset) &&
+      allTexts.some((t) => extractSummaryMoney(t, /\btotal\s+om[sz]et\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i) === targetOmset)
+    ) {
+      out = out.replace(totalOmsetRe, `$1${fmt(targetOmset)}`);
+    }
+  }
+  const takeAwayTotRe = /(\btake\s*away\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)\s*(?:\r?\n\s*)+total\s+)(\d{1,3}(?:[.,]\d{3})+)/i;
+  const curTakeTot = takeAwayTotRe.exec(out);
+  if (curTakeTot) {
+    const takeAwayVal = parseInt(curTakeTot[2].replace(/[.,]/g, ''), 10) || 0;
+    const curVal = parseInt(curTakeTot[3].replace(/[.,]/g, ''), 10) || 0;
+    const hasOtherOrderType = /\b(?:dine\s*in|gofood|grabfood|shopeefood)\s*[:=-]?\s*[1-9]/i.test(out);
+    if (
+      curVal > 0 &&
+      curVal !== targetOmset &&
+      isSingleDigitConfusableMoney(curVal, targetOmset) &&
+      ((takeAwayVal === targetOmset && !hasOtherOrderType) ||
+        allTexts.some((t) => /\btake\s*away\s+\d{1,3}(?:[.,]\d{3})+\s*\n\s*total\s+(\d{1,3}(?:[.,]\d{3})+)/i.exec(t)?.[1]?.replace(/[.,]/g, '') === String(targetOmset)))
+    ) {
+      out = out.replace(takeAwayTotRe, `$1${fmt(targetOmset)}`);
+    }
+  }
   if (win.tik > 0) {
     out = out.replace(
       /([^\n]*\btiktok\s*g[o0]\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
@@ -3180,20 +3738,25 @@ export function synthesizeBalancedSummaryFromPasses(
     );
   }
   const jumlahUangVals = collectSet(/\bjumlah\s+uang\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, false);
+  const hasCashMovement = /\bcash\s*(?:in|out)\s*[:=-]?\s*[1-9]/i.test(out);
+  const selisihZero = allTexts.some((t) => selisihZeroRe.test(t));
   if (jumlahUangVals.includes(win.cash)) {
     out = out.replace(
       /(\bjumlah\s+uang\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
       `$1${fmt(win.cash)}`,
     );
-    // Only repair Total Settlement Cash OCR misread when receipt itself printed Selisih Uang 0
-    // and both CASH + QR + TikTok === OMSET and Jumlah Uang === win.cash (never masks real shortages).
-    const selisihZero = allTexts.some((t) => /\bselisih\s+uang\s*[:=-]?\s*-?\s*0\b/i.test(t));
-    if (selisihZero) {
-      out = out.replace(
-        /(\btotal\s+settlement\s+cash\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
-        `$1${fmt(win.cash)}`,
-      );
-    }
+  }
+  // Only repair Total Settlement Cash OCR misread when receipt itself printed Selisih Uang 0
+  // and CASH + QR + TikTok === OMSET without Cash In/Out (never masks real shortages).
+  if (
+    !hasCashMovement &&
+    selisihZero &&
+    (jumlahUangVals.includes(win.cash) || jumlahUangVals.length === 0 || settlementVals.length > 0)
+  ) {
+    out = out.replace(
+      /(\btotal\s+settlement\s+cash\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
+      `$1${fmt(win.cash)}`,
+    );
   }
   if (itemSales > targetOmset) {
     const impliedDisc = itemSales - targetOmset;
@@ -3288,7 +3851,22 @@ export function detectOrientedReceiptStrips(
   const rotGray90 = rotateMask90CW(gray, w, h);
   const hBoxes90 = detectReceiptStripBoxes(rotPaper90, rotW, rotH);
 
-  if (shouldAutoSplitMultiReceiptStrips(hBoxes90, rotW, paperRatio)) {
+  const allRotatedStripsAreTall = hBoxes90.every(
+    (b) => b.y1 - b.y0 + 1 >= (b.x1 - b.x0 + 1) * 1.35,
+  );
+  const avgRotWidthFrac =
+    hBoxes90.length > 0
+      ? hBoxes90.reduce((sum, b) => sum + (b.x1 - b.x0) / rotW, 0) / hBoxes90.length
+      : 1;
+  // Dua panel lebar bertumpuk di foto landscape (mis. modal tablet terbelah header/footer)
+  // bukan dua struk termal sempit yang diletakkan miring menyamping.
+  const looksLikeSplitLandscapeScreen =
+    w > h * 1.05 && hBoxes90.length === 2 && avgRotWidthFrac >= 0.36;
+  if (
+    allRotatedStripsAreTall &&
+    !looksLikeSplitLandscapeScreen &&
+    shouldAutoSplitMultiReceiptStrips(hBoxes90, rotW, paperRatio)
+  ) {
     const {leftInk, rightInk} = measureStripLeftRightInkBalance(rotGray90, rotPaper90, rotW, hBoxes90);
     if (leftInk >= rightInk) {
       return {
@@ -3385,7 +3963,7 @@ export async function runHighResOfflineReceiptOcr(
   const stripGray = oriented.orientedGray;
   const stripNeutralFloor = oriented.orientedNeutralFloor;
   // Gunakan segmentasi komponen 2D agar struk miring/diagonal terpisah bersih tanpa zebra hitam
-  const components =
+  let components =
     paperRatio > 0.85
       ? oriented.boxes.map((box) => ({
           box,
@@ -3401,7 +3979,39 @@ export async function runHighResOfflineReceiptOcr(
           };
         });
 
-  const worker = await createLocalTesseractWorker('eng');
+  // Jika 2+ komponen sebenarnya adalah SATU layar tablet/modal POS yang terbelah
+  // oleh header gelap/pembatas horizontal, satukan kembali menjadi 1 frame utuh.
+  if (
+    components.length >= 2 &&
+    shouldMergeSingleScreenComponents(
+      components.map((c) => c.box),
+      stripGridW,
+      stripGridH,
+    )
+  ) {
+    let minX0 = stripGridW;
+    let minY0 = stripGridH;
+    let maxX1 = 0;
+    let maxY1 = 0;
+    for (const c of components) {
+      if (c.box.x0 < minX0) minX0 = c.box.x0;
+      if (c.box.y0 < minY0) minY0 = c.box.y0;
+      if (c.box.x1 > maxX1) maxX1 = c.box.x1;
+      if (c.box.y1 > maxY1) maxY1 = c.box.y1;
+    }
+    components = [
+      {
+        box: {x0: minX0, y0: minY0, x1: maxX1, y1: maxY1, paperFraction: 1},
+        ownerMask: undefined,
+        paper: stripPaper,
+      },
+    ];
+  }
+
+  const {worker, isCached: isCachedWorker} = await acquireReusableTesseractWorker('eng', {
+    disableEnglishDict: true,
+  });
+  let workerHadError = false;
 
   const stripPreviews: string[] = [];
   const skewAngles: number[] = [];
@@ -3425,7 +4035,7 @@ export async function runHighResOfflineReceiptOcr(
     altTexts?: string[];
   }> = [];
 
-  let cleanSingleCandidate: {text: string; conf: number; preview: string} | null = null;
+  let cleanSingleCandidate: {text: string; conf: number; preview: string; angle: number} | null = null;
 
   try {
     await worker.setParameters({
@@ -3434,29 +4044,166 @@ export async function runHighResOfflineReceiptOcr(
       user_defined_dpi: '300',
     });
 
-    // Jalur cepat citra grayscale bersih (TANPA binarisasi termal / piecewise shear / upscale 2x)
-    // khusus foto tunggal (mis. foto layar tablet POS, modal Pratinjau Settlement, screenshot, atau struk bersih).
+    // Jalur cepat citra grayscale bersih (TANPA binarisasi termal / piecewise shear)
+    // khusus foto tunggal (mis. foto layar tablet POS, modal Pratinjau Settlement, screenshot
+    // light/dark mode, atau struk bersih).
     // Mencegah moiré layar LCD berubah menjadi artefak zebra seperti "i B oo Co So oo N".
     if (components.length === 1) {
-      const cleanCanvas = binaryToCanvas(stripGridW, stripGridH, stripGray);
+      const cleanPrep = prepareCleanSingleFrameGray(
+        stripGray,
+        stripGridW,
+        stripGridH,
+        components[0].box,
+        {whiteBorderPad: 16},
+      );
+      if (cleanPrep.invertedDarkMode) {
+        // Balik stripGray sekali agar jika tetap lanjut ke fallback biner, teks tetap hitam di atas putih
+        for (let p = 0; p < stripGray.length; p++) {
+          stripGray[p] = 255 - stripGray[p];
+        }
+        stripPaper.fill(1);
+        components[0].paper.fill(1);
+      }
+      const isLowRamSingle = maxDim <= LOW_RAM_HIGHRES_DIM;
+      const cleanScale = computeCleanSingleFrameScale(cleanPrep.w, cleanPrep.h, isLowRamSingle);
+      const cleanScaled =
+        cleanScale > 1.01
+          ? upscaleGrayBilinear(cleanPrep.w, cleanPrep.h, cleanPrep.data, cleanScale)
+          : cleanScale < 0.99
+            ? downscaleGrayBilinear(cleanPrep.w, cleanPrep.h, cleanPrep.data, cleanScale)
+            : {w: cleanPrep.w, h: cleanPrep.h, data: cleanPrep.data};
+
+      const cleanCanvas = binaryToCanvas(cleanScaled.w, cleanScaled.h, cleanScaled.data);
       const cleanPreview = makePreviewDataUrl(cleanCanvas);
-      const cleanRec = await recognizeCanvasViaBlob(worker, cleanCanvas, {text: true}, true);
-      const rawCleanText = (cleanRec?.data?.text ?? '').trim();
-      const cleanText = fixThermalFragmentText(fixTabletAndModifierTypos(rawCleanText));
-      const cleanConf =
-        typeof cleanRec?.data?.confidence === 'number' ? cleanRec.data.confidence : 0;
-      if (cleanText) {
-        cleanSingleCandidate = {text: cleanText, conf: cleanConf, preview: cleanPreview};
-        if (shouldSkipBinarizationFallback(rawCleanText, cleanConf)) {
+      let cleanBlobUrl: string | null = null;
+      try {
+        const cleanBlob = await canvasToBlob(cleanCanvas);
+        if (cleanBlob) cleanBlobUrl = URL.createObjectURL(cleanBlob);
+        const cleanSource = cleanBlobUrl ?? cleanCanvas;
+
+        const cleanRec = await worker.recognize(cleanSource, {}, {text: true});
+        let bestRawClean = (cleanRec?.data?.text ?? '').trim();
+        let bestCleanText = fixThermalFragmentText(fixTabletAndModifierTypos(bestRawClean));
+        let bestCleanConf =
+          typeof cleanRec?.data?.confidence === 'number' ? cleanRec.data.confidence : 0;
+        let bestCleanAngle = 0;
+
+        if (shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)) {
           return {
-            rawText: cleanText,
+            rawText: bestCleanText,
             engine: 'offline',
             detectedStripCount: 1,
             stripPreviews: [cleanPreview],
             skewAngles: [0],
-            averageConfidence: Math.round(cleanConf),
+            averageConfidence: Math.round(bestCleanConf),
           };
         }
+
+        // Skip extra LCD clean deskew / PSM.AUTO passes when this crop is clearly a tall narrow
+        // thermal paper strip on dark table whose raw grayscale Pass 1 produced no readable receipt tokens.
+        const boxW = Math.max(1, components[0].box.x1 - components[0].box.x0 + 1);
+        const boxH = Math.max(1, components[0].box.y1 - components[0].box.y0 + 1);
+        const cleanRupiahCount = (bestRawClean.match(/\b\d{1,3}[.,]\d{3}\b/g) ?? []).length;
+        const isTallUnclearThermalStrip =
+          boxH / boxW >= 1.9 &&
+          paperRatio < 0.72 &&
+          cleanRupiahCount < 2 &&
+          !/\b(?:cimol|bojot|mozza|pratinjau|settlement|summary|modifier|report\s*no)\b/i.test(
+            bestRawClean,
+          );
+
+        // Jika foto layar tablet/struk tunggal ternyata miring ringan (1°-8°), luruskan secara linear
+        // (tanpa binarisasi / piecewise shear) dan uji sekali lagi sebelum jatuh ke PSM.AUTO atau biner.
+        if (!isTallUnclearThermalStrip) {
+          const cleanSkewAngle = estimateCleanFrameSkewAngle(
+            cleanScaled.w,
+            cleanScaled.h,
+            cleanScaled.data,
+          );
+          if (Math.abs(cleanSkewAngle) >= 1.0 && Math.abs(cleanSkewAngle) <= 8.5) {
+            const deskewed = rotateAndCropGrayBilinear(
+              cleanScaled.w,
+              cleanScaled.h,
+              cleanScaled.data,
+              cleanSkewAngle,
+              20,
+              undefined,
+              false,
+            );
+            const deskewCanvas = binaryToCanvas(deskewed.w, deskewed.h, deskewed.data);
+            try {
+              const deskewRec = await recognizeCanvasViaBlob(worker, deskewCanvas, {text: true}, false);
+              const rawDeskew = (deskewRec?.data?.text ?? '').trim();
+              const deskewText = fixThermalFragmentText(fixTabletAndModifierTypos(rawDeskew));
+              const deskewConf =
+                typeof deskewRec?.data?.confidence === 'number' ? deskewRec.data.confidence : 0;
+              if (
+                rawDeskew &&
+                shouldPreferSingleFrameCandidate(rawDeskew, deskewConf, bestRawClean, bestCleanConf)
+              ) {
+                bestRawClean = rawDeskew;
+                bestCleanText = deskewText;
+                bestCleanConf = deskewConf;
+                bestCleanAngle = cleanSkewAngle;
+                if (shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)) {
+                  return {
+                    rawText: bestCleanText,
+                    engine: 'offline',
+                    detectedStripCount: 1,
+                    stripPreviews: [cleanPreview],
+                    skewAngles: [bestCleanAngle],
+                    averageConfidence: Math.round(bestCleanConf),
+                  };
+                }
+              }
+            } finally {
+              releaseCanvasMemory(deskewCanvas);
+            }
+          }
+
+          // Uji PSM.AUTO pada citra bersih yang sama untuk tata letak modal tablet/kolom lebar
+          // sebelum jatuh ke binarisasi termal yang rentan merusak layar LCD.
+          await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.AUTO});
+          try {
+            const autoRec = await worker.recognize(cleanSource, {}, {text: true});
+            const rawAuto = (autoRec?.data?.text ?? '').trim();
+            const autoText = fixThermalFragmentText(fixTabletAndModifierTypos(rawAuto));
+            const autoConf =
+              typeof autoRec?.data?.confidence === 'number' ? autoRec.data.confidence : 0;
+            if (
+              rawAuto &&
+              shouldPreferSingleFrameCandidate(rawAuto, autoConf, bestRawClean, bestCleanConf)
+            ) {
+              bestRawClean = rawAuto;
+              bestCleanText = autoText;
+              bestCleanConf = autoConf;
+            }
+          } finally {
+            await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
+          }
+        }
+
+        if (bestCleanText) {
+          cleanSingleCandidate = {
+            text: bestCleanText,
+            conf: bestCleanConf,
+            preview: cleanPreview,
+            angle: bestCleanAngle,
+          };
+          if (shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)) {
+            return {
+              rawText: bestCleanText,
+              engine: 'offline',
+              detectedStripCount: 1,
+              stripPreviews: [cleanPreview],
+              skewAngles: [bestCleanAngle],
+              averageConfidence: Math.round(bestCleanConf),
+            };
+          }
+        }
+      } finally {
+        if (cleanBlobUrl) URL.revokeObjectURL(cleanBlobUrl);
+        releaseCanvasMemory(cleanCanvas);
       }
     }
 
@@ -3467,6 +4214,7 @@ export async function runHighResOfflineReceiptOcr(
         ownerMask,
         loRatio: 0.30,
         hiRatio: 0.95,
+        radius: 10,
       });
       const angle = findStripSkewAngle(sw, sh, bin, 10, 0.5);
       skewAngles.push(angle);
@@ -3475,13 +4223,31 @@ export async function runHighResOfflineReceiptOcr(
       // sekaligus koordinat TSV selaras 0px dengan potongan per kategori.
       const isExpectedSummaryStrip = components.length >= 2 && i === components.length - 1;
       const isExpectedItemsStrip = i === 0 && components.length >= 2;
-      const straightened = rotateAndCropGrayBilinear(sw, sh, flatGray, angle, 32, bin, !isExpectedItemsStrip);
-      pass1Cache.set(i, {sw, sh, bin, flatGray, straightened});
+      const isExpectedModifierStrip = components.length === 3 && i === 1;
+      // Piecewise 5-band shear hanya aman untuk strip struk termal melengkung bila diperlukan;
+      // strip items (jangkar TSV) dan modifier (kolom angka kanan rapat) memakai rotasi linear murni.
+      const applyPiecewiseShear =
+        components.length >= 2 && !isExpectedItemsStrip && !isExpectedModifierStrip;
+      const straightenedLinear = rotateAndCropGrayBilinear(sw, sh, flatGray, angle, 32, bin, applyPiecewiseShear);
+      // Khusus strip MODIFIER: luruskan lengkungan baris (un-arch) agar angka kanan sejajar dengan nama rasa.
+      const straightened = isExpectedModifierStrip
+        ? (() => {
+            const ua = unarchCategoryBlock(
+              straightenedLinear.w,
+              straightenedLinear.h,
+              straightenedLinear.data,
+              straightenedLinear.bin ?? bin,
+              24,
+            );
+            return {w: ua.w, h: ua.h, data: ua.data, bin: straightenedLinear.bin};
+          })()
+        : straightenedLinear;
+      pass1Cache.set(i, {sw, sh, bin, flatGray, straightened: straightenedLinear});
       const upscaleFactor = computeSafeUpscaleFactor(
         straightened.w,
         straightened.h,
         isLowRamDevice,
-        isExpectedItemsStrip,
+        isExpectedItemsStrip || isExpectedModifierStrip,
       );
       const prepared = upscaleFactor > 1.01
         ? upscaleGrayBilinear(straightened.w, straightened.h, straightened.data, upscaleFactor)
@@ -3499,6 +4265,10 @@ export async function runHighResOfflineReceiptOcr(
         const needTsvPass1 = i === 0 || components.length === 1;
         if (isExpectedSummaryStrip) {
           await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_COLUMN});
+        } else if (isExpectedModifierStrip) {
+          // Pass-1 PSM 6 (SINGLE_BLOCK) menjaga kolom angka kanan tetap sebaris pada cetakan jelas (2x lebih banyak angka);
+          // bila belum rinci (cetakan pudar/berkerut), retry otomatis memakai PSM 4 (SINGLE_COLUMN) + boost.
+          await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
         }
         const rec = await worker.recognize(source, {}, {text: true, tsv: needTsvPass1});
         let rawPart = fixThermalFragmentText((rec?.data?.text ?? '').trim());
@@ -3519,19 +4289,72 @@ export async function runHighResOfflineReceiptOcr(
           rawTsv = typeof recTsv?.data?.tsv === 'string' ? recTsv.data.tsv : '';
         }
 
-        // Khusus strip SUMMARY SALES: prioritaskan PSM.SINGLE_COLUMN (PSM 4). Hanya jalankan ulang jika belum seimbang aritmetis!
+        // Khusus strip MODIFIER: normalisasi typo modifier & bila belum rinci jalankan 1 pass boost+un-arch.
+        if (section === 'modifier') {
+          rawPart = normalizeModifierLineNoise(rawPart);
+          const modPass1Eval = scoreModifierStripPass(rawPart, conf);
+          if (!modPass1Eval.isDetailed) {
+            try {
+              await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_COLUMN});
+              const modBoostBin = binarizePaperStrip(stripGray, paper, stripGridW, box, {
+                ownerMask,
+                loRatio: 0.45,
+                hiRatio: 0.92,
+                radius: 18,
+              });
+              const modBoostRot = rotateAndCropGrayBilinear(
+                modBoostBin.w,
+                modBoostBin.h,
+                modBoostBin.flatGray,
+                angle,
+                32,
+                modBoostBin.bin,
+                false,
+              );
+              const modBoostUa = unarchCategoryBlock(
+                modBoostRot.w,
+                modBoostRot.h,
+                modBoostRot.data,
+                modBoostRot.bin ?? modBoostBin.bin,
+                24,
+              );
+              const modBoostPrep =
+                upscaleFactor > 1.01
+                  ? upscaleGrayBilinear(modBoostUa.w, modBoostUa.h, modBoostUa.data, upscaleFactor)
+                  : modBoostUa;
+              const modBoostCanvas = binaryToCanvas(modBoostPrep.w, modBoostPrep.h, modBoostPrep.data);
+              const recModBoost = await recognizeCanvasViaBlob(worker, modBoostCanvas, {text: true}, true);
+              const boostModText = normalizeModifierLineNoise(
+                fixThermalFragmentText((recModBoost?.data?.text ?? '').trim()),
+              );
+              const boostModConf =
+                typeof recModBoost?.data?.confidence === 'number' ? recModBoost.data.confidence : 0;
+              if (boostModText && scoreModifierStripPass(boostModText, boostModConf).score > modPass1Eval.score) {
+                rawPart = boostModText;
+                conf = boostModConf;
+              }
+            } finally {
+              await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
+            }
+          } else if (isExpectedModifierStrip) {
+            await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
+          }
+        }
+
+        // Khusus strip SUMMARY SALES: prioritaskan PSM.SINGLE_COLUMN (PSM 4). Cek konsensus aritmetika
+        // segera sejak Pass-1 agar koreksi 1-digit (mis. TIKTOK GO 80.100 -> 50.100) menghemat 2-3 call ulang.
         let sectionAltTexts: string[] | undefined;
-        if (section === 'summary') {
+        const runFullSummaryRetries =
+          section === 'summary' && shouldRunFullSummaryRetryLoop(rawPart, components.length);
+        if (runFullSummaryRetries) {
           const summaryCandidates: string[] = [rawPart];
           sectionAltTexts = summaryCandidates;
           const tryConsensusStop = (): boolean => {
             if (isSummaryOcrBalanced(rawPart)) return true;
-            if (summaryCandidates.length >= 2) {
-              const synth = synthesizeBalancedSummaryFromPasses(rawPart, summaryCandidates);
-              if (isSummaryOcrBalanced(synth)) {
-                rawPart = synth;
-                return true;
-              }
+            const synth = synthesizeBalancedSummaryFromPasses(rawPart, summaryCandidates);
+            if (isSummaryOcrBalanced(synth)) {
+              rawPart = synth;
+              return true;
             }
             return false;
           };
@@ -3614,7 +4437,7 @@ export async function runHighResOfflineReceiptOcr(
           } finally {
             await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
           }
-        } else if (isExpectedSummaryStrip) {
+        } else if (isExpectedSummaryStrip || isExpectedModifierStrip) {
           await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
         }
 
@@ -3672,7 +4495,7 @@ export async function runHighResOfflineReceiptOcr(
           for (const delta of [-0.5, 0.5]) {
             if (bestEval.matched) break;
             const nudgeAngle = Number((itemsEntry.angle + delta).toFixed(2));
-            const nudged = rotateAndCropGrayBilinear(sw, sh, flatGray, nudgeAngle, 32, bin, components.length < 2);
+            const nudged = rotateAndCropGrayBilinear(sw, sh, flatGray, nudgeAngle, 32, bin, false);
             const nudgedPrep =
               itemsEntry.upscaleFactor > 1.01
                 ? upscaleGrayBilinear(nudged.w, nudged.h, nudged.data, itemsEntry.upscaleFactor)
@@ -3796,14 +4619,99 @@ export async function runHighResOfflineReceiptOcr(
               };
             };
 
-            // Poles header: hanya jika core field hilang, dan hentikan segera setelah lengkap (hemat 1-2 call)
+            // Poles header: cek kelengkapan outlet, ReportNo, OP, Sales Receipt, Start & End time.
+            // Gabungkan field yang hilang antar pass tanpa membuang field Pass-1 yang sudah valid.
             await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
             let bestHeaderText = headerLines.join('\n').trim();
-            let bestHeaderScore = scoreHeaderOcrPass(bestHeaderText, itemsEntry.conf);
+            let bestHdrConf = itemsEntry.conf;
+            let bestHeaderScore = scoreHeaderOcrPass(bestHeaderText, bestHdrConf);
             const hasCompleteHeaderCore = (txt: string) =>
+              /\bcimol\s*bojot\s+aa\b.*\balun[\s-]+alun\b/i.test(txt) &&
               /\breport\s*n[o0]\s*[:;=-]?\s*\d{2}-\d{4}\b/i.test(txt) &&
               /\b(?:op|operator|kasir)\s*[:;=-]\s*[A-Za-z0-9_.-]{2,}/i.test(txt) &&
-              /\b(?:start|end)\s*[:;=-]?\s*\d{2}-\d{2}-\d{2}/i.test(txt);
+              /\bsales\s+receipt\s*[:;=-]?\s*\d{2,4}\b/i.test(txt) &&
+              /\btotal\s+customer\s*[:;=-]?\s*\d{2,4}\b/i.test(txt) &&
+              /\bstart\s*[:;=-]?\s*\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}/i.test(txt) &&
+              /\bend\s*[:;=-]?\s*\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}/i.test(txt);
+            const headerSlotSpecs: Array<{test: RegExp; strong?: RegExp; isReportNo?: boolean}> = [
+              {test: /\b(?:cimol\s*bojot\s+aa|alun[\s-]*(?:alun\s+)?bekasi)\b/i, strong: /\bcimol\s*bojot\s+aa\b.*\balun[\s-]+alun\b/i},
+              {test: /\b(?:jl\.?|jalan|pramuka|rt\.?\s*\d)/i, strong: /\b(?:jl\.?|pramuka)\b.*\br[t1i]\.?\s*00[1-9]/i},
+              {test: /shift\s+report\s+(?:settlement|settler)/i, strong: /shift\s+report\s+settlement/i},
+              {test: /\b(?:op|operator|kasir)\s*[:;=-]/i, strong: /\b(?:op|operator|kasir)\s*[:;=-]\s*[A-Za-z0-9_.-]{2,}/i},
+              {test: /\bsales\s+receipt\b/i, strong: /\bsales\s+receipt\s*[:;=-]?\s*\d{2,4}\b/i},
+              {test: /\btotal\s+customer\b/i, strong: /\btotal\s+customer\s*[:;=-]?\s*\d{2,4}\b/i},
+              {test: /\breport\s*n[o0]\b/i, strong: /\breport\s*n[o0]\s*[:;=-]?\s*\d{2}-\d{4}\b/i, isReportNo: true},
+              {test: /\bfirst\s+login\b/i},
+              {test: /\bstart\s*[:;=-]/i, strong: /\bstart\s*[:;=-]?\s*\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/i},
+              {test: /\bend\s*[:;=-]/i, strong: /\bend\s*[:;=-]?\s*\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/i},
+            ];
+            const countHeaderStrong = (txt: string) => {
+              const arr = txt.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+              return headerSlotSpecs.reduce((acc, spec) => {
+                const ln = arr.find((l) => spec.test.test(l));
+                return acc + (ln && (!spec.strong || spec.strong.test(ln)) ? 1 : 0);
+              }, 0);
+            };
+            // Bandingkan kekuatan ReportNo terhadap pass tunggal terbaik (bukan gabungan yang sudah terakumulasi)
+            // dan catat seluruh ReportNo antar pass untuk konsensus mayoritas saat beda 1 digit mirip OCR (mis. 6 <-> 8).
+            let bestReportNoRawStrong = countHeaderStrong(bestHeaderText);
+            const seenReportNos: string[] = [];
+            const extractReportNoValue = (txt: string): string | null => {
+              const m = /\breport\s*n[o0]\s*[:;=-]?\s*(\d{2}-\d{4})\b/i.exec(txt);
+              return m ? m[1] : null;
+            };
+            const firstRepNo = extractReportNoValue(bestHeaderText);
+            if (firstRepNo) seenReportNos.push(firstRepNo);
+            const isOneConfusableDigitDiff = (a: string, b: string): boolean => {
+              if (a.length !== b.length || a === b) return false;
+              const pairs = ['68', '86', '08', '80', '38', '83', '17', '71', '56', '65', '49', '94', '06', '60'];
+              let diffs = 0;
+              for (let k = 0; k < a.length; k++) {
+                if (a[k] === b[k]) continue;
+                if (!pairs.includes(a[k] + b[k])) return false;
+                diffs++;
+              }
+              return diffs === 1;
+            };
+            const mergeHeaderTexts = (primary: string, secondary: string): string => {
+              const pLines = primary.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+              const sLines = secondary.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+              const findLine = (arr: string[], re: RegExp) => arr.find((ln) => re.test(ln));
+              const sStrongCount = countHeaderStrong(secondary);
+              const merged: string[] = [];
+              for (const spec of headerSlotSpecs) {
+                const pLn = findLine(pLines, spec.test);
+                const sLn = findLine(sLines, spec.test);
+                const pOk = Boolean(pLn && (!spec.strong || spec.strong.test(pLn)));
+                const sOk = Boolean(sLn && (!spec.strong || spec.strong.test(sLn)));
+                if (spec.isReportNo && pOk && sOk) {
+                  const pVal = extractReportNoValue(pLn!);
+                  const sVal = extractReportNoValue(sLn!);
+                  if (pVal && sVal && isOneConfusableDigitDiff(pVal, sVal)) {
+                    const pVotes = seenReportNos.filter((v) => v === pVal).length;
+                    const sVotes = seenReportNos.filter((v) => v === sVal).length;
+                    if (pVotes > sVotes) {
+                      merged.push(pLn!);
+                    } else if (sVotes > pVotes) {
+                      merged.push(sLn!);
+                    } else {
+                      merged.push(sStrongCount > bestReportNoRawStrong ? sLn! : pLn!);
+                    }
+                  } else {
+                    merged.push(sStrongCount > bestReportNoRawStrong ? sLn! : pLn!);
+                  }
+                } else if (pOk) {
+                  merged.push(pLn!);
+                } else if (sOk) {
+                  merged.push(sLn!);
+                } else if (pLn) {
+                  merged.push(pLn);
+                } else if (sLn) {
+                  merged.push(sLn);
+                }
+              }
+              return merged.length >= 4 ? merged.join('\n') : primary;
+            };
             if (!hasCompleteHeaderCore(bestHeaderText) && catAnchors[0].y0 >= 60) {
               const hdrY1 = Math.max(36, catAnchors[0].y0 - 2);
               const hdrGetters = [
@@ -3817,12 +4725,45 @@ export async function runHighResOfflineReceiptOcr(
                 const uaHdr = unarchCategoryBlock(sg.w, sg.h, sg.data, sb.data, 20);
                 const recHdr = await recognizeGrayBlock(uaHdr.w, uaHdr.h, uaHdr.data);
                 const fixedHdr = fixThermalFragmentText(recHdr.text).trim();
-                const sc = scoreHeaderOcrPass(fixedHdr, recHdr.conf);
-                if (sc > bestHeaderScore) {
-                  bestHeaderScore = sc;
-                  bestHeaderText = fixedHdr;
+                const hdrRepVal = extractReportNoValue(fixedHdr);
+                if (hdrRepVal) seenReportNos.push(hdrRepVal);
+                const rawHdrStrong = countHeaderStrong(fixedHdr);
+                const candidateMerged = mergeHeaderTexts(bestHeaderText, fixedHdr);
+                const effConf = Math.max(bestHdrConf, recHdr.conf);
+                const mergedScore = scoreHeaderOcrPass(candidateMerged, effConf);
+                if (mergedScore >= bestHeaderScore) {
+                  bestHeaderScore = mergedScore;
+                  bestHdrConf = effConf;
+                  bestHeaderText = candidateMerged;
+                  if (rawHdrStrong > bestReportNoRawStrong) {
+                    bestReportNoRawStrong = rawHdrStrong;
+                  }
                 }
                 if (hasCompleteHeaderCore(bestHeaderText)) break;
+              }
+              if (!/\breport\s*n[o0]\s*[:;=-]?\s*\d{2}-\d{4}\b/i.test(bestHeaderText)) {
+                try {
+                  await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_COLUMN});
+                  const b = getBoost();
+                  const sgCol = cropGraySubRect(b.g.w, b.g.h, b.g.data, 0, 0, b.g.w - 1, Math.min(b.g.h - 1, hdrY1));
+                  const sbCol = cropGraySubRect(b.b.w, b.b.h, b.b.data, 0, 0, b.b.w - 1, Math.min(b.b.h - 1, hdrY1));
+                  const uaCol = unarchCategoryBlock(sgCol.w, sgCol.h, sgCol.data, sbCol.data, 20);
+                  const recColHdr = await recognizeGrayBlock(uaCol.w, uaCol.h, uaCol.data);
+                  const fixedColHdr = fixThermalFragmentText(recColHdr.text).trim();
+                  const colRepVal = extractReportNoValue(fixedColHdr);
+                  if (colRepVal) seenReportNos.push(colRepVal);
+                  const colRawStrong = countHeaderStrong(fixedColHdr);
+                  const candidateColMerged = mergeHeaderTexts(bestHeaderText, fixedColHdr);
+                  const effColConf = Math.max(bestHdrConf, recColHdr.conf);
+                  if (scoreHeaderOcrPass(candidateColMerged, effColConf) >= bestHeaderScore || colRepVal) {
+                    bestHeaderText = candidateColMerged;
+                    bestHeaderScore = scoreHeaderOcrPass(bestHeaderText, effColConf);
+                    bestHdrConf = effColConf;
+                    if (colRawStrong > bestReportNoRawStrong) bestReportNoRawStrong = colRawStrong;
+                  }
+                } finally {
+                  await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
+                }
               }
             }
             const finalHeaderLines = bestHeaderText ? bestHeaderText.split(/\r?\n/).filter(Boolean) : headerLines;
@@ -3859,12 +4800,53 @@ export async function runHighResOfflineReceiptOcr(
               ];
 
               const fallbackCatHeader = normalizeAnchorCategoryLine(catAnchors[ci].text);
+              const catLabel = (fallbackCatHeader || catAnchors[ci].text).toLowerCase();
+              const isMixCat = /cimol\s*mix/.test(catLabel);
+              const isMozzaCat = /moz+a/.test(catLabel);
+              const hasCompleteMixPairs = (txt: string): boolean => {
+                if (!isMixCat) return true;
+                return hasCompleteMixFlavorPairs(txt, mergeWrappedOcrMenuLines, fixThermalFragmentText);
+              };
+
+              // Reuse Pass-1 lines directly if the category block already matches its printed Total cleanly
+              const pass1SliceText = scaledLines
+                .filter(
+                  (ln) =>
+                    ln.y0 >= catAnchors[ci].y0 - topPad &&
+                    (ci + 1 < catAnchors.length ? ln.y1 <= catAnchors[ci + 1].y0 - 1 : true),
+                )
+                .map((ln) => ln.text)
+                .join('\n')
+                .trim();
+              const pass1Amounts = extractRupiahAmountsFromSlice(pass1SliceText);
+              const candLimit = resolveCategoryCandidateLimit({
+                isLowRamDevice,
+                totalCategoryCount: catAnchors.length,
+                isMixOrMozza: isMixCat || isMozzaCat,
+              });
               let bestCatText = '';
               let bestCatConf = 0;
               let bestCatEv = evaluateCategoryBlock('', 0, fallbackCatHeader);
-              for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+              if (pass1SliceText) {
+                const p1Ev = evaluateCategoryBlock(pass1SliceText, itemsEntry.conf, fallbackCatHeader);
+                if (p1Ev.matched && p1Ev.hasCleanNames && hasCompleteMixPairs(p1Ev.cleanedText)) {
+                  bestCatEv = p1Ev;
+                  bestCatText = p1Ev.cleanedText;
+                  bestCatConf = itemsEntry.conf;
+                }
+              }
+
+              let prevCandKey = '';
+              const maxLoop = Math.min(candidates.length, candLimit);
+              for (let cIdx = 0; cIdx < maxLoop; cIdx++) {
                 const cand = candidates[cIdx];
-                if (bestCatEv.matched && bestCatEv.hasCleanNames) break;
+                if (
+                  bestCatEv.matched &&
+                  bestCatEv.hasCleanNames &&
+                  hasCompleteMixPairs(bestCatEv.cleanedText)
+                ) {
+                  break;
+                }
                 const {g, b} = cand.get();
                 const img =
                   cand.mode === 'unarch'
@@ -3873,10 +4855,30 @@ export async function runHighResOfflineReceiptOcr(
                 const rec = await recognizeGrayBlock(img.w, img.h, img.data);
                 if (!rec.text) continue;
                 const ev = evaluateCategoryBlock(rec.text, rec.conf, fallbackCatHeader);
+                const curKey = `${ev.lineCount}|${ev.sumQty}|${ev.sumAmt}`;
+                const stopDecision = decideCategoryEarlyStop({
+                  evalSnap: {
+                    matched: ev.matched,
+                    hasTot: ev.hasTot,
+                    lineCount: ev.lineCount,
+                    sumQty: ev.sumQty,
+                    sumAmt: ev.sumAmt,
+                    hasCleanNames: ev.hasCleanNames,
+                    hasCompleteMixPairs: hasCompleteMixPairs(ev.cleanedText),
+                  },
+                  candidateIndex: cIdx,
+                  prevCandidateKey: prevCandKey,
+                  pass1Amounts,
+                  isMixCategory: isMixCat,
+                });
                 if (ev.score > bestCatEv.score) {
                   bestCatEv = ev;
                   bestCatText = ev.cleanedText;
                   bestCatConf = rec.conf;
+                }
+                if (stopDecision.shouldStop) break;
+                if (ev.lineCount >= 1 && ev.sumAmt > 0) {
+                  prevCandKey = curKey;
                 }
               }
               if (bestCatText) {
@@ -3955,13 +4957,70 @@ export async function runHighResOfflineReceiptOcr(
           }
         }
       }
+      // Cross-strip ITEM SALES & TAKE AWAY Total single-digit OCR repair:
+      // Strictly requires triple independent proof:
+      // (1) CASH + QR + TIKTOK === OMSET, (2) sum(items) === OMSET + DISCOUNT,
+      // (3) sum(item qty) === printed Total Qty, AND (4) 1-digit OCR confusion (e.g. 713.000 <-> 773.000).
+      const sumEntryRec = stripResults.find((s) => s.section === 'summary');
+      if (sumEntryRec && bestEval.sumAmt > 0 && bestEval.sumQty > 0) {
+        const snap = inspectSummaryBalance(sumEntryRec.text);
+        const verifiedOmset = snap.omsetCandidates.find(
+          (o) => bestEval.sumAmt - snap.discount === o,
+        );
+        const isConfusable1 = (a: number, b: number): boolean => {
+          const sa = String(Math.round(a));
+          const sb = String(Math.round(b));
+          if (sa.length !== sb.length || sa === sb) return false;
+          const pairs = ['17', '71', '38', '83', '56', '65', '68', '86', '08', '80', '49', '94'];
+          let diffs = 0;
+          for (let k = 0; k < sa.length; k++) {
+            if (sa[k] === sb[k]) continue;
+            if (!pairs.includes(sa[k] + sb[k])) return false;
+            diffs++;
+          }
+          return diffs === 1;
+        };
+        const fmtDot = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        if (snap.payOk && verifiedOmset) {
+          if (
+            !snap.salesOk &&
+            targetTotalQty > 0 &&
+            bestEval.sumQty === targetTotalQty &&
+            snap.itemSales > 0 &&
+            isConfusable1(snap.itemSales, bestEval.sumAmt)
+          ) {
+            sumEntryRec.text = sumEntryRec.text.replace(
+              /(\b(?:[i1l]?t[e3]?[mnr]|[i1l]tn)\s*sales\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
+              `$1${fmtDot(bestEval.sumAmt)}`,
+            );
+          }
+          const taRe = /(\btake\s*away\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)\s*(?:\r?\n\s*)+total\s+)(\d{1,3}(?:[.,]\d{3})+)/i;
+          const taM = taRe.exec(sumEntryRec.text);
+          if (
+            taM &&
+            parseInt(taM[2].replace(/[.,]/g, ''), 10) === verifiedOmset &&
+            !/\b(?:dine\s*in|gofood|grabfood|shopeefood)\s*[:=-]?\s*[1-9]/i.test(sumEntryRec.text) &&
+            isConfusable1(parseInt(taM[3].replace(/[.,]/g, ''), 10) || 0, verifiedOmset)
+          ) {
+            sumEntryRec.text = sumEntryRec.text.replace(taRe, `$1${fmtDot(verifiedOmset)}`);
+          }
+        }
+      }
     }
+  } catch (err) {
+    workerHadError = true;
+    throw err;
   } finally {
-    await terminateTesseractWorkerSafely(worker);
+    await releaseReusableTesseractWorker(worker, isCachedWorker, workerHadError);
   }
 
   const {assembledText: assembledRawText, averageConfidence} =
-    assembleMappedStripSections(stripResults);
+    stripResults.length === 1
+      ? {
+          assembledText: stripResults[0].text.trim(),
+          averageConfidence: Math.round(stripResults[0].conf || 0),
+        }
+      : assembleMappedStripSections(stripResults);
   if (
     cleanSingleCandidate &&
     shouldPreferSingleFrameCandidate(
@@ -3976,7 +5035,7 @@ export async function runHighResOfflineReceiptOcr(
       engine: 'offline',
       detectedStripCount: 1,
       stripPreviews: [cleanSingleCandidate.preview],
-      skewAngles: [0],
+      skewAngles: [cleanSingleCandidate.angle],
       averageConfidence: Math.round(cleanSingleCandidate.conf),
     };
   }

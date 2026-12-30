@@ -1006,7 +1006,7 @@ const PAYMENT_LABEL_PATTERNS: Array<{
   {
     key: 'qrBca',
     priority: 3,
-    regex: /(?<![A-Za-z0-9])(?:add\s*order\s*-\s*qr\s*payment|klikit\s*add\s*order\s*-\s*qris|(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca|qris[\s_./-]*bca|bca[\s_./-]*qr(?:is)?|qris|qr[\s_./-]*payment|qr(?![\s_./-]*(?:code|[a-z])))(?![A-Za-z0-9])/gi,
+    regex: /(?<![A-Za-z0-9])(?:add\s*order\s*-\s*qr\s*payment|klikit\s*add\s*order\s*-\s*qris|(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca|qris[\s_./-]*bca|bca[\s_./-]*qr(?:is)?|qris|qr[\s_./-]*payment|qr(?![\s_./-]*(?:code|[a-z])))(?![A-Za-z0-9])/gi,
   },
   {
     key: 'totalCash',
@@ -1112,9 +1112,10 @@ export function mergeWrappedOcrMenuLines(text: string): string {
     .replace(/\b(mix[ \t]+bojo)-?[ \t]*\n[ \t]*t[ \t]+(ayam|beef|moz+a?)\b/gi, 'MIX BOJOT $2')
     .replace(/\b(mix[ \t]+bojo)-?[ \t]*\n[ \t]*(t\b)/gi, 'MIX BOJOT')
     .replace(/\b(mix[ \t]+bojot)[ \t]*\n[ \t]*(ayam|beef|moz+a?)\b/gi, 'MIX BOJOT $2')
-    .replace(/\b(mix[ \t]+moz+a?)-?[ \t]*\n[ \t]*a[ \t]+(ayam|beef)\b/gi, 'MIX MOZZA $2')
     .replace(/\b(mix[ \t]+moz+)-?[ \t]*\n[ \t]*za(?:rel+a)?[ \t]+(ayam|beef)\b/gi, 'MIX MOZZA $2')
+    .replace(/\b(mix[ \t]+(?:moz+a?|m[o0][z2][il1]|m?[o0]?[j1][z2]{2}))-?[ \t]*\n[ \t]*a[ \t]+(ayam|beef)\b/gi, 'MIX MOZZA $2')
     .replace(/\b(mix[ \t]+moz+a(?:rel+a)?)[ \t]*\n[ \t]*(ayam|beef)\b/gi, 'MIX MOZZA $2')
+    .replace(/\b(mix[ \t]+(?:m[o0][z2][il1]|m?[o0]?[j1][z2]{2}))\b/gi, 'MIX MOZZA')
     .replace(/\b(mix[ \t]+ay)-?[ \t]*\n[ \t]*am[ \t]+beef\b/gi, 'MIX AYAM BEEF')
     .replace(/\b(mix[ \t]+ayam)[ \t]*\n[ \t]*beef\b/gi, 'MIX AYAM BEEF')
     .replace(/\b(cimol[ \t]+moz+a?rel+a)[ \t]*\n[ \t]*(kuah[ \t]+kej(?:u)?\b)/gi, 'CIMOL MOZARELLA KUAH KEJU')
@@ -1264,7 +1265,7 @@ export function normalizeOcrTextSpaces(text: string): string {
     .replace(/\btiktok\s*(?:60|g0)\b/gi, 'TIKTOK GO')
     .replace(/\bgo\s+food\b/gi, 'GOFOOD')
     .replace(
-      /(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/gi,
+      /(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/gi,
       'QR BCA',
     )
     .replace(/(?<![A-Za-z0-9])qris[\s_./-]*bca(?![A-Za-z0-9])/gi, 'QRIS BCA')
@@ -1555,7 +1556,7 @@ function extractCashInCashOutFromLines(lines: string[]): {
   };
 
   const isBoundaryLine = (ln: string): boolean =>
-    /\b(?:summary\s*sales|method\s*of\s*payment|payment\s*summary|ringkasan\s*penjualan|metode\s*pembayaran|total\s*qty\s*item|total\s*items?\s*sold|category\s*:|item\s*sales|gross\s*sales|net\s*sales|discount\s*bill|disc\.?\s*bill|om[sz]et|qris|tiktok\s*go|gofood|jumlah\s*uang|selisih\s*uang|uang\s*fisik|kembalian|total\s*cash(?!\s*in\s*(?:&|\/|-|\s)*(?:cash\s*)?out)(?!\s*(?:in|out)\b)|(?:total\s*)?settlement\s*cash|terima\s*kasih|thank\s*you)\b|^cash\b(?!(?:\s*in|\s*out))|(?<![A-Za-z0-9])(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(
+    /\b(?:summary\s*sales|method\s*of\s*payment|payment\s*summary|ringkasan\s*penjualan|metode\s*pembayaran|total\s*qty\s*item|total\s*items?\s*sold|category\s*:|item\s*sales|gross\s*sales|net\s*sales|discount\s*bill|disc\.?\s*bill|om[sz]et|qris|tiktok\s*go|gofood|jumlah\s*uang|selisih\s*uang|uang\s*fisik|kembalian|total\s*cash(?!\s*in\s*(?:&|\/|-|\s)*(?:cash\s*)?out)(?!\s*(?:in|out)\b)|(?:total\s*)?settlement\s*cash|terima\s*kasih|thank\s*you)\b|^cash\b(?!(?:\s*in|\s*out))|(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(
       ln,
     );
 
@@ -1876,7 +1877,7 @@ function extractKlikitBlockPayments(blockText: string): DetectedPayments {
     if (section === 'rekapMetode' || section === 'rekapChannel' || section === 'none') {
       const targetChannel = section === 'rekapChannel';
       if (
-        /(?<![A-Za-z0-9])(?:add\s*order\s*-\s*qr(?:\s*payment)?|klikit\s*add\s*order\s*-\s*qris|qr\s*payment|(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca|qris[\s_./-]*bca|bca[\s_./-]*qr(?:is)?|qris)(?![A-Za-z0-9])/i.test(
+        /(?<![A-Za-z0-9])(?:add\s*order\s*-\s*qr(?:\s*payment)?|klikit\s*add\s*order\s*-\s*qris|qr\s*payment|(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca|qris[\s_./-]*bca|bca[\s_./-]*qr(?:is)?|qris)(?![A-Za-z0-9])/i.test(
           line,
         )
       ) {
@@ -2029,7 +2030,7 @@ function extractBlockPayments(blockText: string): DetectedPayments {
   );
   const modifierIdx = lines.findIndex((raw) => /-+\s*modifier\s*-+/i.test(raw));
   const explicitPaymentLineIdx = lines.findIndex((raw) =>
-    /\b(?:item\s*sales|gross\s*sales|net\s*sales|om[sz]et(?:\s*bersih)?|discount\s*bill|disc\.?\s*bill|settlement\s*cash|total\s*cash|tiktok\s*go|gofood)\b|(?<![A-Za-z0-9])(?:(?:qr|or|0r)[\s_./-]*b[\s_./-]*ca|qris[\s_./-]*bca|bca[\s_./-]*qr(?:is)?)(?![A-Za-z0-9])/i.test(
+    /\b(?:item\s*sales|gross\s*sales|net\s*sales|om[sz]et(?:\s*bersih)?|discount\s*bill|disc\.?\s*bill|settlement\s*cash|total\s*cash|tiktok\s*go|gofood)\b|(?<![A-Za-z0-9])(?:(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca|qris[\s_./-]*bca|bca[\s_./-]*qr(?:is)?)(?![A-Za-z0-9])/i.test(
       raw,
     ),
   );
@@ -3053,8 +3054,8 @@ export function classifyMixVariantFromName(
     'mozza',
   );
   consume(/B[O0]J[O0]T|B[O0]J[O0]|[O0]J[O0]T|BJT|B[O0]J/, 'bojot');
-  consume(/AYAM|AYAN|AYM|AYA|CHICKEN/, 'ayam');
-  consume(/(?:[BR8]?E{2,3}[FP]|[BR8]E{3}|PEEF|BEFF|MEEF|SEEF|BEEF|BEE|EEF|SAPI|DAGING)/, 'beef');
+  consume(/AYMAN|AYAM|AYAN|AYMN|AYM|AYA|CHICKEN/, 'ayam');
+  consume(/(?:[BR8]?E{2,3}[FP]|[BR8]E{3}|PEEF|BEFF|MEEF|SEEF|SEF|MEF|BEEF|BEE|EEF|SAPI|DAGING)/, 'beef');
 
   if (/\b(?:ori|pedas)\b/.test(lower)) {
     found.add('bojot');
@@ -3084,20 +3085,18 @@ export function classifyMixVariantFromName(
   if (found.size === 1 && (hasMixKeyword || allowSingleFlavorFallback)) {
     const price = unitPrice && unitPrice > 0 ? unitPrice : 0;
     const isBojotPriceTier = price > 0 && price <= 19000;
-    const isNonBojotPriceTier = price >= 20000;
 
     if (found.has('bojot')) {
       return 'bojotMozza';
     }
     if (found.has('mozza')) {
-      return isBojotPriceTier ? 'bojotMozza' : 'mozzaAyam';
+      return isBojotPriceTier ? 'bojotMozza' : 'mozzaBeef';
     }
     if (found.has('ayam')) {
-      if (isBojotPriceTier) return 'bojotAyam';
-      return isNonBojotPriceTier ? 'ayamBeef' : 'ayamBeef';
+      return isBojotPriceTier ? 'bojotAyam' : 'ayamBeef';
     }
     if (found.has('beef')) {
-      return isBojotPriceTier ? 'bojotBeef' : 'ayamBeef';
+      return isBojotPriceTier ? 'bojotBeef' : 'mozzaBeef';
     }
   }
 
@@ -4700,7 +4699,14 @@ export function rebuildParsedReceiptAggregates<T extends SanitizableParsedReceip
       }
       const totalImpUnits = parsedCats.reduce((s, x) => s + x.units, 0);
 
-      if (parsedCats.length >= 2 && bagQty > 0 && totalImpUnits >= bagQty) {
+      const maxBundleUnits = qty * 2 * BESAR_WEIGHT;
+      if (
+        parsedCats.length >= 2 &&
+        bagQty > 0 &&
+        bagQty <= qty * 2 &&
+        totalImpUnits >= bagQty &&
+        totalImpUnits <= maxBundleUnits
+      ) {
         let extraBesarBags = Math.max(0, totalImpUnits - bagQty);
         for (const entry of parsedCats) {
           if (parsedCats.length === 2 && extraBesarBags === bagQty) {
@@ -5194,6 +5200,7 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
       if (!ln || !/[A-Za-z]/.test(ln)) return false;
       if (
         /^(?:category|kategori)\s*:/i.test(ln) ||
+        /^(?:mix|cimol|ngeju|double|air\s*mineral)\b/i.test(ln) ||
         isZoneIgnoredStart(ln) ||
         isZoneModifierStart(ln) ||
         isZoneSummaryStart(ln) ||

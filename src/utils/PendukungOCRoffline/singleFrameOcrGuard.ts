@@ -28,6 +28,22 @@ export interface SingleFrameScore {
   amountCount: number;
 }
 
+export interface CleanSingleFrameBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface CleanSingleFrameGrayResult {
+  w: number;
+  h: number;
+  data: Uint8Array;
+  cropped: boolean;
+  invertedDarkMode: boolean;
+  contrastStretched: boolean;
+}
+
 const SHORT_GARBAGE_TOKEN_RE = /^(?:[a-zA-Z]{1,2}|[=—~_|<>'"`.,:;!]+)$/;
 
 /**
@@ -49,6 +65,333 @@ export function countMoireNoiseLines(text: string): number {
     }
   }
   return noisy;
+}
+
+/**
+ * Menilai apakah 2+ komponen hasil segmentasi sebenarnya adalah SATU layar tablet/modal POS
+ * yang terbelah oleh header gelap, garis pembatas horizontal, atau scrollbar (bukan 2-4 struk
+ * kertas termal sempit yang diletakkan berdampingan kiri->kanan).
+ */
+export function shouldMergeSingleScreenComponents(
+  boxes: readonly CleanSingleFrameBox[],
+  fullW: number,
+  fullH: number,
+): boolean {
+  if (boxes.length < 2 || fullW <= 0 || fullH <= 0) return false;
+
+  let minX = fullW;
+  let maxX = 0;
+  let minY = fullH;
+  let maxY = 0;
+  let widthSum = 0;
+  for (const b of boxes) {
+    const bx0 = Math.max(0, Math.min(fullW - 1, b.x0));
+    const bx1 = Math.max(bx0, Math.min(fullW - 1, b.x1));
+    const by0 = Math.max(0, Math.min(fullH - 1, b.y0));
+    const by1 = Math.max(by0, Math.min(fullH - 1, b.y1));
+    if (bx0 < minX) minX = bx0;
+    if (bx1 > maxX) maxX = bx1;
+    if (by0 < minY) minY = by0;
+    if (by1 > maxY) maxY = by1;
+    widthSum += bx1 - bx0 + 1;
+  }
+
+  const unionW = Math.max(1, maxX - minX + 1);
+  const unionH = Math.max(1, maxY - minY + 1);
+  const unionAspect = unionH / unionW;
+  const avgWidthFrac = widthSum / boxes.length / fullW;
+
+  // Rata-rata lebar komponen >= 52% frame mustahil merupakan deretan struk termal sejajar
+  if (avgWidthFrac >= 0.52 && unionAspect < 2.0) {
+    return true;
+  }
+
+  // Dua kotak bertumpuk vertikal (tumpang-tindih X tinggi) = 1 modal/layar terpotong garis horizontal
+  for (let i = 0; i < boxes.length; i++) {
+    const a = boxes[i];
+    const aw = Math.max(1, a.x1 - a.x0 + 1);
+    for (let j = i + 1; j < boxes.length; j++) {
+      const b = boxes[j];
+      const bw = Math.max(1, b.x1 - b.x0 + 1);
+      const overlapX = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) + 1;
+      const minW = Math.min(aw, bw);
+      if (overlapX >= minW * 0.55) {
+        return true;
+      }
+    }
+  }
+
+  // Foto landscape berisi pita-pita lebar (bukan strip struk berdiri)
+  if (
+    fullW > fullH * 1.05 &&
+    unionW >= fullW * 0.55 &&
+    boxes.every((b) => b.y1 - b.y0 + 1 < (b.x1 - b.x0 + 1) * 0.95)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Menyiapkan citra grayscale bersih khusus foto layar tunggal (tablet POS, modal Pratinjau Settlement,
+ * screenshot dark-mode, atau struk tunggal bersih):
+ * 1. Crop ketat ke area modal/layar bila latar gelap/meja mengelilinginya.
+ * 2. Balik warna otomatis bila terdeteksi screenshot Dark Mode (teks putih di latar gelap).
+ * 3. Rentangkan kontras lembut berbasis persentil p2..p98 hanya bila gambar redup/pudar.
+ */
+/**
+ * Menambahkan bingkai putih tipis di sekeliling citra grayscale agar karakter tepi
+ * (mis. digit awal `1`, `2`, `6`, atau huruf `M` pada `MIX`) tidak terpotong oleh LSTM Tesseract.
+ */
+export function padGrayWithWhiteBorder(
+  w: number,
+  h: number,
+  src: Uint8Array,
+  padPx: number,
+): {w: number; h: number; data: Uint8Array} {
+  const pad = Math.max(0, Math.round(padPx));
+  if (pad === 0 || w <= 0 || h <= 0) {
+    return {w, h, data: src};
+  }
+  const nw = w + pad * 2;
+  const nh = h + pad * 2;
+  const out = new Uint8Array(nw * nh);
+  out.fill(255);
+  for (let y = 0; y < h; y++) {
+    const srcOff = y * w;
+    const dstOff = (y + pad) * nw + pad;
+    out.set(src.subarray(srcOff, srcOff + w), dstOff);
+  }
+  return {w: nw, h: nh, data: out};
+}
+
+/**
+ * Memutihkan bezel/bayangan gelap yang masih menempel di tepi luar modal tablet putih
+ * (mis. frame hitam layar yang memicu artefak `E`, `FE`, `EE`, `3`, `4`, atau `1` -> `14`).
+ * Hanya menghapus run piksel gelap yang terhubung langsung ke batas tepi gambar, sehingga
+ * teks menu/angka di dalam modal tetap 100% utuh.
+ */
+export function whitenDarkOuterBezelEdges(
+  w: number,
+  h: number,
+  data: Uint8Array,
+  darkCutoff = 128,
+): number {
+  if (w < 24 || h < 24) return 0;
+  const maxDepthX = Math.min(40, Math.round(w * 0.045));
+  const maxDepthY = Math.min(28, Math.round(h * 0.035));
+  let cleaned = 0;
+
+  // Hitung rata-rata area dalam: hanya bersihkan bezel jika interior terang (layar/kertas putih)
+  let innerSum = 0;
+  let innerCnt = 0;
+  const ix0 = Math.floor(w * 0.15);
+  const ix1 = Math.ceil(w * 0.85);
+  const iy0 = Math.floor(h * 0.15);
+  const iy1 = Math.ceil(h * 0.85);
+  for (let y = iy0; y < iy1; y += 2) {
+    const rowOff = y * w;
+    for (let x = ix0; x < ix1; x += 2) {
+      innerSum += data[rowOff + x];
+      innerCnt++;
+    }
+  }
+  if (innerCnt === 0 || innerSum / innerCnt < 145) return 0;
+
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
+    if (data[rowOff] < darkCutoff) {
+      for (let x = 0; x < maxDepthX; x++) {
+        if (data[rowOff + x] >= darkCutoff) break;
+        data[rowOff + x] = 255;
+        cleaned++;
+      }
+    }
+    if (data[rowOff + w - 1] < darkCutoff) {
+      for (let x = w - 1; x >= w - maxDepthX; x--) {
+        if (data[rowOff + x] >= darkCutoff) break;
+        data[rowOff + x] = 255;
+        cleaned++;
+      }
+    }
+  }
+
+  for (let x = 0; x < w; x++) {
+    if (data[x] < darkCutoff) {
+      for (let y = 0; y < maxDepthY; y++) {
+        const idx = y * w + x;
+        if (data[idx] >= darkCutoff) break;
+        data[idx] = 255;
+        cleaned++;
+      }
+    }
+    if (data[(h - 1) * w + x] < darkCutoff) {
+      for (let y = h - 1; y >= h - maxDepthY; y--) {
+        const idx = y * w + x;
+        if (data[idx] >= darkCutoff) break;
+        data[idx] = 255;
+        cleaned++;
+      }
+    }
+  }
+
+  return cleaned;
+}
+
+/**
+ * Menghitung skala optimal untuk pass grayscale bersih foto tunggal:
+ * - Gambar sangat besar (>1680px sisi panjang; >1500px di HP RAM kecil) diperkecil lembut
+ *   agar WASM jauh lebih cepat dan tinggi huruf (x-height) ideal bagi LSTM.
+ * - Gambar terlalu kecil (<820px lebar & <1200px tinggi) diperbesar ringan agar digit tetap tajam.
+ */
+export function computeCleanSingleFrameScale(
+  w: number,
+  h: number,
+  isLowRam = false,
+): number {
+  const longSide = Math.max(1, w, h);
+  const maxLongSide = isLowRam ? 1500 : 1680;
+  if (longSide > maxLongSide) {
+    return Math.max(0.55, Number((maxLongSide / longSide).toFixed(3)));
+  }
+  if (w < 820 && h < 1200) {
+    const desired = w < 540 ? 1.75 : 1.5;
+    const maxScale = maxLongSide / longSide;
+    return Math.max(1.0, Number(Math.min(desired, maxScale).toFixed(3)));
+  }
+  return 1.0;
+}
+
+export function prepareCleanSingleFrameGray(
+  gray: Uint8Array,
+  fullW: number,
+  fullH: number,
+  box?: CleanSingleFrameBox,
+  options?: {
+    darkThreshold?: number;
+    minCropAreaRatio?: number;
+    whiteBorderPad?: number;
+  },
+): CleanSingleFrameGrayResult {
+  const safeW = Math.max(1, Math.floor(fullW));
+  const safeH = Math.max(1, Math.floor(fullH));
+  const totalFull = safeW * safeH;
+  const darkThreshold = options?.darkThreshold ?? 108;
+  const minCropAreaRatio = options?.minCropAreaRatio ?? 0.2;
+
+  let sx0 = 0;
+  let sy0 = 0;
+  let sx1 = safeW - 1;
+  let sy1 = safeH - 1;
+  let cropped = false;
+
+  if (box && totalFull > 0) {
+    const bx0 = Math.max(0, Math.min(safeW - 1, Math.floor(box.x0)));
+    const by0 = Math.max(0, Math.min(safeH - 1, Math.floor(box.y0)));
+    const bx1 = Math.max(bx0, Math.min(safeW - 1, Math.ceil(box.x1)));
+    const by1 = Math.max(by0, Math.min(safeH - 1, Math.ceil(box.y1)));
+    const bw = bx1 - bx0 + 1;
+    const bh = by1 - by0 + 1;
+    const areaRatio = (bw * bh) / totalFull;
+    const isMeaningfullySmaller = bw < safeW * 0.96 || bh < safeH * 0.96;
+
+    if (areaRatio >= minCropAreaRatio && isMeaningfullySmaller) {
+      const pad = Math.max(8, Math.round(Math.min(bw, bh) * 0.02));
+      sx0 = Math.max(0, bx0 - pad);
+      sy0 = Math.max(0, by0 - pad);
+      sx1 = Math.min(safeW - 1, bx1 + pad);
+      sy1 = Math.min(safeH - 1, by1 + pad);
+      cropped = true;
+    }
+  }
+
+  const w = sx1 - sx0 + 1;
+  const h = sy1 - sy0 + 1;
+  const total = w * h;
+  const data = new Uint8Array(total);
+
+  const hist = new Uint32Array(256);
+  let sum = 0;
+  let brightCount = 0;
+  for (let y = 0; y < h; y++) {
+    const srcOff = (sy0 + y) * safeW + sx0;
+    const dstOff = y * w;
+    for (let x = 0; x < w; x++) {
+      const v = gray[srcOff + x];
+      data[dstOff + x] = v;
+      hist[v]++;
+      sum += v;
+      if (v > 165) brightCount++;
+    }
+  }
+
+  const mean = total > 0 ? sum / total : 255;
+  const brightFraction = total > 0 ? brightCount / total : 1;
+  let invertedDarkMode = false;
+  if (mean < darkThreshold && brightFraction < 0.25) {
+    invertedDarkMode = true;
+    hist.fill(0);
+    for (let p = 0; p < total; p++) {
+      const inv = 255 - data[p];
+      data[p] = inv;
+      hist[inv]++;
+    }
+  }
+
+  // Hitung persentil p2 dan p98 untuk peregangan kontras lembut tanpa memicu noise biner
+  let p2 = 0;
+  let p98 = 255;
+  if (total > 0) {
+    const p2Target = total * 0.02;
+    const p98Target = total * 0.98;
+    let acc = 0;
+    let gotP2 = false;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (!gotP2 && acc >= p2Target) {
+        p2 = v;
+        gotP2 = true;
+      }
+      if (acc >= p98Target) {
+        p98 = v;
+        break;
+      }
+    }
+  }
+
+  const span = p98 - p2;
+  let contrastStretched = false;
+  if (span >= 24 && (span < 175 || p98 < 230 || p2 > 32)) {
+    const lo = Math.max(0, p2 - 4);
+    const hi = Math.min(255, p98 + 4);
+    const effSpan = Math.max(1, hi - lo);
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      if (v <= lo) lut[v] = 0;
+      else if (v >= hi) lut[v] = 255;
+      else lut[v] = Math.round(((v - lo) * 255) / effSpan);
+    }
+    for (let p = 0; p < total; p++) {
+      data[p] = lut[data[p]];
+    }
+    contrastStretched = true;
+  }
+
+  const whiteBorderPad = Math.max(0, Math.round(options?.whiteBorderPad ?? 0));
+  if (whiteBorderPad > 0) {
+    const padded = padGrayWithWhiteBorder(w, h, data, whiteBorderPad);
+    return {
+      w: padded.w,
+      h: padded.h,
+      data: padded.data,
+      cropped,
+      invertedDarkMode,
+      contrastStretched,
+    };
+  }
+
+  return {w, h, data, cropped, invertedDarkMode, contrastStretched};
 }
 
 /**
@@ -87,6 +430,36 @@ export function scoreSingleFrameOcrCandidate(rawText: string, conf: number): Sin
 export function shouldSkipBinarizationFallback(rawText: string, conf: number): boolean {
   const s = scoreSingleFrameOcrCandidate(rawText, conf);
   if (s.isBalancedSummary && s.noiseLineCount <= 2) {
+    return true;
+  }
+  if (
+    s.isTabletModal &&
+    s.isReadable &&
+    s.qualityScore >= 62 &&
+    s.alnumRatio >= 0.62 &&
+    conf >= 40 &&
+    s.noiseLineCount <= 2
+  ) {
+    return true;
+  }
+  // Teks POS Indonesia yang terbaca rapi (banyak nominal rupiah & hampir nol noise) sering
+  // diberi skor confidence sedikit lebih rendah oleh eng.traineddata (~42-50).
+  if (
+    s.isReadable &&
+    s.amountCount >= 4 &&
+    s.alnumRatio >= 0.68 &&
+    conf >= 42 &&
+    s.noiseLineCount <= 1
+  ) {
+    return true;
+  }
+  if (
+    s.isReadable &&
+    s.amountCount >= 4 &&
+    s.alnumRatio >= 0.62 &&
+    conf >= 52 &&
+    s.noiseLineCount <= 2
+  ) {
     return true;
   }
   return (

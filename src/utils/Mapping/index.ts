@@ -20,6 +20,7 @@ export {
   assembleMappedStripSections,
   classifyStripSection,
   getStripRoleLabel,
+  shouldRunFullSummaryRetryLoop,
   type AssembledStripSectionsResult,
   type MappedStripSegment,
   type StripSectionRole,

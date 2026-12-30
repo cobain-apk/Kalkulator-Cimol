@@ -42,8 +42,17 @@ export function detectTabletSettlementModal(rawText: string): TabletModalDetecti
     matchedSignals.includes('Jumlah Uang Tunai') ||
     matchedSignals.includes('Selisih Uang Tunai');
 
+  const isPrintedThermalReceipt =
+    !hasSettlementHeader &&
+    !hasConfirmFooter &&
+    !hasCashPrompt &&
+    /(?:---\s*(?:MODIFIER|SUMMARY\s+SALES|Shift\s+Report\s+Settlement)\s*---|Shift\s+Report\s+Settlement)/i.test(
+      text,
+    );
+
   const isTabletModal =
-    hasSettlementHeader || hasConfirmFooter || matchedSignals.length >= 2;
+    !isPrintedThermalReceipt &&
+    (hasSettlementHeader || hasConfirmFooter || matchedSignals.length >= 2);
 
   return {
     isTabletModal,

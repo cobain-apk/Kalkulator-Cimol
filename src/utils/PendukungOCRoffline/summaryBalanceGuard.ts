@@ -44,7 +44,7 @@ export function extractSummaryMoney(text: string, labelRe: RegExp): number {
 export function inspectSummaryBalance(text: string): SummaryBalanceSnapshot {
   const itemSales = extractSummaryMoney(
     text,
-    /\b[i1l]?tem\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    /\b(?:[i1l]?t[e3]?[mnr]|[i1l]tn)\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
   const discM = /\bdiscount\s*b[il1]{1,3}\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i.exec(
     text,
@@ -63,7 +63,7 @@ export function inspectSummaryBalance(text: string): SummaryBalanceSnapshot {
   );
   const qrBca = extractSummaryMoney(
     text,
-    /\b(?:qr|gr|or)\s*bca\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    /(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r|f[o0]r)[\s_./-]*b[\s_./-]*ca\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
   const tiktokGo = extractSummaryMoney(
     text,
@@ -85,7 +85,10 @@ export function inspectSummaryBalance(text: string): SummaryBalanceSnapshot {
     omsetCandidates.some((o) => cash + qrBca + tiktokGo === o);
   const salesOk = itemSales > 0 && omsetCandidates.some((o) => itemSales - discount === o);
   const hasCashMovement = /\bcash\s*(?:in|out)\s*[:=-]?\s*[1-9]/i.test(text);
-  const selisihZero = /\bselisih\s+uang\s*[:=-]?\s*-?\s*0\b/i.test(text);
+  const selisihZero =
+    /\b(?:sel[i1l]s[i1l]h|selish|salish)\s+(?:u?ang|lang)\b[^\n\d]{0,12}[~<\-]?\s*0(?:\b|$)/i.test(
+      text,
+    );
   const settlementMismatch =
     (settlementCash > 0 && cash > 0 && settlementCash !== cash && !hasCashMovement) ||
     (selisihZero &&
@@ -125,7 +128,7 @@ export function extractSummaryTargets(summaryText: string): ItemsSummaryTargets 
   if (!summaryText) return {targetItemSales: 0, targetTotalQty: 0};
   const targetItemSales = extractSummaryMoney(
     summaryText,
-    /\b[i1l]?tem\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    /\b(?:[i1l]?t[e3]?[mnr]|[i1l]tn)\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
   const qtyM = /\btota[l1\]\)]\s+qty\s+(?:item\s+)?(?:penjualan|sales)?\s*[:=-]?\s*(\d{1,4})\b/i.exec(
     summaryText,

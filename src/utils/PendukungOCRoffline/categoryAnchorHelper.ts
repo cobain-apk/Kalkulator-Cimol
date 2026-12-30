@@ -11,13 +11,13 @@ export interface OfflineCategoryAnchorLine {
 }
 
 const CATEGORY_HEADER_LINE_RE =
-  /(?:c[a@4]t|regory|egory|gory|ory)\s*[:;]|^\s*[|~]?\s*category|c[ao]t[ae][gs]ory\b/i;
+  /(?:c[a@4]t|regory|egory|gory|ory)\s*[:;.]|^\s*[|~]?\s*categor[yv]?(?=\s*[:;.]|\s+["'“‘(\[|.]*(?:c[i1]?[mn][uo0]|bund|b[au][mn]|m[i1]x|moz|ayam|beef|boj|kuah|air|froz))|^\s*[|~]?\s*category\b|c[ao]t[ae][gs]or[yv]?\b(?=\s*[:;.]|\s+["'“‘(\[|.]*(?:c[i1]?[mn][uo0]|bund|b[au][mn]|m[i1]x|moz|ayam|beef|boj|kuah|air|froz))|c[ao]t[ae][gs]ory\b/i;
 const CATEGORY_ITEM_HINT_RE =
-  /(?:bundl|bung[1l]|c[i1]m[o0][l1\]\)]|c[i1]n[o0][l1\]\)]|c[o0]m[o0][l1\]\)])/i;
+  /(?:bundl|bung[1l]|c[i1]m[o0][l1\]\)]|c[i1]n[o0][l1\]\)]|c[i1]m[uo][i1l]|c[o0]m[o0][l1\]\)]|^[|'"]?\s*imo[l1\]\)])/i;
 const CATEGORY_NAME_HINT_RE =
-  /(?:bundl|bung[1l]|ayam|ay[a4]n|\by[a4]n\b|beef|bojot|kuah|mix|moz+a|mazz)/i;
+  /(?:bundl|bung[1l]|ayam|ay[a4]n|\by[a4]n\b|beef|beet|\b[pb]es\b|bojot|kuah|mix|moz+a|mazz|[o0]zz+a)/i;
 const PRICE_THOUSAND_RE = /\d{1,3}[.,]\d{3}/;
-const ADDRESS_EXCLUDE_RE = /alun|bekasi|pramuka/i;
+const ADDRESS_EXCLUDE_RE = /alun|\baa\s+al[nu]|a[il]n\s+a[il]n|bekas|pramuka|rt\.?\s*0\d/i;
 
 /**
  * Mengurai output TSV Tesseract menjadi daftar baris beserta koordinat vertikal

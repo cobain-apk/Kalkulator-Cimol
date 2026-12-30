@@ -1450,7 +1450,13 @@ export function SalesPhotoOcrPanel({
                 OCR_PHOTO_TIMEOUT_MS,
                 'Waktu pemindaian offline habis (melebihi 65 detik).',
               );
-            } catch {
+            } catch (highResErr) {
+              if (
+                highResErr instanceof Error &&
+                /waktu pemindaian offline habis/i.test(highResErr.message)
+              ) {
+                throw highResErr;
+              }
               const fallbackPrepared = await prepareSalesOcrImage(ocrDataUrl, {
                 fileName: item.fileName || 'receipt.jpg',
                 mimeType: ocrMime,
@@ -1534,7 +1540,13 @@ export function SalesPhotoOcrPanel({
                   OCR_PHOTO_TIMEOUT_MS,
                   'Waktu pemindaian offline habis (melebihi 65 detik).',
                 );
-              } catch {
+              } catch (highResErr) {
+                if (
+                  highResErr instanceof Error &&
+                  /waktu pemindaian offline habis/i.test(highResErr.message)
+                ) {
+                  throw highResErr;
+                }
                 ocrRes = await runGuardedOfflineOcr(file, OCR_PHOTO_TIMEOUT_MS);
               }
             }

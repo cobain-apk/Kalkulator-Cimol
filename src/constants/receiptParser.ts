@@ -1942,10 +1942,6 @@ function buildImpactText(
     return `+${qty * 2} Mix, +${qty} Bag`;
   }
   if (category === 'bundling') {
-    if (modifierSourceText) {
-      const dynamicText = extractDynamicBundlingImpactText(modifierSourceText, qty, name);
-      if (dynamicText) return dynamicText;
-    }
     const isExplicitBeef = /\b(?:beef|sapi)\b/i.test(name);
     const isExplicitAyam = /\b(?:ayam|chicken)\b/i.test(name);
     const mult =
@@ -1955,6 +1951,10 @@ function buildImpactText(
     }
     if (isExplicitAyam) {
       return `+${qty * mult} Ayam, +${qty * mult} Mozza, +${qty * 2} Bag`;
+    }
+    if (modifierSourceText) {
+      const dynamicText = extractDynamicBundlingImpactText(modifierSourceText, qty, name);
+      if (dynamicText) return dynamicText;
     }
     return `+${qty * 2} Mozza, +${qty} Bag`;
   }
@@ -3507,15 +3507,18 @@ export function parseReceiptFromText(text: string): ParsedReceiptTextResult {
       if (normTotal > 0) {
         breakdown.bundlingOmset = (breakdown.bundlingOmset ?? 0) + normTotal;
       }
-      const bundlingParts = extractDynamicBundlingParts(modifierSource, qty, displayName);
-      const hasZreportPilihanChoices =
-        bundlingParts.length === 0 &&
-        /\brekap\s+modifier\b/i.test(text) &&
-        /\(pilihan\)\s*cimol\b/i.test(text);
       const fallbackBundlingSize: 'besar' | 'kecil' =
         info.size === 'besar' || /\b(?:big|large|besar|jumbo)\b/i.test(displayName)
           ? 'besar'
           : 'kecil';
+      const bundlingParts =
+        isExplicitBeef || isExplicitAyam
+          ? []
+          : extractDynamicBundlingParts(modifierSource, qty, displayName);
+      const hasZreportPilihanChoices =
+        bundlingParts.length === 0 &&
+        /\brekap\s+modifier\b/i.test(text) &&
+        /\(pilihan\)\s*cimol\b/i.test(text);
       const effectiveParts: DynamicBundlingPart[] =
         bundlingParts.length > 0
           ? bundlingParts

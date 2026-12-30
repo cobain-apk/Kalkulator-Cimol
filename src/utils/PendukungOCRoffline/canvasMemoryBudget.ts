@@ -78,7 +78,10 @@ export function computeSafeUpscaleFactor(
   isLowRamDevice: boolean,
   isExpectedItemsStrip: boolean,
 ): 1.0 | 1.5 | 2.0 {
-  const itemsCapW = isExpectedItemsStrip ? 960 : 2400;
+  if (isExpectedItemsStrip && stripW >= 480 && stripH >= 1500) {
+    return 1.0;
+  }
+  const itemsCapW = isExpectedItemsStrip ? 960 : stripH > 1550 && stripW >= 460 ? 960 : 2400;
   if (isLowRamDevice) {
     if (
       stripW * 2 * stripH * 2 <= 3_400_000 &&

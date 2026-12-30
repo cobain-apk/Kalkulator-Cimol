@@ -2661,4 +2661,1293 @@ test('Audit OCR offline foto layar tablet / modal POS: komponen tetap utuh 1 lem
   assert.equal(boxes.length, 1, `Kotak strip vertikal harus tetap 1 (aktual: ${boxes.length})`);
 });
 
+test('Audit menyeluruh OCR offline tablet: dark-mode invert, crop backdrop modal, LCD tint, anti-rotasi landscape, merge komponen terbelah & guard moiré', async () => {
+  const {
+    classifyReceiptPaperMask,
+    detectOrientedReceiptStrips,
+    neatOfflineSalesOcrText,
+  } = await import('../src/utils/offlineReceiptOcr');
+  const {
+    prepareCleanSingleFrameGray,
+    shouldMergeSingleScreenComponents,
+    shouldSkipBinarizationFallback,
+  } = await import('../src/utils/PendukungOCRoffline');
+
+  // 1. Dark-mode tablet screenshot: latar gelap (~26) dengan teks putih (~235) harus dibalik otomatis
+  const dmW = 200;
+  const dmH = 200;
+  const darkGray = new Uint8Array(dmW * dmH).fill(26);
+  for (let y = 40; y < 160; y += 20) {
+    for (let x = 30; x < 170; x++) {
+      darkGray[y * dmW + x] = 235;
+      darkGray[(y + 1) * dmW + x] = 235;
+    }
+  }
+  const darkPrep = prepareCleanSingleFrameGray(darkGray, dmW, dmH);
+  assert.equal(darkPrep.invertedDarkMode, true, 'Screenshot dark-mode wajib dibalik warnanya');
+  assert.ok(darkPrep.data[0] >= 220, 'Latar gelap setelah invert wajib menjadi putih');
+  assert.ok(darkPrep.data[40 * dmW + 50] <= 40, 'Teks putih setelah invert wajib menjadi gelap');
+
+  // 2. Modal putih di tengah backdrop gelap: wajib di-crop ketat tanpa membalik warna
+  const bgW = 300;
+  const bgH = 300;
+  const modalGray = new Uint8Array(bgW * bgH).fill(35);
+  for (let y = 60; y < 240; y++) {
+    for (let x = 60; x < 240; x++) {
+      modalGray[y * bgW + x] = 242;
+    }
+  }
+  const modalPrep = prepareCleanSingleFrameGray(modalGray, bgW, bgH, {
+    x0: 60,
+    y0: 60,
+    x1: 239,
+    y1: 239,
+  });
+  assert.equal(modalPrep.cropped, true, 'Area modal wajib di-crop dari backdrop gelap');
+  assert.equal(modalPrep.invertedDarkMode, false, 'Modal putih tidak boleh salah dibalik');
+  assert.ok(modalPrep.w < bgW && modalPrep.h < bgH, 'Dimensi hasil crop harus lebih rapat');
+  assert.ok(modalPrep.data[Math.floor(modalPrep.h / 2) * modalPrep.w + Math.floor(modalPrep.w / 2)] >= 230);
+
+  // 3. Layar LCD kebiruan/redup diterima mask kertas sementara meja merah, kayu, & granit gelap tetap ditolak
+  const testPixels: Array<[string, number, number, number, number]> = [
+    ['LCD dingin redup', 115, 145, 180, 1],
+    ['LCD putih hangat', 155, 150, 100, 1],
+    ['Meja merah gelap', 120, 18, 18, 0],
+    ['Silau merah', 255, 160, 160, 0],
+    ['Meja kayu hangat', 140, 100, 60, 0],
+    ['Granit gelap', 45, 45, 48, 0],
+  ];
+  for (const [label, r, g, b, expected] of testPixels) {
+    const rgba = new Uint8ClampedArray([r, g, b, 255]);
+    const res = classifyReceiptPaperMask(rgba, 1, 1);
+    assert.equal(res.isPaper[0], expected, `Mask kertas salah untuk ${label}`);
+  }
+
+  // 4. Tablet landscape dengan 2 kartu lebar bertumpuk vertikal TIDAK boleh diputar 90° menyamping
+  const landW = 400;
+  const landH = 260;
+  const landMask = new Uint8Array(landW * landH);
+  const landGray = new Uint8Array(landW * landH).fill(30);
+  for (let y = 20; y < 120; y++) {
+    for (let x = 25; x < 375; x++) {
+      landMask[y * landW + x] = 1;
+      landGray[y * landW + x] = 240;
+    }
+  }
+  for (let y = 140; y < 240; y++) {
+    for (let x = 25; x < 375; x++) {
+      landMask[y * landW + x] = 1;
+      landGray[y * landW + x] = 240;
+    }
+  }
+  const landRatio = landMask.reduce((s, v) => s + v, 0) / (landW * landH);
+  const landOriented = detectOrientedReceiptStrips(landMask, landGray, landW, landH, landRatio);
+  assert.equal(landOriented.rotationDeg, 0, 'Tablet landscape tidak boleh diputar 90°/270°');
+
+  // 5. Komponen modal terbelah horizontal wajib digabung; 3 struk termal sejajar wajib tetap terpisah
+  assert.equal(
+    shouldMergeSingleScreenComponents(
+      [
+        {x0: 100, y0: 60, x1: 900, y1: 500},
+        {x0: 110, y0: 540, x1: 890, y1: 1100},
+      ],
+      1000,
+      1200,
+    ),
+    true,
+  );
+  assert.equal(
+    shouldMergeSingleScreenComponents(
+      [
+        {x0: 35, y0: 60, x1: 175, y1: 360},
+        {x0: 215, y0: 110, x1: 355, y1: 330},
+        {x0: 395, y0: 120, x1: 545, y1: 320},
+      ],
+      600,
+      400,
+    ),
+    false,
+  );
+
+  // 6. shouldSkipBinarizationFallback melindungi hasil tablet terbaca (conf >= 40) & tetap menolak moiré parah
+  const readableTabletModal = [
+    'Pratinjau Settlement',
+    'Shift Report Settlement',
+    'Category: Cimol Bojot',
+    'CIMOL BOJOT PORSI BESAR 12.000 5 60.000',
+    'CIMOL BOJOT PORSI KECIL 6.000 4 24.000',
+    'Konfirmasi Settlement',
+  ].join('\n');
+  assert.equal(shouldSkipBinarizationFallback(readableTabletModal, 44), true);
+  assert.equal(
+    shouldSkipBinarizationFallback('i B oo Co So oo N\n= ey (- ttl Ne cope\na a RE EYE = EE Ty SE', 28),
+    false,
+  );
+
+  // 7. Typo header tablet "Pratinjau Settiement" tetap dikenali sebagai modal tablet dan dibersihkan chrome-nya
+  const cleanedTypoTablet = neatOfflineSalesOcrText(
+    [
+      'Pratinjau Settiement',
+      'Category: Cimol Mix',
+      'MIX BOJOT BEEF 17.000 1 17.000',
+      'Jumlah Uang Tuna Rp',
+      'Konf1rmasi Settlement',
+    ].join('\n'),
+  );
+  assert.ok(cleanedTypoTablet.includes('MIX BOJOT BEEF 17.000 1 17.000'));
+  assert.ok(!/Konfirmasi Settlement/i.test(cleanedTypoTablet));
+  assert.ok(!/Jumlah Uang Tunai/i.test(cleanedTypoTablet));
+});
+
+test('Optimasi kecepatan & akurasi OCR offline (white border, clean scale, downscale, fast-exit, summary retry guard, MIX tier consistency)', async () => {
+  const {downscaleGrayBilinear} = await import('../src/utils/offlineReceiptOcr');
+  const {
+    computeCleanSingleFrameScale,
+    prepareCleanSingleFrameGray,
+    shouldSkipBinarizationFallback,
+  } = await import('../src/utils/PendukungOCRoffline');
+  const {shouldRunFullSummaryRetryLoop} = await import('../src/utils/Mapping');
+  const {normalizeOfflineReceiptText} = await import('../src/utils/offlineReceiptNormalizer');
+  const {classifyMixVariantFromName} = await import('../src/constants/categories');
+
+  // 1. White border padding mencegah karakter tepi terpotong oleh LSTM Tesseract
+  const edgeW = 60;
+  const edgeH = 40;
+  const edgeGray = new Uint8Array(edgeW * edgeH).fill(240);
+  edgeGray[0] = 20; // teks menyentuh sudut kiri atas
+  const padded = prepareCleanSingleFrameGray(edgeGray, edgeW, edgeH, undefined, {
+    whiteBorderPad: 16,
+  });
+  assert.equal(padded.w, edgeW + 32);
+  assert.equal(padded.h, edgeH + 32);
+  assert.equal(padded.data[0], 255, 'Sudut margin luar wajib putih murni');
+  assert.equal(padded.data[16 * padded.w + 16], 20, 'Konten asli wajib bergeser rapi sebesar whiteBorderPad');
+
+  // 2. Skala optimal pass bersih: besar di-downscale, kecil di-upscale, ideal tetap 1.0
+  assert.ok(computeCleanSingleFrameScale(2400, 1800, false) < 0.75, 'Foto 2400px harus diperkecil agar cepat');
+  assert.ok(computeCleanSingleFrameScale(2400, 1800, true) <= 0.65, 'HP RAM kecil harus diperkecil <= 1500px');
+  assert.equal(computeCleanSingleFrameScale(1200, 1600, false), 1.0, 'Dimensi ideal tidak boleh di-bloat');
+  assert.equal(computeCleanSingleFrameScale(700, 900, false), 1.5, 'Crop kecil diperbesar ringan');
+  assert.equal(computeCleanSingleFrameScale(480, 640, false), 1.75, 'Crop sangat kecil diperbesar 1.75x');
+
+  // 3. downscaleGrayBilinear mempertahankan area teks gelap tanpa NaN/overflow
+  const bigW = 100;
+  const bigH = 100;
+  const bigGray = new Uint8Array(bigW * bigH).fill(255);
+  for (let y = 40; y < 60; y++) {
+    for (let x = 20; x < 80; x++) {
+      bigGray[y * bigW + x] = 0;
+    }
+  }
+  const small = downscaleGrayBilinear(bigW, bigH, bigGray, 0.5);
+  assert.equal(small.w, 50);
+  assert.equal(small.h, 50);
+  assert.equal(small.data[0], 255);
+  assert.equal(small.data[25 * 50 + 25], 0);
+
+  // 4. shouldSkipBinarizationFallback: teks POS Indonesia rapi dengan conf=43 langsung lolos (cepat), moiré tetap ditolak
+  const crispIndonesianReceipt = [
+    'CIMOL BOJOT AA BEKASI',
+    'Category: Cimol Bojot',
+    'CIMOL BOJOT PORSI BESAR 12.000 5 60.000',
+    'CIMOL BOJOT PORSI KECIL 6.000 4 24.000',
+    'Category: Cimol Mozza',
+    'CIMOL MOZZA PORSI BESAR 22.000 3 66.000',
+    'CIMOL MOZZA PORSI KECIL 11.000 2 22.000',
+  ].join('\n');
+  assert.equal(shouldSkipBinarizationFallback(crispIndonesianReceipt, 43), true);
+  assert.equal(
+    shouldSkipBinarizationFallback('i B oo Co So oo N\n= ey (- ttl Ne cope\na a RE EYE = EE Ty SE', 28),
+    false,
+  );
+
+  // 5. shouldRunFullSummaryRetryLoop: cegah 5x retry full-image pada foto tunggal utuh / modal tablet
+  const singleFullDoc = [
+    'Shift Report Settlement',
+    'Category: Cimol Bojot',
+    'CIMOL BOJOT PORSI BESAR 12.000 2 24.000',
+    'SUMMARY SALES',
+    'ITEM SALES 24.000',
+  ].join('\n');
+  assert.equal(shouldRunFullSummaryRetryLoop(singleFullDoc, 1), false);
+  assert.equal(shouldRunFullSummaryRetryLoop('Pratinjau Settlement\nSUMMARY SALES\nCASH 24.000', 1), false);
+  assert.equal(shouldRunFullSummaryRetryLoop('SUMMARY SALES\nITEM SALES 24.000', 3), true);
+
+  // 6. Konsistensi fallback MIX terpotong antara offline normalizer dan classifier categories.ts
+  const truncatedMix = normalizeOfflineReceiptText(
+    [
+      'Category:Cimol Mix',
+      'MIX AYAM 17.000 1 17.000',
+      'MIX BEEF 17.000 1 17.000',
+      'MIX MOZZA 22.000 1 22.000',
+      'MIX AYAM 22.000 1 22.000',
+      'MIX BEEF 22.000 1 22.000',
+    ].join('\n'),
+  );
+  assert.ok(truncatedMix.includes('MIX BOJOT AYAM 17.000 1 17.000'), truncatedMix);
+  assert.ok(truncatedMix.includes('MIX BOJOT BEEF 17.000 1 17.000'), truncatedMix);
+  assert.ok(truncatedMix.includes('MIX MOZZA BEEF 22.000 1 22.000'), truncatedMix);
+  assert.ok(truncatedMix.includes('MIX AYAM BEEF 22.000 1 22.000'), truncatedMix);
+
+  assert.equal(classifyMixVariantFromName('MIX AYAM', 17000, true), 'bojotAyam');
+  assert.equal(classifyMixVariantFromName('MIX BEEF', 17000, true), 'bojotBeef');
+  assert.equal(classifyMixVariantFromName('MIX MOZZA', 17000, true), 'bojotMozza');
+  assert.equal(classifyMixVariantFromName('MIX MOZZA', 22000, true), 'mozzaBeef');
+  assert.equal(classifyMixVariantFromName('MIX MOZZA AYMAN', 22000, true), 'mozzaAyam');
+  assert.equal(classifyMixVariantFromName('MIX AYAM', 22000, true), 'ayamBeef');
+  assert.equal(classifyMixVariantFromName('MIX BEEF', 22000, true), 'mozzaBeef');
+});
+
+test('Pembersihan bezel gelap modal tablet & typo OCR foto nyata (26-0286, 26-0287, 26-0288)', async () => {
+  const {whitenDarkOuterBezelEdges, fixTabletAndModifierTypos} = await import(
+    '../src/utils/PendukungOCRoffline'
+  );
+  const {normalizeOfflineReceiptText} = await import('../src/utils/offlineReceiptNormalizer');
+
+  // 1. whitenDarkOuterBezelEdges memutihkan frame hitam tepi modal tanpa menghapus teks di tengah
+  const w = 100;
+  const h = 80;
+  const frame = new Uint8Array(w * h).fill(238);
+  for (let y = 0; y < h; y++) {
+    frame[y * w] = 28;
+    frame[y * w + 1] = 35;
+    frame[y * w + w - 1] = 30;
+    frame[y * w + w - 2] = 40;
+  }
+  frame[40 * w + 50] = 20; // teks di dalam modal
+  const cleanedPixels = whitenDarkOuterBezelEdges(w, h, frame);
+  assert.ok(cleanedPixels >= h * 4, 'Bezel gelap kiri & kanan wajib diputihkan');
+  assert.equal(frame[40 * w], 255);
+  assert.equal(frame[40 * w + w - 1], 255);
+  assert.equal(frame[40 * w + 50], 20, 'Piksel teks interior tidak boleh tersentuh');
+
+  // 2. Typo nyata dari output Tesseract pada foto 26-0286/26-0287/26-0288
+  const realTyposFixed = fixTabletAndModifierTypos(
+    [
+      'TEN SALES 820.000',
+      'GROSS SAEs 814.000',
+      'BR _\\ETHOD OF PAYMENT',
+      '-Ayam Bavang 2',
+    ].join('\n'),
+  );
+  assert.ok(realTyposFixed.includes('ITEM SALES 820.000'), realTyposFixed);
+  assert.ok(realTyposFixed.includes('GROSS SALES 814.000'), realTyposFixed);
+  assert.ok(realTyposFixed.includes('METHOD OF PAYMENT'), realTyposFixed);
+  assert.ok(realTyposFixed.includes('-Ayam Bawang 2'), realTyposFixed);
+
+  // 3. Pemulihan qty huruf akibat glare layar tablet: 12.000 D 60.000 -> 12.000 5 60.000
+  const qtyRecovered = normalizeOfflineReceiptText(
+    'Category:Cimol Bojot\nCIMOL BOJOT PORSI BESAR 12.000 D 60.000\nCIMOL BOJOT PORSI KECIL 6.000 4 24.000',
+  );
+  assert.ok(qtyRecovered.includes('CIMOL BOJOT PORSI BESAR 12.000 5 60.000'), qtyRecovered);
+
+  // 4. Bug nyata 26-0286 Foto 3: "17-000 Su" tidak boleh menempelkan MIX BOJOT BEEF & MIX MOZZA AYAM menjadi bojotMozza
+  const {parseReceiptFromText} = await import('../src/constants/receiptParser');
+  const {parseSalesReceiptWithRules} = await import('../src/constants/categories');
+  const gluedMixNorm = normalizeOfflineReceiptText(
+    [
+      'Category:Cimol Mix',
+      'MIX BOJOT BEEF 17.000 1 17-000 Su',
+      'MIX MOZZA AYAM 22.000 2 44.000',
+      'Total 3 61.000',
+    ].join('\n'),
+  );
+  assert.ok(gluedMixNorm.includes('MIX BOJOT BEEF 17.000 1 17.000'), gluedMixNorm);
+  assert.ok(gluedMixNorm.includes('MIX MOZZA AYAM 22.000 2 44.000'), gluedMixNorm);
+  const gluedMixParsed = parseSalesReceiptWithRules(gluedMixNorm, parseReceiptFromText);
+  assert.equal(gluedMixParsed.mixSales.bojotBeef, 1);
+  assert.equal(gluedMixParsed.mixSales.mozzaAyam, 2);
+  assert.equal(gluedMixParsed.mixSales.bojotMozza, 0);
+
+  // 5. Bug nyata 26-0286 Foto 3: leading "—" + trailing digit bezel " 3" tidak boleh menjatuhkan MIX MOZZA AYAM
+  const tabletBezelMix = normalizeOfflineReceiptText(
+    [
+      'Category:Cimol Mix',
+      'MIX BOJOT BEEF 17.000 1 17.000 3',
+      '— MIX MOZZA AYAM 22.000 2 44.000 3',
+      'EF Total 3 61.000 3',
+    ].join('\n'),
+  );
+  const tabletBezelParsed = parseSalesReceiptWithRules(tabletBezelMix, parseReceiptFromText);
+  assert.equal(tabletBezelParsed.mixSales.bojotBeef, 1);
+  assert.equal(tabletBezelParsed.mixSales.mozzaAyam, 2);
+  assert.equal(tabletBezelParsed.parsedItemsOmset, 61000);
+
+  // 6. Bug nyata 26-0286 Foto 4: bezel kanan "1 4" pada modifier Ngeju Ayam BIG qty=1 tidak boleh menggelembungkan Mozza Besar menjadi 4
+  const bezelBundleParsed = parseSalesReceiptWithRules(
+    [
+      'Category:Bundling',
+      'Ngeju Ayam BIG 40.000 1 40.000',
+      '---MODIFIER---',
+      'Ngeju Ayam BIG Menu 1 1',
+      '-Cimol Ayam Porsi Besar 1 4',
+      'Ngeju Ayam BIG Menu 2 1',
+      '-Cimol Mozzarella Porsi Besar 1 4',
+    ].join('\n'),
+    parseReceiptFromText,
+  );
+  assert.equal(bezelBundleParsed.detectedBreakdown.ayam.besar, 1);
+  assert.equal(bezelBundleParsed.detectedBreakdown.mozza.besar, 1);
+});
+
+test('Audit kecepatan & ketelitian struk termal 26-0287/26-0288: anchor klip, Mix 0JZZ wrap, Total ~~~, ITEM SALES, & upscale adaptif', async () => {
+  const {extractCategoryAnchorsFromTsv, computeSafeUpscaleFactor} = await import(
+    '../src/utils/PendukungOCRoffline'
+  );
+  const {
+    normalizeAnchorCategoryLine,
+    evaluateCategoryBlock,
+    fixThermalFragmentText,
+    synthesizeBalancedSummaryFromPasses,
+  } = await import('../src/utils/offlineReceiptOcr');
+  const {normalizeOfflineReceiptText} = await import('../src/utils/offlineReceiptNormalizer');
+  const {parseReceiptFromText} = await import('../src/constants/receiptParser');
+  const {parseSalesReceiptWithRules} = await import('../src/constants/categories');
+
+  // 1. Anchor kategori terklip ("Categor “Bum oo", "imo] Mozza") terdeteksi & alamat Alun-Alun dikecualikan
+  const mockTsv = [
+    'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext',
+    '5\t1\t1\t1\t1\t1\t10\t20\t200\t24\t80\tCIMOL',
+    '5\t1\t1\t1\t1\t2\t220\t20\t200\t24\t80\tBOJOT',
+    '5\t1\t1\t1\t1\t3\t430\t20\t100\t24\t80\tALUN',
+    '5\t1\t1\t1\t1\t4\t540\t20\t100\t24\t80\tALUN',
+    '5\t1\t1\t2\t1\t1\t10\t220\t110\t24\t82\tCategor',
+    '5\t1\t1\t2\t1\t2\t130\t220\t90\t24\t75\t“Bum',
+    '5\t1\t1\t2\t1\t3\t230\t220\t40\t24\t70\too',
+    '5\t1\t1\t3\t1\t1\t10\t920\t70\t24\t78\timo]',
+    '5\t1\t1\t3\t1\t2\t90\t920\t90\t24\t85\tMozza',
+  ].join('\n');
+  const anchors = extractCategoryAnchorsFromTsv(mockTsv, 1);
+  assert.equal(anchors.length, 2);
+  assert.equal(normalizeAnchorCategoryLine(anchors[0].text), 'Category:Bundling');
+  assert.equal(normalizeAnchorCategoryLine(anchors[1].text), 'Category:Cimol Mozza');
+
+  // 2. Noise perforasi pada Total ("Total ~~~ 7 144.000") & baris rusak di bawah Total ("[EEE Co") dibersihkan
+  const blockEval = evaluateCategoryBlock(
+    [
+      'Category:Cimol Mix',
+      'MIX BOJOT MOZZA 17.000 2 34.000',
+      'MIX MOZZA AYAM 22.000 3 66.000',
+      'MIX MOZZA BEEF 24.000 1 24.000',
+      'MIX AYAM BEEF 20.000 1 20.000',
+      'Total ~~~ 7 144.000',
+      '[EEE Co',
+      'CT mia a',
+    ].join('\n'),
+    88,
+  );
+  assert.equal(blockEval.hasTot, true);
+  assert.equal(blockEval.matched, true);
+  assert.equal(blockEval.totalQty, 7);
+  assert.equal(blockEval.totalAmt, 144000);
+  assert.ok(blockEval.cleanedText.includes('Total 7 144.000'), blockEval.cleanedText);
+  assert.ok(!blockEval.cleanedText.includes('[EEE Co'), blockEval.cleanedText);
+
+  // 3. Wrap Mix 26-0288: MIX 0JZZ / A AYAM -> MIX MOZZA AYAM & MIX BOJO / T MCITA -> MIX BOJOT MOZZA
+  const mixRawFixed = fixThermalFragmentText(
+    [
+      'Category:Cimol Mix',
+      'MIX BOJO 17.000 2 34.000',
+      'T MCITA',
+      'MIX 0JZZ 22.000 3 66.000',
+      'A AYAM',
+      'MIX MOZZA BEEF 24.000 1 24.000',
+      'MIX AYAM BEEF 20.000 1 20.000',
+      'Total 7 144.000',
+    ].join('\n'),
+  );
+  const mixNormalized = normalizeOfflineReceiptText(mixRawFixed);
+  const mixParsed = parseSalesReceiptWithRules(mixNormalized, parseReceiptFromText);
+  assert.equal(mixParsed.mixSales.bojotMozza, 2);
+  assert.equal(mixParsed.mixSales.mozzaAyam, 3);
+  assert.equal(mixParsed.mixSales.mozzaBeef, 1);
+  assert.equal(mixParsed.mixSales.ayamBeef, 1);
+  assert.equal(mixParsed.parsedItemsOmset, 144000);
+
+  // 4. Summary synthesis mengambil ITEM SALES & memperbaiki CASH salah baca dari pass lain saat pass terbaik tidak seimbang
+  const passA = [
+    'SUMMARY SALES',
+    'DISCOUNT BILL (5.300)',
+    'GROSS SALES 767.700',
+    'METHOD OF PAYMENT',
+    'CASH 389.000',
+    'QR BCA 314.000',
+    'TIKTOK GO 84.700',
+    'Total Settlement Cash 389.000',
+    'Jumlah Uang 369.000',
+    'Selisih Uang 0',
+  ].join('\n');
+  const passB = [
+    'SUMMARY SALES',
+    'ITEM SALES 773.000',
+    'CASH 369.000',
+    'QR BCA 314.000',
+    'TIKTOK GO 84.700',
+  ].join('\n');
+  const synth = synthesizeBalancedSummaryFromPasses(passA, [passA, passB]);
+  assert.ok(synth.includes('ITEM SALES 773.000'), synth);
+  assert.ok(synth.includes('CASH 369.000'), synth);
+  const fixedSum = fixThermalFragmentText('TEN SALES 773.000\nGROSS SAEs 767.700\nSelisih Uang ®');
+  assert.ok(fixedSum.includes('ITEM SALES 773.000'), fixedSum);
+  assert.ok(fixedSum.includes('GROSS SALES 767.700'), fixedSum);
+  assert.ok(fixedSum.includes('Selisih Uang 0'), fixedSum);
+
+  // 5. Safe upscale adaptif: strip items lebar -> 1.0x, modifier tinggi -> 1.5x, summary pendek -> 2.0x
+  assert.equal(computeSafeUpscaleFactor(540, 2100, false, true), 1.0);
+  assert.equal(computeSafeUpscaleFactor(544, 1981, false, false), 1.5);
+  assert.equal(computeSafeUpscaleFactor(569, 1091, false, false), 2.0);
+});
+
+test('explicit Ngeju Ayam/Beef bundling enforces deterministic breakdown and paper bag impacts even with garbled/missing modifier', async () => {
+  const {normalizeOfflineReceiptText} = await import('../src/utils/offlineReceiptNormalizer');
+  const {parseReceiptFromText} = await import('../src/constants/receiptParser');
+  const {parseSalesReceiptWithRules, calcPaperBagFromSales} = await import('../src/constants/categories');
+
+  const rawSmall = [
+    'Category:Bundling',
+    'Ngeju Ayam SMALL 23.000 1 23.000',
+    'MODIFIER',
+    '-Cimol Ayam Porsi Kei] 1',
+    '-Cimol Mozza Porsi Kecil 1',
+    'Total 1 23.000',
+  ].join('\n');
+  const normSmall = normalizeOfflineReceiptText(rawSmall);
+  assert.ok(normSmall.includes('Porsi Kecil'), normSmall);
+  const parsedSmall = parseSalesReceiptWithRules(normSmall, parseReceiptFromText);
+  assert.equal(parsedSmall.detectedBreakdown.ayam.kecil, 1);
+  assert.equal(parsedSmall.detectedBreakdown.ayam.besar, 0);
+  assert.equal(parsedSmall.detectedBreakdown.mozza.kecil, 1);
+  assert.equal(parsedSmall.detectedBreakdown.mozza.besar, 0);
+  assert.equal(calcPaperBagFromSales(parsedSmall.detectedBreakdown, parsedSmall.mixSales), 2);
+  const ngejuSmallLine = parsedSmall.itemImpacts.find(item => item.name.includes('Ngeju Ayam SMALL'));
+  assert.ok(ngejuSmallLine, 'Expected Ngeju Ayam SMALL in itemImpacts');
+  assert.equal(ngejuSmallLine.impactsText, '+1 Ayam, +1 Mozza, +2 Bag');
+
+  const rawBigTablet = [
+    'Category:Bundling',
+    'Ngeju Ayam BIG 37.000 1 37.000',
+    'Ngeju Ayam BIG Menu 1 1 3A',
+    '-Cimol Ayam Porsi Besar 1 4F',
+    '-Cimol Mozza Porsi Besar 1 1 Ea',
+    'Total 1 37.000',
+  ].join('\n');
+  const normBig = normalizeOfflineReceiptText(rawBigTablet);
+  assert.ok(!normBig.includes('1 4F'), normBig);
+  assert.ok(!normBig.includes('1 3A'), normBig);
+  const parsedBig = parseSalesReceiptWithRules(normBig, parseReceiptFromText);
+  assert.equal(parsedBig.detectedBreakdown.ayam.besar, 1);
+  assert.equal(parsedBig.detectedBreakdown.mozza.besar, 1);
+  assert.equal(calcPaperBagFromSales(parsedBig.detectedBreakdown, parsedBig.mixSales), 2);
+  const ngejuBigLine = parsedBig.itemImpacts.find(item => item.name.includes('Ngeju Ayam BIG'));
+  assert.ok(ngejuBigLine, 'Expected Ngeju Ayam BIG in itemImpacts');
+  assert.equal(ngejuBigLine.impactsText, '+2 Ayam, +2 Mozza, +2 Bag');
+
+  const rawNoModifier = [
+    'Category:Bundling',
+    'Ngeju Ayam SMALL 23.000 2 46.000',
+    'Ngeju Beef BIG 43.000 1 43.000',
+    'Total 3 89.000',
+  ].join('\n');
+  const parsedNoMod = parseSalesReceiptWithRules(normalizeOfflineReceiptText(rawNoModifier), parseReceiptFromText);
+  assert.equal(parsedNoMod.detectedBreakdown.ayam.kecil, 2);
+  assert.equal(parsedNoMod.detectedBreakdown.beef.besar, 1);
+  assert.equal(parsedNoMod.detectedBreakdown.mozza.kecil, 2);
+  assert.equal(parsedNoMod.detectedBreakdown.mozza.besar, 1);
+  assert.equal(calcPaperBagFromSales(parsedNoMod.detectedBreakdown, parsedNoMod.mixSales), 6);
+});
+
+test('offline recovery handles 26-0288 Mix, 26-0287 Mozza/Tiktok, and 26-0286 @R BCA edge cases', async () => {
+  const {
+    normalizeAnchorCategoryLine,
+    evaluateCategoryBlock,
+    fixThermalFragmentText,
+    synthesizeBalancedSummaryFromPasses,
+  } = await import('../src/utils/offlineReceiptOcr');
+  const {normalizeOfflineReceiptText} = await import('../src/utils/offlineReceiptNormalizer');
+  const {parseReceiptFromText} = await import('../src/constants/receiptParser');
+  const {parseSalesReceiptWithRules} = await import('../src/constants/categories');
+
+  // Category:Cino] ix -> Category:Cimol Mix & garbled MIX MOZZA AYAM + ota\nCT 144.000
+  assert.equal(normalizeAnchorCategoryLine('Category:Cino] ix'), 'Category:Cimol Mix');
+  const mix288Eval = evaluateCategoryBlock(
+    [
+      'Category:Cino] ix',
+      'MIX BOJOT MOZZA 17.000 2 34.000',
+      ', 1 2.',
+      'i 000 3 66.000',
+      'MIX MOZZA BEEF 24.000 1 24.000',
+      'MIX AYAM BEEF 20.000 1 20.000',
+      'ota',
+      'CT 144.000',
+    ].join('\n'),
+    78,
+  );
+  assert.equal(mix288Eval.hasTot, true);
+  assert.equal(mix288Eval.totalQty, 7);
+  assert.equal(mix288Eval.totalAmt, 144000);
+  const mix288Norm = normalizeOfflineReceiptText(fixThermalFragmentText(mix288Eval.cleanedText));
+  const mix288Parsed = parseSalesReceiptWithRules(mix288Norm, parseReceiptFromText);
+  assert.equal(mix288Parsed.mixSales.bojotMozza, 2);
+  assert.equal(mix288Parsed.mixSales.mozzaAyam, 3);
+  assert.equal(mix288Parsed.mixSales.mozzaBeef, 1);
+  assert.equal(mix288Parsed.mixSales.ayamBeef, 1);
+  assert.equal(mix288Parsed.parsedItemsOmset, 144000);
+
+  // Also cover oO 22.000 3 66.000 placeholder disambiguation
+  const ooNorm = normalizeOfflineReceiptText(
+    [
+      'Category:Cimol Mix',
+      'MIX BOJOT MOZZA 17.000 2 34.000',
+      'oO 22.000 3 66.000',
+      'MIX MOZZA BEEF 24.000 1 24.000',
+      'MIX AYAM BEEF 20.000 1 20.000',
+      'Total 7 144.000',
+    ].join('\n'),
+  );
+  const ooParsed = parseSalesReceiptWithRules(ooNorm, parseReceiptFromText);
+  assert.equal(ooParsed.mixSales.mozzaAyam, 3);
+
+  // 26-0287 Cimol Mozza truncated total 154.00, wrapped IZA PORSI KECIL 0, and 313.000 -> 319.000
+  const mozza287Eval = evaluateCategoryBlock(
+    [
+      'Category:Cimol Mozza',
+      'CIMOL MOZZA PORSI BESAR 22.000 7 154.00',
+      'CIMOL MO 11.000 15',
+      'IZA PORSI KECIL 0',
+      'Total 22 313.000',
+    ].join('\n'),
+    76,
+  );
+  assert.equal(mozza287Eval.matched, true);
+  assert.equal(mozza287Eval.totalQty, 22);
+  assert.equal(mozza287Eval.totalAmt, 319000);
+  const mozza287Parsed = parseSalesReceiptWithRules(
+    normalizeOfflineReceiptText(mozza287Eval.cleanedText),
+    parseReceiptFromText,
+  );
+  assert.equal(mozza287Parsed.detectedBreakdown.mozza.besar, 7);
+  assert.equal(mozza287Parsed.detectedBreakdown.mozza.kecil, 15);
+  assert.equal(mozza287Parsed.parsedItemsOmset, 319000);
+
+  // 26-0288 Selisih Lang Co -0 + Total Settlement Cash 389.000 -> 369.000
+  const footer288Norm = normalizeOfflineReceiptText(
+    [
+      'SUMMARY SALES',
+      'ITEM SALES 773.000',
+      'DISCOUNT BILL (5.300)',
+      'GROSS SALES 767.700',
+      'METHOD OF PAYMENT',
+      'CASH 369.000',
+      'QR BCA 314.000',
+      'TIKTOK GO 84.700',
+      'Cash In 0',
+      'Cash Out 0',
+      'Total Settlement Cash 389.000',
+      'Jumlah Uang 369.000',
+      'Selisih Lang Co -0',
+    ].join('\n'),
+  );
+  assert.ok(footer288Norm.includes('Total Settlement Cash 369.000'), footer288Norm);
+  const footer288Parsed = parseSalesReceiptWithRules(footer288Norm, parseReceiptFromText);
+  assert.equal(footer288Parsed.detectedPayments.cashValidationDiff, 0);
+
+  // 26-0286 @R BCA 209.000
+  const qr286Norm = normalizeOfflineReceiptText(
+    [
+      'SUMMARY SALES',
+      'OMSET 435.000',
+      'METHOD OF PAYMENT',
+      'CASH 226.000',
+      '@R BCA 209.000',
+      'Total Settlement Cash 226.000',
+    ].join('\n'),
+  );
+  const qr286Parsed = parseSalesReceiptWithRules(qr286Norm, parseReceiptFromText);
+  assert.equal(qr286Parsed.detectedPayments.qrBca, 209000);
+  assert.equal(qr286Parsed.detectedPayments.cashValidationDiff, 0);
+
+  // 26-0287 TIKTOK GO 85.000 -> 65.000 when OMSET 814.000 = 293.000 + 456.000 + 65.000
+  const sum287Pass = [
+    'SUMMARY SALES',
+    'OMSET 814.000',
+    'METHOD OF PAYMENT',
+    'CASH 293.000',
+    'QR BCA 456.000',
+    'TIKTOK GO 85.000',
+    'Total Settlement Cash 293.000',
+  ].join('\n');
+  const sum287Synth = synthesizeBalancedSummaryFromPasses(sum287Pass, [sum287Pass]);
+  const sum287Parsed = parseSalesReceiptWithRules(normalizeOfflineReceiptText(sum287Synth), parseReceiptFromText);
+  assert.equal(sum287Parsed.detectedPayments.tiktokGo, 65000);
+  assert.equal(sum287Parsed.detectedPayments.cashValidationDiff, 0);
+});
+
+test('offline recovery handles 26-0291 Category .cimui pes, Cimol Ayam kecil 4 = 44.000, and ITN SALES summary balance', async () => {
+  const {normalizeOfflineReceiptText} = await import('../src/utils/offlineReceiptNormalizer');
+  const {parseReceiptFromText} = await import('../src/constants/receiptParser');
+  const {parseSalesReceiptWithRules} = await import('../src/constants/categories');
+
+  const receipt291Text = [
+    'ReportNo : 26-029!',
+    'OP : Jasir14',
+    'Start: 28-12-26',
+    'Sales Receipt: 22',
+    'Category:Bundling',
+    'Ngeju Ayam SMALL 20.000 1 20.000',
+    'Category:Cimol Ayam',
+    'CIMOL AY 17.000 4 44.000',
+    'Category .cimui pes',
+    'CIMOL BEEF PORSI BESAR 22.000 1 22.000',
+    'CIMOL BEEF PORSI KECIL 11.000 1 11.000',
+    'Category:Cimol Bojot',
+    'CIMOL BOJOT PORSI BESAR 12.000 4 48.000',
+    'CIMOL BOJOT PORSI KECIL 6.000 11 66.000',
+    'Category:Cimol Mix',
+    'MIX AYAM BEEF 22.000 1 22.000',
+    'MIX BOJOT AYAM 17.000 2 34.000',
+    'MIX BOJOT MOZZA 17.000 2 34.000',
+    'Category:Cimol Mozza',
+    'CIMOL MOZZA PORSI BESAR 22.000 4 88.0',
+    'CIMOL MOZZA PORSI KECIL 11.000 5 55.000',
+    'SUMMARY SALES',
+    'ITN SALES 444.000',
+    'DISCOUNT BILL (3.900)',
+    'GROSS SALES 440.100',
+    'OMSET 440.100',
+    'METHOD OF PAYMENT',
+    'CASH 143.000',
+    'QR BCA 247.000',
+    'TIKTOK GO 50.100',
+    'TotalSettlement Cash 143.000',
+    'Jumlah Uang 143.000',
+    'Selisih Uang 0',
+  ].join('\n');
+  const norm291 = normalizeOfflineReceiptText(receipt291Text);
+  assert.match(norm291, /ReportNo\s*:\s*26-0291\b/i);
+  assert.match(norm291, /Category:Cimol Beef/i);
+  assert.match(norm291, /11\.000\s+4\s+44\.000/);
+  assert.match(norm291, /MIX BOJOT AYAM\s+17\.000\s+2\s+34\.000/i);
+  assert.match(norm291, /88\.000/);
+  const parsed291 = parseSalesReceiptWithRules(norm291, parseReceiptFromText);
+  const totalSold291 = parsed291.itemImpacts.reduce((acc, it) => acc + it.qty, 0);
+  const ngejuImpact = parsed291.itemImpacts.find((it) => /ngeju\s+ayam\s+small/i.test(it.name));
+  const cimolAyamImpact = parsed291.itemImpacts.find((it) => /cimol\s+ay/i.test(it.name));
+  assert.equal(parsed291.headerMeta.reportNo, '26-0291');
+  assert.equal(totalSold291, 36);
+  assert.equal(parsed291.parsedItemsOmset, 444000);
+  assert.equal(ngejuImpact?.impactsText, '+1 Ayam, +1 Mozza, +2 Bag');
+  assert.equal(cimolAyamImpact?.qty, 4);
+  assert.equal(cimolAyamImpact?.price, 11000);
+  assert.equal(cimolAyamImpact?.lineTotal, 44000);
+  assert.equal(parsed291.detectedBreakdown.ayam.kecil, 5);
+  assert.equal(parsed291.detectedBreakdown.beef.besar, 1);
+  assert.equal(parsed291.detectedBreakdown.beef.kecil, 1);
+  assert.equal(parsed291.detectedBreakdown.bojot.besar, 4);
+  assert.equal(parsed291.detectedBreakdown.bojot.kecil, 11);
+  assert.equal(parsed291.detectedBreakdown.mozza.besar, 4);
+  assert.equal(parsed291.detectedBreakdown.mozza.kecil, 6);
+  assert.equal(parsed291.mixSales.ayamBeef, 1);
+  assert.equal(parsed291.mixSales.bojotAyam, 2);
+  assert.equal(parsed291.mixSales.bojotMozza, 2);
+  assert.equal(parsed291.detectedPayments.cashValidationDiff, 0);
+});
+
+test('PendukungOCRoffline: categoryStopController, mozzaFragmentReconstructor, dan stripTextArtifactCleaner bekerja presisi & hemat call', async () => {
+  const {
+    cleanAssembledStripText,
+    cleanParsedMenuDisplayNoise,
+    decideCategoryEarlyStop,
+    extractRupiahAmountsFromSlice,
+    hasCompleteMixFlavorPairs,
+    reconstructMozzaAndTotalFragments,
+    resolveCategoryCandidateLimit,
+  } = await import('../src/utils/PendukungOCRoffline');
+  const {mergeWrappedOcrMenuLines} = await import('../src/constants/categories');
+
+  // 1) categoryStopController: Pass-1 rupiah cross-confirmation stops single-item faded categories at call #0
+  const pass1AyamAmounts = extractRupiahAmountsFromSlice('Category:Cimol Ayam\n44.000');
+  assert.equal(pass1AyamAmounts.has(44000), true);
+  assert.deepEqual(
+    decideCategoryEarlyStop({
+      evalSnap: {
+        matched: false,
+        hasTot: false,
+        lineCount: 1,
+        sumQty: 4,
+        sumAmt: 44000,
+        hasCleanNames: true,
+        hasCompleteMixPairs: true,
+      },
+      candidateIndex: 0,
+      prevCandidateKey: '',
+      pass1Amounts: pass1AyamAmounts,
+      isMixCategory: false,
+    }),
+    {shouldStop: true, reason: 'pass1_amount_confirmed'},
+  );
+  // Mix with missing Total must NOT stop solely on pass1_amount_confirmed
+  assert.deepEqual(
+    decideCategoryEarlyStop({
+      evalSnap: {
+        matched: false,
+        hasTot: false,
+        lineCount: 1,
+        sumQty: 2,
+        sumAmt: 34000,
+        hasCleanNames: true,
+        hasCompleteMixPairs: true,
+      },
+      candidateIndex: 0,
+      prevCandidateKey: '',
+      pass1Amounts: new Set([34000]),
+      isMixCategory: true,
+    }),
+    {shouldStop: false, reason: 'none'},
+  );
+  assert.equal(
+    resolveCategoryCandidateLimit({isLowRamDevice: true, totalCategoryCount: 6, isMixOrMozza: false}),
+    3,
+  );
+  assert.equal(
+    resolveCategoryCandidateLimit({isLowRamDevice: true, totalCategoryCount: 6, isMixOrMozza: true}),
+    4,
+  );
+
+  // 2) mozzaFragmentReconstructor: Total | oo 9 143.00 & §71A / CIMOL MD
+  const repairedMozza = reconstructMozzaAndTotalFragments(
+    [
+      '© CIMOL MD 22.000 471A PORSI BESAR',
+      'CIMOL MO 11.000 §71A PORSI KECIL',
+      'Total |   oo    9  143.00 |— ttle,',
+    ].join('\n'),
+  );
+  assert.match(repairedMozza, /CIMOL MO 22\.000 4\nZZA PORSI BESAR/);
+  assert.match(repairedMozza, /CIMOL MO 11\.000 5\nZZA PORSI KECIL/);
+  assert.match(repairedMozza, /Total 9 143\.000/);
+
+  assert.equal(
+    hasCompleteMixFlavorPairs(
+      'MIX AYAM 22.000 1 22.000\nBEEF\nMIX BOJOT 17.000 2 34.000\nAYAM',
+      mergeWrappedOcrMenuLines,
+    ),
+    true,
+  );
+
+  // 3) stripTextArtifactCleaner: clean thermal edge noise without touching prices/qty
+  const cleanedBlock = cleanAssembledStripText(
+    [
+      '«#4 CIMOL BE 22.000 1 22.000',
+      '==) EF PORSI BESAR J',
+      'J CIMOL BOJOT PORSI KECIL 6.000 11 66.000 _',
+    ].join('\n'),
+  );
+  assert.equal(cleanedBlock, [
+    'CIMOL BE 22.000 1 22.000',
+    'EF PORSI BESAR',
+    'CIMOL BOJOT PORSI KECIL 6.000 11 66.000',
+  ].join('\n'));
+  assert.equal(cleanParsedMenuDisplayNoise('CIMOL BEEF PORSI BESAR J'), 'CIMOL BEEF PORSI BESAR');
+});
+
+test('Audit fixes: tabletScreenDetector thermal guard, ocrOutputSanitizer retention & cleanup, modifierStripEvaluator, and lone Total recovery', async () => {
+  const {
+    detectTabletSettlementModal,
+    sanitizeOfflineReceiptLines,
+    scoreModifierStripPass,
+  } = await import('../src/utils/PendukungOCRoffline');
+  const {evaluateCategoryBlock, fixThermalFragmentText} = await import('../src/utils/offlineReceiptOcr');
+
+  // 1. Printed paper receipt with Sales Receipt / Total Customer / Jenis Pemesanan + MODIFIER/SUMMARY must NOT be treated as tablet modal
+  const printed291 = [
+    'CIMOL BOJOT AA ALUN ALUN BEKASI',
+    'Shit peport 11',
+    'Sales Receipt : 22',
+    'Total Customer : 22',
+    '---MODIFIER---',
+    'Bumbu Porsi Besar 25',
+    '---SUMMARY SALES---',
+    '---JENIS PEMESANAN---',
+    'Jumlah Uang 143. 000',
+    'Selisih Uang -0',
+  ].join('\n');
+  const fixed291 = fixThermalFragmentText(printed291);
+  assert.ok(fixed291.includes('---Shift Report Settlement---'));
+  assert.ok(fixed291.includes('Jumlah Uang 143.000'));
+  assert.equal(detectTabletSettlementModal(fixed291).isTabletModal, false);
+
+  // 2. ocrOutputSanitizer retains Jumlah/Selisih Uang, normalizes spaced dot/comma & noisy section headers, removes Gy ver™ & duplicate lone Total
+  const dirtyText = [
+    '—- Gy ver™',
+    'Shit peport 11',
+    'CIMOL BOJOT PORSI KECIL 6.000 11 66.000',
+    'CIMOL BOJOT PORSI BESAR 12.000 4 48.000',
+    'Total 15 114,000',
+    'aJENIS PEMESANAN---——----',
+    '{ emememceeeeeeevoIp--———---e',
+    '-— TTmeeeeMETHOD OF PAYMENT ———————=',
+    '=5 otal 440. 100',
+    'Total',
+    'Total Settlement CASH 143. 000',
+    'Jumlah Uang 143. 000',
+    'Selisih Uang -0',
+  ].join('\n');
+  const cleaned = sanitizeOfflineReceiptLines(dirtyText, {isTabletModal: false});
+  assert.ok(!cleaned.includes('Gy ver'));
+  assert.ok(cleaned.includes('---Shift Report Settlement---'));
+  assert.ok(cleaned.includes('Total 15 114.000'));
+  assert.ok(cleaned.includes('---JENIS PEMESANAN---'));
+  assert.ok(cleaned.includes('---VOID---'));
+  assert.ok(cleaned.includes('---METHOD OF PAYMENT---'));
+  assert.ok(cleaned.includes('Total 440.100'));
+  assert.ok(!/^Total$/m.test(cleaned), 'Lone Total before Total Settlement Cash must be removed');
+  assert.ok(cleaned.includes('Total Settlement Cash 143.000'));
+  assert.ok(cleaned.includes('Jumlah Uang 143.000'));
+  assert.ok(cleaned.includes('Selisih Uang 0'));
+
+  // 3. Single-item Bundling lone Total recovery
+  const bundlingEval = evaluateCategoryBlock(
+    [
+      'Category:Bundling',
+      'Ngeju Ayam SMALL 20.000 1 20.000',
+      'Total',
+    ].join('\n'),
+    75,
+  );
+  assert.equal(bundlingEval.hasTot, true);
+  assert.equal(bundlingEval.totalQty, 1);
+  assert.equal(bundlingEval.totalAmt, 20000);
+  assert.ok(bundlingEval.cleanedText.includes('Total 1 20.000'));
+
+  // 4. modifierStripEvaluator distinguishes detailed vs degraded modifier passes
+  const poorMod = scoreModifierStripPass('Bumbu\nAsin Pedas\nBalado', 40);
+  const goodMod = scoreModifierStripPass(
+    [
+      'Bumbu Porsi Besar 25',
+      'Ayam Bawang 2',
+      'Asin Pedas 3',
+      'Jagung Bakar 7',
+      'Balado 2',
+      'Barbeque 11',
+      'Bumbu Porsi Kecil 62',
+      'Ayam Bawang 14',
+      'Asin Pedas 10',
+      'Jagung Bakar 17',
+      'Level Pedas Porsi Besar 14',
+      'Topping Untuk Porsi Kecil 21',
+    ].join('\n'),
+    78,
+  );
+  assert.equal(poorMod.isDetailed, false);
+  assert.equal(goodMod.isDetailed, true);
+  assert.ok(goodMod.score > poorMod.score);
+});
+
+test('Audit fixes 26-0291: modifier normalizer, strip classification, sanitizer banners, Mozza/Bojot totals & header scoring', async () => {
+  const {normalizeModifierLineNoise, sanitizeOfflineReceiptLines} = await import(
+    '../src/utils/PendukungOCRoffline'
+  );
+  const {classifyCanonicalLineRole} = await import('../src/utils/Mapping/stripSectionMapper');
+  const {evaluateCategoryBlock, scoreHeaderOcrPass, neatOfflineSalesOcrText} = await import(
+    '../src/utils/offlineReceiptOcr'
+  );
+
+  // 1. modifierLineNormalizer
+  const modClean = normalizeModifierLineNoise(
+    [
+      '-won F167 1 En',
+      '-Bumpy Porsi Besa',
+      '-Avan Bawang',
+      '-Asin Pedag',
+      '-evel Peas Porsi Kecil 21',
+      '-Bawang Putih Foring',
+      '-1 o-',
+      '-) ow',
+      '-Jor B 1 5',
+      '-I ,',
+      'ge lt Lo',
+    ].join('\n'),
+  );
+  assert.ok(modClean.includes('-Bumbu Porsi Besar'));
+  assert.ok(modClean.includes('-Ayam Bawang'));
+  assert.ok(modClean.includes('-Asin Pedas'));
+  assert.ok(modClean.includes('-Level Pedas Porsi Kecil 21'));
+  assert.ok(modClean.includes('-Bawang Putih Goreng'));
+  assert.ok(!/won F167|Jor B|ge lt Lo|-\) ow|-1 o-|-I ,/i.test(modClean));
+
+  // 2. stripSectionMapper keeps bundling/modifier lines inside modifier section
+  assert.equal(classifyCanonicalLineRole('Ngeju Ayam SMALL Menu 1 1', 'items'), 'modifier');
+  assert.equal(classifyCanonicalLineRole('-Cimol Ayam Porsi Kecil 1', 'items'), 'modifier');
+
+  // 3. ocrOutputSanitizer neat text polish & banner deduplication
+  const sanitized = sanitizeOfflineReceiptLines(
+    [
+      'Jl. Pramuka “ 59, RT ‘',
+      'Jl. Pramuka No.59, RT 006/',
+      '«w=',
+      '---MODIFIER---',
+      '-MODIFIER a.',
+      '-Bumbu Porsi Besar',
+      'Total 9 Wan',
+      'RT ESSN —',
+      '---SUMMARY SALES---',
+      'OUMMARY GALES',
+      'weMETHOD CF PAYMENT-—-',
+      '---JENIS PEMESANAN---',
+      '---SUMMARY SALES---',
+      'Total Un',
+      'OMSET 440.100',
+    ].join('\n'),
+  );
+  assert.ok(sanitized.includes('Jl. Pramuka No.59'));
+  assert.ok(sanitized.includes('Jl. Pramuka No.59, RT 006'));
+  assert.ok(!sanitized.includes('RT 006/'));
+  assert.ok(!sanitized.includes('«w='));
+  assert.ok(!sanitized.includes('-MODIFIER a.'));
+  assert.ok(!sanitized.includes('Wan'));
+  assert.ok(!sanitized.includes('RT ESSN'));
+  assert.ok(sanitized.includes('Total Omset 440.100'));
+  assert.ok(sanitized.includes('---METHOD OF PAYMENT---'));
+  assert.equal((sanitized.match(/---SUMMARY SALES---/g) || []).length, 1);
+
+  // 4. evaluateCategoryBlock: Bojot dropped leading digit + Mozza spaced Total with trailing pipe
+  const bojotEv = evaluateCategoryBlock(
+    [
+      'Category:Cimol Bojot',
+      'CIMOL BO 12.000 4 48.000',
+      'JOT PORSI BESAR',
+      'CIMOL BO 6.000 11 66.000',
+      'JOT PORSI KECIL',
+      'Total 15 14.000 -',
+    ].join('\n'),
+    82,
+  );
+  assert.equal(bojotEv.matched, true);
+  assert.equal(bojotEv.totalAmt, 114000);
+  assert.ok(bojotEv.cleanedText.includes('Total 15 114.000'));
+
+  const mozzaEv = evaluateCategoryBlock(
+    [
+      'Category:Cimol Mozza',
+      'CIMOL MO 22.000 4',
+      'Z1A PORSI BESAR 000',
+      'CIMOL MO 11.000 5',
+      '711A PORSI KECIL 3.000',
+      'Total 9 143 0, |',
+      '———',
+    ].join('\n'),
+    61,
+  );
+  assert.equal(mozzaEv.matched, true);
+  assert.equal(mozzaEv.totalQty, 9);
+  assert.equal(mozzaEv.totalAmt, 143000);
+  assert.ok(mozzaEv.cleanedText.includes('Total 9 143.000'));
+  assert.ok(!/Z1A PORSI BESAR 000|711A PORSI KECIL 3\.000/.test(mozzaEv.cleanedText));
+
+  // 5. scoreHeaderOcrPass prefers 2-digit counts + Settlement + RT 006 even at slightly lower OCR conf
+  const hdrWeak = [
+    'CIMOL BOJOT AA ALUN ALUN',
+    'Jl. Pramuka No.59, R1.000 RW',
+    'Shift Report Settler',
+    'OP : Jasir14',
+    'Sales Receipt : 22',
+    'Total Customer : 2',
+    'ReportNo : 26-0281',
+    'Start : 28-12-26 16:36:03',
+    'End : 28-12-26 22:17:53',
+  ].join('\n');
+  const hdrStrong = [
+    'CIMOL BOJOT AA ALUN ALUN',
+    'Jl. Pramuka No.59, RT 006',
+    'Shift Report settlement',
+    'OP : Jasir14',
+    'Sales Receipt : 22',
+    'Total Customer : 22',
+    'ReportNo : 26-0291',
+    'Start : 28-12-26 16:36:03',
+    'End : 28-12-26 22:17:53',
+  ].join('\n');
+  assert.ok(scoreHeaderOcrPass(hdrStrong, 73) > scoreHeaderOcrPass(hdrWeak, 75));
+
+  // 6. Sales Receipt trailing comma must NOT truncate 22 -> 2
+  const neatHdr = neatOfflineSalesOcrText(
+    [
+      'CIMOL BOJOT AA ALUN ALUN',
+      'Jl. Pramuka No.59, RT 006/',
+      'Shift Report settlement',
+      'OP : Jasir14',
+      'Sales Receipt : 22,',
+      'Total Customer : 22',
+      'ReportNo : 26-0291',
+      'Start : 28-12-26 16:36:03',
+      'End : 28-12-26 22:17:53',
+      'Category:Bundling',
+      'Ngeju Ayam SMALL 20.000 1 20.000',
+      'Total 1 20.000',
+    ].join('\n'),
+  );
+  assert.ok(neatHdr.includes('Sales Receipt : 22'), `Expected Sales Receipt : 22 in:\n${neatHdr}`);
+  assert.ok(neatHdr.includes('Total Customer : 22'));
+  assert.ok(neatHdr.includes('ReportNo : 26-0291'));
+});
+
+test('Audit fixes 26-0287 & TABLET_3: Mozza 154 gq/165. q00, duplicate prefix cleanup, CT AYAM mix wrap, and TABLET_3 single-frame skip', async () => {
+  const {
+    sanitizeOfflineReceiptLines,
+    shouldSkipBinarizationFallback,
+  } = await import('../src/utils/PendukungOCRoffline');
+  const {evaluateCategoryBlock, fixThermalFragmentText} = await import(
+    '../src/utils/offlineReceiptOcr'
+  );
+
+  // 1. Mozza garbled tail amounts ("154 gq", "165. q00") verified strictly by up * q === amtK * 1000
+  const mozza287 = evaluateCategoryBlock(
+    [
+      'Category:Cimol Mozza',
+      'CIMOL MO 22.000 7 154 gq',
+      '171A PORSI BESAR',
+      'CIMOL MO 11.000 15 165. q00',
+      'IZA PORSI KECIL',
+      'Total 22 319.000',
+    ].join('\n'),
+    55,
+  );
+  assert.equal(mozza287.matched, true);
+  assert.equal(mozza287.totalQty, 22);
+  assert.equal(mozza287.totalAmt, 319000);
+  assert.ok(mozza287.cleanedText.includes('22.000 7 154.000'));
+  assert.ok(mozza287.cleanedText.includes('11.000 15 165.000'));
+
+  // 2. CT AYAM / A AYA Mix continuation lines
+  assert.equal(fixThermalFragmentText('MIX BQO 17.000 1 17.000\nCT AYAM |'), 'MIX BOJO 17.000 1 17.000\nT AYAM');
+  assert.equal(fixThermalFragmentText('A AYA |'), 'A AYAM');
+
+  // 3. Sanitizer removes duplicate garbled Bojot & TABLET_3 UI chrome
+  const cleaned = sanitizeOfflineReceiptLines(
+    [
+      'atinjau Settlement NGBE Total 9 84.000',
+      'Category: Cimol Bojot',
+      'CIMOL BOJOT PORSI BESAR 12.000 7 84.000',
+      'CIMOL BO 6.000 15 90.000 [JOT PORSI KECIL',
+      'CIMOL BOJOT PORSI KECIL 6.000 15 90.000',
+      'Total 22 174.000',
+      'Category: Cimol Mozza',
+      '_ CIMOL MOZZA PORSI BESAR 22.000 6 132.000 —=2',
+      'CIMOL MOZZA PORSI KECIL 11.000 4 44.000',
+      'CIMOL MOZZA PORSI BESAR 22.000 6 132.000',
+      '. Total 10 176.000 E= =3 BE',
+      '= =3 BE',
+      '---MODIFIER---',
+      '-eT MODIFIER',
+      '-FE Bumbu 1 = 1',
+      '-Asin Pedas',
+      '-E 3',
+      '-ymlah Uang Tunai TH',
+      '-ang tunai E-E 3',
+      '—1] ) D',
+      'Void Bill 0',
+    ].join('\n'),
+  );
+  assert.ok(cleaned.includes('Total 9 84.000'));
+  assert.ok(!cleaned.includes('atinjau'));
+  assert.ok(!cleaned.includes('[JOT PORSI KECIL'));
+  assert.equal((cleaned.match(/6\.000 15 90\.000/g) || []).length, 1);
+  assert.equal((cleaned.match(/22\.000 6 132\.000/g) || []).length, 1);
+  assert.ok(cleaned.includes('Total 10 176.000'));
+  assert.ok(cleaned.includes('Bumbu 1 1'));
+  assert.ok(!cleaned.includes('-eT MODIFIER'));
+  assert.ok(!cleaned.includes('ymlah Uang'));
+  assert.ok(!cleaned.includes('ang tunai'));
+  assert.ok(!cleaned.includes('= =3 BE'));
+  assert.ok(!cleaned.includes('-E 3'));
+  assert.ok(cleaned.includes('---VOID---'));
+
+  // 4. TABLET_3 single-frame fast path skips slow binarization retries at conf=60 with 6 rupiah amounts
+  const t3Raw = [
+    'atinjau Settlement NG',
+    'BE Total 9 84.000',
+    '= ~~ Category:Cimol Mix : =',
+    'MIX BOJOT BEEF 17.000 1 17.000',
+    'MIX MOZZA AYAM 22.000 2 44.000',
+    'BE Total 3 61.000',
+    'Category:Cimol Mozza',
+    'CIMOL MOZZA PORSI BESAR 22.000 6 132.000',
+    'CIMOL MOZZA PORSI KECIL 11.000 4 44.000',
+    'Total 10 176.000',
+    '= =3 BE',
+    '---MODIFIER---',
+    'Bumbu 1 1',
+    '-Asin Pedas',
+  ].join('\n');
+  assert.equal(shouldSkipBinarizationFallback(t3Raw, 60), true);
+
+  // 5. Same price+qty+subtotal different variants (MIX BOJOT AYAM vs MIX BOJOT MOZZA) must never collide,
+  //    while tablet Bratinjau / Selisih Uang Tunai 3 chrome is stripped and 1ARELLA Kuah Keju merges cleanly.
+  const noCollision = sanitizeOfflineReceiptLines(
+    [
+      '§ Bratinjau Settlement',
+      '— Total 9 84.000',
+      'Category: Cimol Mix',
+      'MIX BOJOT AYAM 17.000 2 34.000',
+      'MIX BOJOT MOZZA 17.000 2 34.000',
+      'Total 4 68.000',
+      '= EE _— ———— —MODIFIER—- =n FE',
+      '= Bumbu 1 1 =',
+      'i -Asin Pedas 1 =',
+      'J Uang Tunai B',
+      '_ Selisih Uang Tunai 3',
+    ].join('\n'),
+  );
+  assert.ok(noCollision.includes('MIX BOJOT AYAM 17.000 2 34.000'));
+  assert.ok(noCollision.includes('MIX BOJOT MOZZA 17.000 2 34.000'));
+  assert.ok(!noCollision.includes('Bratinjau'));
+  assert.ok(!noCollision.includes('Uang Tunai'));
+  assert.ok(noCollision.includes('Total 9 84.000'));
+  assert.ok(noCollision.includes('---MODIFIER---'));
+  assert.ok(noCollision.includes('Bumbu 1 1'));
+  assert.ok(noCollision.includes('-Asin Pedas 1'));
+
+  // 6. Single-quote qty token in Mix block does NOT allow illusory early-match when another item is misread
+  const mixQuote = evaluateCategoryBlock(
+    [
+      'Category:Cimol Mix',
+      "MIX AYAM 22.000 ' 22.000",
+      'BEEF',
+      'MIX BOJOT AYAM 17.000 1 17.000',
+      'MIX BOJOT MOZZA 17.000 2 34.000',
+      'MIX MOZZA AYAM 22.000 2 44.000',
+      'MIX MOZZA BEEF 22.000 4 88.000',
+      'Total 9 183.000',
+    ].join('\n'),
+    65,
+  );
+  assert.equal(mixQuote.matched, false);
+  assert.equal(mixQuote.sumQty, 10);
+  assert.equal(mixQuote.sumAmt, 205000);
+});
+
+test('Audit fixes 8-foto: 26-0288 blank-line Mix & 713/167.7 consensus, TABLET_5 FOR BCA, TABLET_4 modifiers, & 26-0291 [TEM § ALES', async () => {
+  const {
+    mergeSplitPriceAndTotalLines,
+    synthesizeBalancedSummaryFromPasses,
+    evaluateCategoryBlock,
+    neatOfflineSalesOcrText,
+  } = await import('../src/utils/offlineReceiptOcr');
+  const {fixTabletAndModifierTypos} = await import('../src/utils/PendukungOCRoffline');
+
+  // 1. mergeSplitPriceAndTotalLines handles blank lines between split Mix pairs (26-0288)
+  const splitBlankMix = [
+    'Category:Cimol Mix',
+    'MIX AYAM |',
+    '',
+    '22.000 1 22.000',
+    '',
+    'BEEF',
+    '',
+    'MIX BOJO ]',
+    '',
+    '17.000 2 34.000',
+    '',
+    'T MOZZA',
+    'Total 3 56.000',
+  ].join('\n');
+  const mergedMix = mergeSplitPriceAndTotalLines(splitBlankMix);
+  assert.ok(mergedMix.includes('22.000 1 22.000'), mergedMix);
+  assert.ok(mergedMix.includes('17.000 2 34.000'), mergedMix);
+  const evalMix = evaluateCategoryBlock(mergedMix, 70);
+  assert.equal(evalMix.sumAmt, 56000);
+  assert.equal(evalMix.sumQty, 3);
+  assert.equal(evalMix.matched, true);
+
+  // 2. synthesizeBalancedSummaryFromPasses repairs ITEM SALES 713->773 via cross-pass & TAKE AWAY Total 167.7->767.7
+  const best288 = [
+    'SUMMARY SALES',
+    'ITEM SALES 713.000',
+    'DISCOUNT BILL (5.300)',
+    'OMSET 767.700',
+    'CASH 369.000',
+    'QR BCA 314.000',
+    'TIKTOK GO 84.700',
+    'TAKE AWAY 767.700',
+    'Total 167.700',
+    'Total Omset 167.700',
+  ].join('\n');
+  const alt288 = [
+    'SUMMARY SALES',
+    'ITEM SALES 773.000',
+    'DISCOUNT BILL (5.300)',
+    'OMSET 767.700',
+    'CASH 369.000',
+    'QR BCA 314.000',
+    'TIKTOK GO 84.700',
+    'Total Omset 767.700',
+  ].join('\n');
+  const synth288 = synthesizeBalancedSummaryFromPasses(best288, [alt288]);
+  assert.ok(synth288.includes('ITEM SALES 773.000'), synth288);
+  assert.ok(synth288.includes('TAKE AWAY 767.700\nTotal 767.700'), synth288);
+  assert.ok(synth288.includes('Total Omset 767.700'), synth288);
+
+  // 3. TABLET_5 FOR BCA -> QR BCA balances cashValidationDiff === 0 and strips i= TAKE AWAY noise
+  const t5Fixed = fixTabletAndModifierTypos('CASH 134.000\nFOR BCA 209.000\nTIKTOK GO 39.500\nTotal 382.500');
+  assert.ok(t5Fixed.includes('QR BCA 209.000'), t5Fixed);
+  const t5Neat = neatOfflineSalesOcrText([
+    '---Shift Report Settlement---',
+    '---SUMMARY SALES---',
+    'ITEM SALES 383.000',
+    'DISCOUNT BILL (500)',
+    'GROSS SALES 382.500',
+    'OMSET 382.500',
+    '---METHOD OF PAYMENT---',
+    'CASH 134.000',
+    'FOR BCA 209.000',
+    'TIKTOK GO 39.500',
+    'Total 382.500',
+    '---JENIS PEMESANAN---',
+    'i= TAKE AWAY 332.500',
+  ].join('\n'));
+  const t5Parsed = parseReceiptFromText(t5Neat);
+  assert.equal(t5Parsed.detectedPayments.qrBca, 209000);
+  assert.equal(t5Parsed.detectedPayments.cashValidationDiff, 0);
+  assert.ok(t5Neat.includes('TAKE AWAY 332.500'), t5Neat);
+  assert.ok(!t5Neat.includes('i= TAKE AWAY'), t5Neat);
+
+  // 4. TABLET_4 headless modifier screen & 26-0291 [TEM § ALES + deferred JENIS PEMESANAN banner
+  const t4Neat = neatOfflineSalesOcrText([
+    'L -Lv 1 6 E',
+    'BB Topping Untuk Porsi Besar 27',
+    '. -Tidak Pakai 2',
+    'EE -Daun Jeruk 13',
+    'E— -Bawang Putih Goreng 12 =',
+  ].join('\n'));
+  assert.ok(t4Neat.includes('-Lv 1 6\n'), t4Neat);
+  assert.ok(t4Neat.includes('Topping Untuk Porsi Besar 27'), t4Neat);
+  assert.ok(t4Neat.includes('-Tidak Pakai 2'), t4Neat);
+  assert.ok(t4Neat.includes('-Daun Jeruk 13'), t4Neat);
+  assert.ok(t4Neat.includes('-Bawang Putih Goreng 12'), t4Neat);
+  assert.ok(!t4Neat.includes('BB '), t4Neat);
+
+  const r291Neat = neatOfflineSalesOcrText([
+    '---JENIS PEMESANAN---',
+    '---SUMMARY SALES---',
+    'ITEM SALES 444.000',
+    '[TEM § ALES 444.000',
+    'DISCOUNT BILL (3.900)',
+    'OMSET 440.100',
+    '---METHOD OF PAYMENT---',
+    'CASH 143.000',
+    'QR BCA 247.000',
+    'TIKTOK GO 50.100',
+    'Total 440.100',
+    'TAKE AWAY 440.100',
+    'Total 440.100',
+  ].join('\n'));
+  assert.equal((r291Neat.match(/ITEM SALES 444\.000/g) || []).length, 1);
+  assert.ok(!r291Neat.includes('[TEM'));
+  assert.ok(r291Neat.includes('---JENIS PEMESANAN---\nTAKE AWAY 440.100'), r291Neat);
+});
+
+
+
+
+
+
 

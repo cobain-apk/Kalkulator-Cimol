@@ -53,6 +53,27 @@ export function classifyStripSection(
   return 'items';
 }
 
+const TABLET_MODAL_FAST_RX =
+  /\b(?:pratinjau\s*sett[il1!]{1,2}ement|konf[il1]rmasi\s*sett[il1!]{1,2}ement|tutup\s*shift)\b/i;
+
+/**
+ * Menentukan apakah retry multi-pass khusus strip SUMMARY SALES (hingga 4-5 pass) layak dijalankan.
+ * Untuk foto tunggal (`totalComponents === 1`) yang memuat dokumen utuh (item + ringkasan sekaligus)
+ * atau modal tablet POS, loop retry penuh justru memicu timeout tanpa memperbaiki angka item.
+ */
+export function shouldRunFullSummaryRetryLoop(
+  rawText: string,
+  totalComponents: number,
+): boolean {
+  if (totalComponents >= 2) return true;
+  const text = rawText ?? '';
+  if (TABLET_MODAL_FAST_RX.test(text)) return false;
+  const hasItems = ITEMS_STRIP_RX.test(text);
+  const hasSummary = SUMMARY_STRIP_RX.test(text);
+  if (hasItems && hasSummary) return false;
+  return true;
+}
+
 /**
  * Mengembalikan label bahasa Indonesia yang ringkas dan ramah UI untuk peran potongan struk.
  */
@@ -79,6 +100,9 @@ const ITEMS_HEADER_OR_MENU_RX =
 const HAS_MENU_PRICE_PATTERN =
   /\b\d{1,3}(?:\.\d{3})+\s+\d{1,3}\s+\d{1,3}(?:\.\d{3})+\b/;
 
+const MODIFIER_MENU_ENTRY_RX =
+  /(?:\bmenu\s*[12]\b|^[-—*•]\s*cimol\b.*\bporsi\s+(?:besar|kecil)\b)/i;
+
 const WRAPPED_ITEM_TAIL_RX =
   /^(?:t\s+(?:ayam|beef|m[o0]zz?a?|mot+a)|a\s+(?:ayam|beef)|am|ef|eef|jot|ot|t|zz?a|za|a|ayam|beef|m[o0]zz?a?(?:rel+a)?|bojot|porsi\b|besar\b|kecil\b|kuah\b|keju\b|frozen\b|small\b|large\b)/i;
 
@@ -95,6 +119,9 @@ export function classifyCanonicalLineRole(
 
   if (SUMMARY_LINE_RX.test(trimmed)) {
     return 'summary';
+  }
+  if (!HAS_MENU_PRICE_PATTERN.test(trimmed) && !/\d{1,3}[.,]\d{3}/.test(trimmed) && MODIFIER_MENU_ENTRY_RX.test(trimmed)) {
+    return 'modifier';
   }
   if (ITEMS_HEADER_OR_MENU_RX.test(trimmed) || HAS_MENU_PRICE_PATTERN.test(trimmed)) {
     return 'items';
