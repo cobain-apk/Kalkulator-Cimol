@@ -235,8 +235,8 @@ test('26-0284 multi-foto: dedup, bersih noise UI, kolom terpisah, typo MO77A/spa
   assert.deepEqual(sumCat('mix'), {qty: 7, amt: 139000});
   assert.deepEqual(sumCat('mozza'), {qty: 13, amt: 231000});
 
-  // Kemasan & pembayaran (Besar=1, Kecil=1, Mix=1; Ngeju Ayam SMALL=+2 Bag, Double Ngeju default=+1 Bag)
-  assert.equal(calcPaperBagFromSales(parsed.detectedBreakdown, parsed.mixSales), 36);
+  // Kemasan & pembayaran (Besar=1, Kecil=1, Mix=1; Ngeju Ayam SMALL=+2 Bag, Double Ngeju default 1B+1K=+2 Bag)
+  assert.equal(calcPaperBagFromSales(parsed.detectedBreakdown, parsed.mixSales), 37);
   assert.equal(parsed.detectedBreakdown.kuah, 3);
   assert.equal(parsed.detectedPayments.itemSalesAmount, 600000);
   assert.equal(parsed.detectedPayments.printedDiscount, 12000);
@@ -702,5 +702,127 @@ Total 382.500`;
   assert.equal(parsed.detectedPayments.tiktokGo, 39500);
   assert.equal(parsed.detectedPayments.cashValidationDiff, 0);
 });
+
+test('26-0292: Double Ngeju default 1 Besar + 1 Kecil Mozzarella & Kuah impactsText menyertakan varian cimol (Mozza/Beef/Ayam)', () => {
+  const full260292 = [
+    'CIMOL BOJOT AA ALUN ALUN BEKASI',
+    'Jl. Pramuka No.59, RT.006/RW.00',
+    '---Shift Report Settlement---',
+    'OP : Jasir14',
+    'Sales Receipt : 38',
+    'Total Customer : 38',
+    'ReportNo : 26-0292',
+    'First Login : -',
+    'Start : 29-12-26 17:24:04',
+    'End : 29-12-26 22:38:43',
+    'Category:Bundling',
+    'Double N 30.000 1 30.000',
+    'geju',
+    'Ngeju Ayam SMALL 20.000 2 40.000',
+    'Ngeju Beef SMALL 20.000 2 40.000',
+    'Total 5 110.000',
+    'Category:Cimol Ayam',
+    'BESAR 22.000 2 44.000',
+    'KECIL 11.000 6 66.000',
+    'Total 8 110.000',
+    'Category:Cimol Beef',
+    'KECIL 11.000 3 33.000',
+    'Total 3 33.000',
+    'Category:Cimol Bojot',
+    'BESAR 12.000 1 12.000',
+    'KECIL 6.000 12 72.000',
+    'Total 13 84.000',
+    'Category:Cimol Kuah',
+    'Cimol Be 15.000 3 45.000',
+    'ef Kuah Keju',
+    'CIMOL MO 15.000 3 45.000',
+    'ZARELLA KUAH KEJ',
+    'Total 6 90.000',
+    'Category:Cimol Mix',
+    'MIX BOJOT AYAM 17.000 1 17.000',
+    'MIX BOJOT MOZZA 17.000 5 85.000',
+    'MIX MOZZA BEEF 22.000 1 22.000',
+    'Total 7 124.000',
+    'Category:Cimol Mozza',
+    'BESAR 22.000 5 110.000',
+    'KECIL 11.000 14 154.000',
+    'Total 19 264.000',
+    '---SUMMARY SALES---',
+    'ITEM SALES 815.000',
+    'DISCOUNT BILL (8.000)',
+    'GROSS SALES 807.000',
+    'OMSET 807.000',
+    '---METHOD OF PAYMENT---',
+    'CASH 304.000',
+    'QR BCA 379.000',
+    'TIKTOK GO 124.000',
+    'Total 807.000',
+    'Total Qty Item Penjualan 61',
+    'Total Settlement Cash 304.000',
+    'Jumlah Uang 304.000',
+    'Selisih Uang -0',
+  ].join('\n');
+
+  // Tanpa blok MODIFIER, Double Ngeju tetap terhitung 1 Besar + 1 Kecil Mozzarella (+3 Mozza, +2 Bag)
+  const neat = neatSalesOcrText(full260292);
+  const parsed = parseSalesReceiptWithRules(neat, parseReceiptFromText);
+
+  assert.equal(parsed.headerMeta?.reportNo, '26-0292');
+  assert.equal(parsed.totalItemSoldReceipt, 61);
+  assert.equal(parsed.parsedItemsOmset, 815000);
+  assert.equal(parsed.detectedPayments.totalOmset, 807000);
+  assert.equal(parsed.detectedPayments.cashValidationDiff, 0);
+
+  // Double Ngeju (1B+1K Mozza) + Ngeju Ayam SMALL x2 (2K Ayam + 2K Mozza) + Ngeju Beef SMALL x2 (2K Beef + 2K Mozza)
+  assert.deepEqual(parsed.detectedBreakdown.bundlingBreakdown, {
+    mozza: {besar: 1, kecil: 5},
+    ayam: {besar: 0, kecil: 2},
+    beef: {besar: 0, kecil: 2},
+  });
+  assert.deepEqual(parsed.kuahVariants, {bojot: 0, mozza: 3, ayam: 0, beef: 3});
+  assert.equal(calcPaperBagFromSales(parsed.detectedBreakdown, parsed.mixSales), 60);
+  assert.equal(parsed.detectedBreakdown.kuah, 6);
+
+  const doubleNgejuImpact = parsed.itemImpacts.find((it) => /double\s*ngeju/i.test(it.name));
+  assert.equal(doubleNgejuImpact?.impactsText, '+3 Mozza, +2 Bag');
+
+  const beefKuahImpact = parsed.itemImpacts.find((it) => /beef.*kuah/i.test(it.name));
+  assert.equal(beefKuahImpact?.impactsText, '+3 Beef, +3 Kuah (Bowl)');
+
+  const mozzaKuahImpact = parsed.itemImpacts.find((it) => /mozz?a.*kuah/i.test(it.name));
+  assert.equal(mozzaKuahImpact?.impactsText, '+3 Mozza, +3 Kuah (Bowl)');
+
+  // Dengan tambahan blok MODIFIER lengkap 26-0292
+  const withMod260292 = full260292.replace(
+    '---SUMMARY SALES---',
+    [
+      '---MODIFIER---',
+      'Double Ngeju Menu 1 1',
+      '-Cimol Mozzarella Porsi Besar 1',
+      'Double Ngeju Menu 2 1',
+      '-Cimol Mozzarella Porsi Kecil 1',
+      'Ngeju Ayam SMALL Menu 1 2',
+      '-Cimol Ayam Porsi Kecil 2',
+      'Menu 2 2',
+      '-Cimol Mozzarella Porsi Kecil 2',
+      'Ngeju Beef SMALL Menu 1 2',
+      '-Cimol Beef Porsi Kecil 2',
+      'Menu 2 2',
+      '-Cimol Mozzarella Porsi Kecil 2',
+      '---SUMMARY SALES---',
+    ].join('\n'),
+  );
+  const parsedWithMod = parseSalesReceiptWithRules(
+    neatSalesOcrText(withMod260292),
+    parseReceiptFromText,
+  );
+  assert.deepEqual(parsedWithMod.detectedBreakdown.bundlingBreakdown, {
+    mozza: {besar: 1, kecil: 5},
+    ayam: {besar: 0, kecil: 2},
+    beef: {besar: 0, kecil: 2},
+  });
+  assert.equal(calcPaperBagFromSales(parsedWithMod.detectedBreakdown, parsedWithMod.mixSales), 60);
+});
+
 
 

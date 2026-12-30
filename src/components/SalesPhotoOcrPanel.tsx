@@ -3896,6 +3896,32 @@ export function SalesPhotoOcrPanel({
                                           const qty = issue.suggestedQty!;
                                           const unitPrice = issue.suggestedPrice ?? 15000;
                                           onQuickAddKuah(variant, qty, unitPrice);
+                                          const kuahFullLabelMap: Record<KuahVariantKey, string> = {
+                                            ayam: 'Cimol Ayam Kuah Keju',
+                                            beef: 'Cimol Beef Kuah Keju',
+                                            mozza: 'Cimol Mozzarella Kuah Keju',
+                                            bojot: 'Cimol Bojot Kuah Keju',
+                                          };
+                                          const kuahShortMap: Record<KuahVariantKey, string> = {
+                                            ayam: 'Ayam',
+                                            beef: 'Beef',
+                                            mozza: 'Mozza',
+                                            bojot: 'Bojot',
+                                          };
+                                          setSyncedImpacts((prev) =>
+                                            prev.length > 0
+                                              ? [
+                                                  ...prev,
+                                                  {
+                                                    name: kuahFullLabelMap[variant],
+                                                    qty,
+                                                    price: unitPrice,
+                                                    lineTotal: qty * unitPrice,
+                                                    impactsText: `+${qty} ${kuahShortMap[variant]}, +${qty} Kuah (Bowl)`,
+                                                  },
+                                                ]
+                                              : prev,
+                                          );
                                           setSyncedKuahVariants((prev) => ({
                                             ...prev,
                                             [variant]: (prev[variant] ?? 0) + qty,

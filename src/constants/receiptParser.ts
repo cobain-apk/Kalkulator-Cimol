@@ -14,6 +14,7 @@ import {
   finalizeDetectedPayments,
   hasAnyDetectedPayment,
   normalizeOcrTextSpaces,
+  resolveKuahVariantFromName,
   segmentReceiptText,
   sumKuahVariants,
 } from './categories';
@@ -1922,6 +1923,7 @@ function buildImpactText(
   name: string,
   mixVariant?: MixVariantKey,
   modifierSourceText?: string,
+  kuahVariant?: KuahVariantKey,
 ): string {
   if (qty <= 0) return '';
   if (category === 'bojot' || category === 'mozza' || category === 'ayam' || category === 'beef') {
@@ -1929,7 +1931,8 @@ function buildImpactText(
     return `+${qty * mult} ${DRY_NAME_MAP[category]}, +${qty} Bag`;
   }
   if (category === 'kuah') {
-    return `+${qty} Kuah (Bowl)`;
+    const kv = kuahVariant ?? resolveKuahVariantFromName(name, true) ?? 'bojot';
+    return `+${qty} ${DRY_NAME_MAP[kv]}, +${qty} Kuah (Bowl)`;
   }
   if (category === 'mix') {
     const mv = mixVariant ?? classifyMixVariantFromName(name);
@@ -1956,6 +1959,9 @@ function buildImpactText(
       const dynamicText = extractDynamicBundlingImpactText(modifierSourceText, qty, name);
       if (dynamicText) return dynamicText;
     }
+    if (/\bdouble\s*ngeju\b/i.test(name)) {
+      return `+${qty * 3} Mozza, +${qty * 2} Bag`;
+    }
     return `+${qty * 2} Mozza, +${qty} Bag`;
   }
   if (category === 'frozen') {
@@ -1975,7 +1981,15 @@ export function buildItemImpactsFromSubItems(subItems: ReceiptSubItem[]): Parsed
       qty: s.qty,
       price: s.price,
       lineTotal: s.lineTotal ?? (s.price && s.price > 0 ? s.price * s.qty : undefined),
-      impactsText: buildImpactText(s.category, s.size ?? 'normal', s.qty, s.name),
+      impactsText: buildImpactText(
+        s.category,
+        s.size ?? 'normal',
+        s.qty,
+        s.name,
+        undefined,
+        undefined,
+        s.category === 'kuah' ? (resolveKuahVariantFromName(s.name, true) ?? undefined) : undefined,
+      ),
     }));
 }
 
@@ -3484,6 +3498,7 @@ export function parseReceiptFromText(text: string): ParsedReceiptTextResult {
         displayName,
         info.mixVariant,
         modifierSource,
+        info.kuahVariant,
       ),
     });
 
@@ -3533,6 +3548,11 @@ export function parseReceiptFromText(text: string): ParsedReceiptTextResult {
                 ? [
                     {category: 'ayam', size: fallbackBundlingSize, qty},
                     {category: 'mozza', size: fallbackBundlingSize, qty},
+                  ]
+              : /\bdouble\s*ngeju\b/i.test(displayName)
+                ? [
+                    {category: 'mozza', size: 'besar', qty},
+                    {category: 'mozza', size: 'kecil', qty},
                   ]
                 : [
                     {category: 'mozza', size: 'besar', qty},

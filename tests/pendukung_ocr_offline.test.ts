@@ -666,4 +666,38 @@ test('PendukungOCRoffline/fixBumbuAndToppingTypos: bersihkan typo seluruh bumbu 
   }
 });
 
+test('Double Ngeju (1 Besar + 1 Kecil Mozzarella) & label varian Kuah di Item yang Ditambahkan ke Penjualan', async () => {
+  const {parseReceiptFromText} = await import('../src/utils/receiptParser');
+  const {parseSalesReceiptWithRules, sanitizeParsedReceiptResult} = await import(
+    '../src/constants/categories'
+  );
+  const cases: Array<[string, string]> = [
+    ['Category:Bundling\nDouble Ngeju 30.000 1 30.000', '+3 Mozza, +2 Bag'],
+    ['Category:Bundling\nDouble N 30.000 1 30.000\ngeju', '+3 Mozza, +2 Bag'],
+    ['Category:Cimol Kuah\nCimol Mozzarella Kuah Keju 15.000 3 45.000', '+3 Mozza, +3 Kuah (Bowl)'],
+    ['Category:Cimol Kuah\nCimol Beef Kuah Keju 15.000 3 45.000', '+3 Beef, +3 Kuah (Bowl)'],
+    ['Category:Cimol Kuah\nCimol Ayam Kuah Keju 15.000 2 30.000', '+2 Ayam, +2 Kuah (Bowl)'],
+    ['Category:Cimol Kuah\nCimol Bojot Kuah Keju 15.000 1 15.000', '+1 Bojot, +1 Kuah (Bowl)'],
+  ];
+
+  for (const [snippet, expectedImpact] of cases) {
+    const parsed = parseSalesReceiptWithRules(snippet, parseReceiptFromText);
+    assert.equal(parsed.itemImpacts.length, 1, snippet);
+    assert.equal(parsed.itemImpacts[0].impactsText, expectedImpact, snippet);
+  }
+
+  // Upgrade impactsText lama "+3 Kuah (Bowl)" bila masuk melalui sanitizeParsedReceiptResult
+  const legacyKuahParsed = parseSalesReceiptWithRules(
+    'Category:Cimol Kuah\nCimol Beef Kuah Keju 15.000 3 45.000',
+    parseReceiptFromText,
+  );
+  legacyKuahParsed.itemImpacts[0].impactsText = '+3 Kuah (Bowl)';
+  const upgraded = sanitizeParsedReceiptResult(
+    legacyKuahParsed,
+    'Category:Cimol Kuah\nCimol Beef Kuah Keju 15.000 3 45.000',
+  );
+  assert.equal(upgraded.itemImpacts[0].impactsText, '+3 Beef, +3 Kuah (Bowl)');
+});
+
+
 

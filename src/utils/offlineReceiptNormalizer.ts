@@ -2186,7 +2186,11 @@ function reconcileMenuCategoryBlockTotals(
                 else if (unitPrice === 20000) inferredName = 'Ngeju Ayam SMALL';
                 else if (unitPrice === 22000) inferredName = 'Ngeju Beef SMALL';
                 else if (unitPrice === 25000) inferredName = 'Double Ngeju';
-                else if (unitPrice === 30000) inferredName = 'Double Creamy';
+                else if (unitPrice === 30000) {
+                  inferredName = existingNames.some((n) => n.includes('NGEJU') && !n.includes('AYAM') && !n.includes('BEEF'))
+                    ? 'Double Creamy'
+                    : 'Double Ngeju';
+                }
                 else if (unitPrice === 38000) inferredName = 'Ngeju Ayam BIG';
                 else if (unitPrice === 40000) inferredName = 'Ngeju Beef BIG';
               } else if (currentCatHeader.includes('Bojot')) {

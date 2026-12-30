@@ -2632,11 +2632,19 @@ export function evaluateCategoryBlock(
           consumedNextIdx = targetIdx + 1;
         }
       } else if (activeCat.includes('bundl')) {
+        const targetRaw = targetIdx !== undefined ? lines[targetIdx] : '';
+        const nextRaw =
+          targetIdx !== undefined && targetIdx + 1 < lines.length && !parsedIndices.has(targetIdx + 1)
+            ? lines[targetIdx + 1]
+            : '';
+        const bundHint = `${targetRaw} ${isPureWrapContLine(nextRaw) ? nextRaw : ''}`.toLowerCase();
         if (unitPrice === 35000) inferredName = 'Exclusive Tiktok 3in1 Pack';
         else if (unitPrice === 20000) inferredName = 'Ngeju Ayam SMALL';
         else if (unitPrice === 22000) inferredName = 'Ngeju Beef SMALL';
         else if (unitPrice === 25000) inferredName = 'Double Ngeju';
-        else if (unitPrice === 30000) inferredName = 'Double Creamy';
+        else if (unitPrice === 30000) {
+          inferredName = /creamy/i.test(bundHint) ? 'Double Creamy' : 'Double Ngeju';
+        }
         else if (unitPrice === 38000) inferredName = 'Ngeju Ayam BIG';
         else if (unitPrice === 40000) inferredName = 'Ngeju Beef BIG';
       } else if (activeCat.includes('bojot')) {
