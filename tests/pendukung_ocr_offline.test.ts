@@ -706,5 +706,28 @@ test('Double Ngeju & Double Creamy (1 Besar + 1 Kecil Mozzarella) & label varian
   assert.equal(upgraded.itemImpacts[0].impactsText, '+3 Beef, +3 Kuah (Bowl)');
 });
 
+test('Offline modifier normalizer & sanitizer menangani typo Double Ngeju, Double Creamy, Menu 1/2, dan Porsi Besa', async () => {
+  const {scoreModifierStripPass} = await import('../src/utils/PendukungOCRoffline/modifierStripEvaluator');
+  const rawMod = [
+    '---MODIFIER---',
+    'Doble Noeju meru 1 1',
+    '-Cimol Mozzarella Porsi Besa 1',
+    'Double Creamy memu 2 1',
+    '-Cimol Mozzarella Porsi Kecil 1',
+    'Naeiu Ayam SMALL meru 1 2',
+    '-Cimol Ayam Porsi Kecil 2',
+  ].join('\n');
+
+  const sanitized = sanitizeOfflineReceiptLines(rawMod, {isTabletModal: true});
+  assert.ok(sanitized.includes('Double Ngeju Menu 1 1'), sanitized);
+  assert.ok(sanitized.includes('-Cimol Mozzarella Porsi Besar 1'), sanitized);
+  assert.ok(sanitized.includes('Double Creamy Menu 2 1'), sanitized);
+  assert.ok(sanitized.includes('Ngeju Ayam SMALL Menu 1 2'), sanitized);
+
+  const scored = scoreModifierStripPass(sanitized, 88);
+  assert.ok(scored.headerCount >= 3, `headerCount expected >=3, got ${scored.headerCount}`);
+});
+
+
 
 

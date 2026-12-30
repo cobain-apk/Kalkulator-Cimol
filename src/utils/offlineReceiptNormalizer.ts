@@ -2364,15 +2364,21 @@ function tryNormalizeSharedModifierLine(rawLine: string): string | null {
   if (/^(?:toping|topping)$/i.test(line)) return 'Topping Untuk Porsi Besar';
 
   if (
-    /\b(?:d[o0]u?ble\s*(?:ngeju|creamy)|(?:nae[;,]?|ngeju)\s*(?:ayam|beef|menu|small|big))\b/i.test(line) ||
-    (!/^[-•*+]/.test(line) && /\bmenu\s*\d+\b/i.test(line))
+    /\b(?:d[o0]u?b[l1]e\s*(?:n[aeg]e[;,]?j?u|noeju|noedu|naeiu|heju|cre[a4]m[yv])|(?:nae[;,]?|noeju|naeiu|ngeju)\s*(?:ayam|beef|menu|meru|memu|henu|menn|small|big))\b/i.test(
+      line,
+    ) ||
+    (!/^[-•*+]/.test(line) && /\b(?:m[e3]n[uv]|meru|memu|henu|menn)\s*\d+\b/i.test(line))
   ) {
     return line
       .replace(/^[-•*+|{\[(\])"“”'~_§\s]+/, '')
       .replace(/\s+(?:[0-9][A-Fa-f]|[A-Z]a)\s*$/, '')
-      .replace(/\bnae[;,]?\s+(ayam|beef|small|big|menu)\b/gi, 'Ngeju $1')
+      .replace(/\bd[o0]u?b[l1]e\s+(?:n[aeg]e[;,]?ju|noeju|noedu|naeiu|heju)\b/gi, 'Double Ngeju')
+      .replace(/\bd[o0]u?b[l1]e\s+cre[a4]m[yv]\b/gi, 'Double Creamy')
+      .replace(/\b(?:nae[;,]?j?u?|noeju|naeiu)\s+(ayam|beef|small|big|menu|meru|memu|henu|menn)\b/gi, 'Ngeju $1')
+      .replace(/\b(?:m[e3]n[uv]|meru|memu|henu|menn)\s*([12])\b/gi, 'Menu $1')
       .replace(/\b(?:c[i1]mo\]|cimo\))\s+(ayam|beef|bojot|moz+a|mozz?arella)\b/gi, 'Cimol $1')
       .replace(/\bpors[il]\s+(?:kec[i1l]?[\])!1]|kei[\])!1l]?|kectl|yec[i1l]l?|aectl)/gi, 'Porsi Kecil')
+      .replace(/\bbes[a@](?=\s+\d|\s*$)/gi, 'Besar')
       .replace(/\s+/g, ' ')
       .trim();
   }

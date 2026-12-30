@@ -34,7 +34,7 @@ export function normalizeModifierLineNoise(text: string): string {
     if (PURE_MODIFIER_NOISE_LINES.some((re) => re.test(ln))) continue;
 
     ln = ln
-      .replace(/^(?:[A-Za-z]{1,2}[—\-_=.]*\s+|[.\-_—]+\s+)(?=-?(?:Lv|Ngeju|Cimol|Topping|Bumbu|Level|Tidak|Daun|Bawang|Asin|Ayam|Balado|Barbeque|Jagung|Extra)\b)/i, '')
+      .replace(/^(?:[A-Za-z]{1,2}[—\-_=.]*\s+|[.\-_—]+\s+)(?=-?(?:Lv|Double|Ngeju|Menu|Cimol|Topping|Bumbu|Level|Tidak|Daun|Bawang|Asin|Ayam|Balado|Barbeque|Jagung|Extra)\b)/i, '')
       .replace(/^[.\-_—\s]+(?=_)/, '')
       .replace(/^_((?:Cimol|Tidak|Daun|Bawang|Asin|Balado|Barbeque|Jagung|Lv)\b)/i, '-$1')
       .replace(/\s*\|\s*MODIFIER\b.*$/i, '')
@@ -51,8 +51,15 @@ export function normalizeModifierLineNoise(text: string): string {
       .replace(/\b(?:wall|shall)\s+menu\b/gi, 'SMALL Menu')
       .replace(/\btoping\b/gi, 'Topping')
       .replace(/\bpors;\s*/gi, 'Porsi ')
-      .replace(/\bbesa$/i, 'Besar')
+      .replace(/\bbes[a@](?=\s+\d|\s*$)/gi, 'Besar')
       .replace(/\bnaeiu\s+ayam\s+small\b/gi, 'Ngeju Ayam SMALL')
+      .replace(/\bd[o0]u?b[l1]e\s+(?:n[aeg]e[;,]?ju|noeju|noedu|naeiu|heju)\b/gi, 'Double Ngeju')
+      .replace(/\bd[o0]u?b[l1]e\s+cre[a4]m[yv]\b/gi, 'Double Creamy')
+      .replace(/\b(?:naeiu|nae[;,]?ju|noeju)\s+(ayam|beef)\s+(small|big|large)\b/gi, 'Ngeju $1 $2')
+      .replace(
+        /\b(Double\s+(?:Ngeju|Creamy)|Ngeju\s+(?:Ayam|Beef)\s+(?:SMALL|BIG|LARGE))\s+(?:meru|menv|memu|henu|menn|m[e3]nu)\s*([12])\b/gi,
+        '$1 Menu $2',
+      )
       .replace(/\s+(?:[‘’'`"]+|[-=—]+\s*[A-Za-z]?|\d\s+[A-Za-z]|[A-Za-z]|=)\s*$/g, (m) => {
         return /\s+\d\s+[A-Za-z]\s*$/.test(m) ? m.replace(/\s+[A-Za-z]\s*$/, '') : '';
       })

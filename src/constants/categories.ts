@@ -3690,6 +3690,28 @@ function buildFallbackImpactForSubItem(item: ReceiptSubItem): string {
   return `+${q}`;
 }
 
+function isInvalidBundlingImpactText(
+  sub: ReceiptSubItem,
+  impactsText: string | undefined,
+): boolean {
+  if (sub.category !== 'bundling') return false;
+  const trimmed = impactsText?.trim() ?? '';
+  if (!trimmed) return true;
+  if (/\b(?:double|doble)\s*(?:ngeju|creamy)\b/i.test(sub.name)) {
+    if (/\b(?:ayam|beef|bojot|kuah)\b/i.test(trimmed)) return true;
+    const mozzaM = /\+(\d+)\s*Mozza\b/i.exec(trimmed);
+    const bagM = /\+(\d+)\s*Bag\b/i.exec(trimmed);
+    if (!mozzaM || !bagM) return true;
+    const mozzaUnits = parseInt(mozzaM[1], 10) || 0;
+    const bagQty = parseInt(bagM[1], 10) || 0;
+    const expectedBags = sub.qty * 2;
+    if (bagQty !== expectedBags || mozzaUnits < expectedBags || mozzaUnits > expectedBags * 2) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function sanitizeParsedReceiptResult<T extends SanitizableParsedReceipt>(
   parsed: T,
   rawText?: string,
@@ -4129,7 +4151,7 @@ export function sanitizeParsedReceiptResult<T extends SanitizableParsedReceipt>(
     const sub = parsed.subItems[idx];
     if (
       sub &&
-      ((sub.category === 'bundling' && !imp.impactsText?.trim()) ||
+      (isInvalidBundlingImpactText(sub, imp.impactsText) ||
         (sub.category === 'kuah' &&
           (!imp.impactsText?.trim() ||
             /^\s*\+\d+\s*Kuah\s*\(Bowl\)\s*$/i.test(imp.impactsText))))
@@ -4162,7 +4184,7 @@ export function sanitizeParsedReceiptResult<T extends SanitizableParsedReceipt>(
             impactsText: buildFallbackImpactForSubItem(sub),
           };
       if (
-        (sub.category === 'bundling' && !imp.impactsText?.trim()) ||
+        isInvalidBundlingImpactText(sub, imp.impactsText) ||
         (sub.category === 'kuah' &&
           (!imp.impactsText?.trim() ||
             /^\s*\+\d+\s*Kuah\s*\(Bowl\)\s*$/i.test(imp.impactsText)))
@@ -4568,7 +4590,9 @@ function applyExtractedDretailFixes<T extends SanitizableParsedReceipt>(
         price: sub.price,
         lineTotal: sub.lineTotal,
         impactsText:
-          sub.category === 'bundling' && prev?.impactsText
+          sub.category === 'bundling' &&
+          prev?.impactsText &&
+          !isInvalidBundlingImpactText(sub, prev.impactsText)
             ? prev.impactsText
             : buildFallbackImpactForSubItem(sub),
       };
@@ -4596,7 +4620,7 @@ export function rebuildParsedReceiptAggregates<T extends SanitizableParsedReceip
     const existing = parsed.itemImpacts?.[i];
     if (existing && existing.name === sub.name && existing.qty === sub.qty) {
       if (
-        (sub.category === 'bundling' && !existing.impactsText?.trim()) ||
+        isInvalidBundlingImpactText(sub, existing.impactsText) ||
         (sub.category === 'kuah' &&
           (!existing.impactsText?.trim() ||
             /^\s*\+\d+\s*Kuah\s*\(Bowl\)\s*$/i.test(existing.impactsText)))

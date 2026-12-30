@@ -9,6 +9,7 @@ import {
   detectTruncatedOrMissingOcrItems,
   parseSalesReceiptWithRules,
   preprocessDretailByReportNo,
+  sanitizeParsedReceiptResult,
 } from '../src/constants/categories';
 import {parseReceiptFromText} from '../src/utils/receiptParser';
 import {neatSalesOcrText} from '../src/utils/salesOcrCanvas';
@@ -822,7 +823,51 @@ test('26-0292: Double Ngeju default 1 Besar + 1 Kecil Mozzarella & Kuah impactsT
     beef: {besar: 0, kecil: 2},
   });
   assert.equal(calcPaperBagFromSales(parsedWithMod.detectedBreakdown, parsedWithMod.mixSales), 60);
+
+  // Kasus screenshot bug: Double Ngeju Menu 1 terpotong & Ngeju Ayam SMALL terpecah + Bumbu di antaranya
+  // tidak boleh membocorkan +2 Ayam ke Double Ngeju (+1 Mozza, +2 Ayam, +3 Bag -> HARUS +3 Mozza, +2 Bag)
+  const leakedMod260292 = full260292.replace(
+    '---SUMMARY SALES---',
+    [
+      '---MODIFIER---',
+      'Double Ngeju',
+      'Menu 2 1',
+      '-Cimol Mozzarella Porsi Kecil 1',
+      'Ngeju Ayam SMALL',
+      'Menu 1 2',
+      '-Cimol Ayam Porsi Kecil 2',
+      'Menu 2 2',
+      '-Cimol Mozzarella Porsi Kecil 2',
+      '---SUMMARY SALES---',
+    ].join('\n'),
+  );
+  const parsedLeakedMod = parseSalesReceiptWithRules(
+    neatSalesOcrText(leakedMod260292),
+    parseReceiptFromText,
+  );
+  const fixedDoubleNgejuImpact = parsedLeakedMod.itemImpacts.find((it) =>
+    /double\s*ngeju/i.test(it.name),
+  );
+  assert.equal(fixedDoubleNgejuImpact?.impactsText, '+3 Mozza, +2 Bag');
+  assert.deepEqual(parsedLeakedMod.detectedBreakdown.bundlingBreakdown, {
+    mozza: {besar: 1, kecil: 5},
+    ayam: {besar: 0, kecil: 2},
+    beef: {besar: 0, kecil: 2},
+  });
+  assert.equal(calcPaperBagFromSales(parsedLeakedMod.detectedBreakdown, parsedLeakedMod.mixSales), 60);
+
+  // Sanitizer fallback: bila impactsText Double Ngeju/Creamy korup (berisi +Ayam atau +3 Bag) tetap diperbaiki
+  const corruptedParsed = parseSalesReceiptWithRules(neat, parseReceiptFromText);
+  const dnIdx = corruptedParsed.itemImpacts.findIndex((it) => /double\s*ngeju/i.test(it.name));
+  assert.ok(dnIdx >= 0);
+  corruptedParsed.itemImpacts[dnIdx] = {
+    ...corruptedParsed.itemImpacts[dnIdx],
+    impactsText: '+1 Mozza, +2 Ayam, +3 Bag',
+  };
+  const sanitizedCorrupted = sanitizeParsedReceiptResult(corruptedParsed, neat);
+  assert.equal(sanitizedCorrupted.itemImpacts[dnIdx].impactsText, '+3 Mozza, +2 Bag');
 });
+
 
 
 

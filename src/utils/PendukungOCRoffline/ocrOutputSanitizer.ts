@@ -17,7 +17,7 @@ const FOTO_TAG_ONLY_RE = /^[-_=—~\s]*\[?\s*Foto\s+(\d{1,2})\s*\]?\s*$/i;
 const FOTO_TAG_PREFIX_RE = /^[-_=—~\s]*\[Foto\s+(\d{1,2})\]?(?=\S)(.+)$/i;
 
 const KNOWN_DOMAIN_WORD_RE =
-  /\b(?:cimol|bojot|mozza|mozzarella|ayam|beef|mix|ngeju|kuah|frozen|air\s*mineral|bumbu|topping|daun\s*jeruk|bawang|asin\s*pedas|jagung|barbeque|tidak\s*pakai|level|lv\s*\d|menu\s*\d|porsi|besar|kecil|total|omset|cash|qr\s*bca|qris|tiktok|gofood|discount|item\s*sales|gross\s*sales|take\s*away|dine\s*in|report\s*no|first\s*login|start|end|op\b|shift\s*report|sales\s*receipt|customer|category|modifier|summary\s*sales|method\s*of\s*payment|jenis\s*pemesanan|pramuka|bekasi|pondok|laskar|danau|galaxi|jakarta|depok|tangerang|bogor|bandung|rp\b|idr\b)/i;
+  /\b(?:cimol|bojot|mozza|mozzarella|ayam|beef|mix|double|creamy|ngeju|kuah|frozen|air\s*mineral|bumbu|topping|daun\s*jeruk|bawang|asin\s*pedas|jagung|barbeque|tidak\s*pakai|level|lv\s*\d|menu\s*\d|porsi|besar|kecil|total|omset|cash|qr\s*bca|qris|tiktok|gofood|discount|item\s*sales|gross\s*sales|take\s*away|dine\s*in|report\s*no|first\s*login|start|end|op\b|shift\s*report|sales\s*receipt|customer|category|modifier|summary\s*sales|method\s*of\s*payment|jenis\s*pemesanan|pramuka|bekasi|pondok|laskar|danau|galaxi|jakarta|depok|tangerang|bogor|bandung|rp\b|idr\b)/i;
 
 const SECTION_HEADER_LINE_RE =
   /^\s*[-_=—~.;:|*'"`\s]*(?:[A-Za-z]{1,4}\s*)?-{2,3}(Shift Report Settlement|MODIFIER|SUMMARY SALES|METHOD OF PAYMENT|JENIS PEMESANAN|VOID)-{2,3}[-_—=~.;:|*'"`\s]*$/i;
@@ -38,10 +38,10 @@ const STRAY_PREFIX_BEFORE_CIMOL_RE =
   /(?:^|\s)\d([Cc][Ii][Mm][Oo][Ll]\s+(?:MOZZA|BOJOT|AYAM|BEEF|MIX)\b)/g;
 
 const MENU_ITEM_MONEY_LINE_RE =
-  /^[;:,.\s\-—–_=~•·|]*((?:CIMOL|MIX|NGEJU|KUAH|FROZEN|AIR\s+MINERAL)\b.*?)\s+(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3})\s+(\d{1,3}(?:[.,]\d{3})+)(?:\s+(?:[\[\]()|'"`‘’“”]{0,2}(?:JOT|ZZA|AM|EF|PORSI|KECIL|BESAR)\b[^\n]{0,24}|[\[\]|]{1,3}[^\n]{0,26}|[-—_=~•·|]+\s*\d{0,2}|[A-Z]{1,2}|\d{1,2}))?\s*$/i;
+  /^[;:,.\s\-—–_=~•·|]*((?:CIMOL|MIX|DOUBLE|NGEJU|KUAH|FROZEN|AIR\s+MINERAL)\b.*?)\s+(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3})\s+(\d{1,3}(?:[.,]\d{3})+)(?:\s+(?:[\[\]()|'"`‘’“”]{0,2}(?:JOT|ZZA|AM|EF|PORSI|KECIL|BESAR)\b[^\n]{0,24}|[\[\]|]{1,3}[^\n]{0,26}|[-—_=~•·|]+\s*\d{0,2}|[A-Z]{1,2}|\d{1,2}))?\s*$/i;
 
 const MENU_ITEM_EQ_QTY_RE =
-  /^((?:CIMOL|MIX|NGEJU|KUAH|FROZEN)\b.*?)\s+(\d{1,3}(?:[.,]\d{3})+)\s*=\s*(\d{1,3}(?:[.,]\d{3})+)(?:\s+\d{1,2})?$/i;
+  /^((?:CIMOL|MIX|DOUBLE|NGEJU|KUAH|FROZEN)\b.*?)\s+(\d{1,3}(?:[.,]\d{3})+)\s*=\s*(\d{1,3}(?:[.,]\d{3})+)(?:\s+\d{1,2})?$/i;
 
 const MODIFIER_TRAILING_NOISE_RE =
   /^(-?(?:Bumbu|Asin\s+Pedas|Ayam\s+Bawang|Balado|Barbeque|Jagung\s+Bakar|Daun\s+Jeruk|Bawang\s+Putih\s+Goreng|Tidak\s+Pakai(?:\s+Bumbu)?)\s+\d{1,3})\s*(?:\)\s*\d{1,2}|[A-Z])\s*$/i;
@@ -416,7 +416,7 @@ export function sanitizeOfflineReceiptLines(
   const seenSectionBanners = new Set<string>();
   const isTabletModifierLine = (s: string): boolean =>
     !/\d{1,3}\.\d{3}/.test(s) &&
-    /(?:lv\s*\d|ngeju\s+ayam\s+(?:big|small)\s+menu|topping\s+untuk\s+porsi|bawang\s+putih\s+goreng|daun\s+jeruk|level\s+ped[ae]s\s+porsi|bumbu\s+porsi|[-—*•_]\s*(?:tidak\s+pakai|asin\s+pedas|ayam\s+bawang|balado|barbeque|jagung\s+bakar|extra\s+pedas|cimol\s+(?:ayam|mozz?a?|beef|bojot)))/i.test(
+    /(?:lv\s*\d|(?:double\s*(?:ngeju|creamy)|ngeju\s+(?:ayam|beef)\s+(?:big|small))\s+menu|topping\s+untuk\s+porsi|bawang\s+putih\s+goreng|daun\s+jeruk|level\s+ped[ae]s\s+porsi|bumbu\s+porsi|[-—*•_]\s*(?:tidak\s+pakai|asin\s+pedas|ayam\s+bawang|balado|barbeque|jagung\s+bakar|extra\s+pedas|cimol\s+(?:ayam|mozz?a?|beef|bojot)))/i.test(
       s,
     );
   for (let i = 0; i < kept.length; i++) {

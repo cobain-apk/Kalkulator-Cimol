@@ -1657,7 +1657,11 @@ function sliceAfterSettlementHeader(source: string): string {
 function isModifierGroupHeader(line: string): boolean {
   const cleaned = line.replace(/^[-•*+|]\s*/, '').trim();
   if (!cleaned) return false;
-  if (/^[-•*+]/.test(line)) return false;
+  const isExplicitBundleMenuHeader =
+    /\b(?:double|doble|ngeju|creamy|exclusive|tiktok|bundl?ing|paket)\b/i.test(cleaned) &&
+    /\bmenu\s*\d*\b/i.test(cleaned) &&
+    !/^(?:cimol|ciol|cihol|kuah)\b/i.test(cleaned);
+  if (/^[-•*+]/.test(line) && !isExplicitBundleMenuHeader) return false;
   if (
     /\b(?:bumbu|level\s*pedas|lvl\s*pedas|topp?ing|pedas|asin|gurih|balado|barbeque)\b/i.test(cleaned) &&
     !/\bmenu\b/i.test(cleaned)
@@ -1668,7 +1672,29 @@ function isModifierGroupHeader(line: string): boolean {
   return /M[E3]NU\s*\d*/i.test(compact) || /\bmenu\s*\d+/i.test(cleaned);
 }
 
+function hasConflictingBundleFamily(header: string, bundleName: string): boolean {
+  const targetIsDouble = /\b(?:double|doble)\s*(?:ngeju|creamy)\b/i.test(bundleName);
+  if (targetIsDouble) {
+    if (/\b(?:ayam|beef|sapi|chicken|tiktok|3in1)\b/i.test(header)) return true;
+    if (!/\b(?:double|doble)\b/i.test(header)) return true;
+    if (/\bcreamy\b/i.test(bundleName) && /\bngeju\b/i.test(header) && !/\bcreamy\b/i.test(header)) {
+      return true;
+    }
+    if (/\bngeju\b/i.test(bundleName) && /\bcreamy\b/i.test(header) && !/\bngeju\b/i.test(header)) {
+      return true;
+    }
+  }
+  if (/\b(?:ayam|chicken)\b/i.test(bundleName) && !/\b(?:ayam|chicken)\b/i.test(header)) {
+    return true;
+  }
+  if (/\b(?:beef|sapi)\b/i.test(bundleName) && !/\b(?:beef|sapi)\b/i.test(header)) {
+    return true;
+  }
+  return false;
+}
+
 function isModifierGroupForBundle(header: string, bundleName: string): boolean {
+  if (hasConflictingBundleFamily(header, bundleName)) return false;
   const normH = compactToken(header);
   const normB = compactToken(bundleName);
   if (!normH || !normB) return false;
@@ -1686,6 +1712,7 @@ function isModifierGroupForBundle(header: string, bundleName: string): boolean {
 }
 
 function isFuzzyModifierGroupForBundle(header: string, bundleName: string): boolean {
+  if (hasConflictingBundleFamily(header, bundleName)) return false;
   const cleanH = header.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const cleanB = bundleName.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const tokensB = cleanB
@@ -1735,14 +1762,18 @@ export function extractDynamicBundlingParts(
 
     for (const rawLine of rawLines) {
       if (isModifierGroupHeader(rawLine)) {
-        const hasStandaloneMenuOnly = /^\s*menu\s*\d+/i.test(rawLine.replace(/^[-•*+|]\s*/, ''));
+        const cleanedHeader = rawLine.replace(/^[-•*+|]\s*/, '').trim();
+        const hasStandaloneMenuOnly = /^\s*menu\s*\d+/i.test(cleanedHeader);
         const effectiveHeader =
           hasStandaloneMenuOnly && pendingBundleHeader
-            ? `${pendingBundleHeader} ${rawLine}`
-            : rawLine;
+            ? `${pendingBundleHeader} ${cleanedHeader}`
+            : cleanedHeader;
+        if (!hasStandaloneMenuOnly) {
+          pendingBundleHeader = '';
+        }
         const inlineRemainderMatch =
           /\bmenu\s*\d*(?:\s*[:=-]|\s+\d+)?\s+([-•*+]?\s*(?:cimol|kuah|mozz?a(?:rel+a)?|keju|beef|ayam|bojot)\b[\s\S]*)$/i.exec(
-            rawLine,
+            cleanedHeader,
           );
         const initialSubItems = inlineRemainderMatch?.[1] ? [inlineRemainderMatch[1]] : [];
         const menuPrefixMatch = /^([\s\S]*?\bmenu\s*\d*)/i.exec(effectiveHeader);
@@ -1766,10 +1797,15 @@ export function extractDynamicBundlingParts(
         }
       } else {
         const cleanedLine = rawLine.replace(/^[-•*+|]\s*/, '').trim();
+        if (/\b(?:bumbu|level\s*pedas|lvl\s*pedas|topp?ing)\b/i.test(cleanedLine)) {
+          pendingBundleHeader = '';
+          currentGroup = null;
+          continue;
+        }
         if (
           !/^[-•*+]/.test(rawLine) &&
-          !/\b(?:bumbu|level\s*pedas|lvl\s*pedas|topp?ing)\b/i.test(cleanedLine) &&
-          /\b(?:double|doble|ngeju|bundl?ing|paket)\b/i.test(cleanedLine)
+          /\b(?:double|doble|ngeju|creamy|bundl?ing|paket)\b/i.test(cleanedLine) &&
+          !/^(?:cimol|ciol|cihol|kuah)\b/i.test(cleanedLine)
         ) {
           pendingBundleHeader = cleanedLine;
           currentGroup = null;
@@ -1795,6 +1831,11 @@ export function extractDynamicBundlingParts(
       : targetBundleName
         ? groups.filter((g) => isFuzzyModifierGroupForBundle(g.header, targetBundleName))
         : groups;
+
+  const targetIsDoubleMozzaOnly = Boolean(
+    targetBundleName && /\b(?:double|doble)\s*(?:ngeju|creamy)\b/i.test(targetBundleName),
+  );
+  let hasInvalidDoublePart = false;
 
   const parts: DynamicBundlingPart[] = [];
 
@@ -1839,6 +1880,10 @@ export function extractDynamicBundlingParts(
           : 1;
 
       if (isKuah) {
+        if (targetIsDoubleMozzaOnly) {
+          hasInvalidDoublePart = true;
+          continue;
+        }
         const kuahVariant: KuahVariantKey = isMozza
           ? 'mozza'
           : isAyam
@@ -1860,6 +1905,10 @@ export function extractDynamicBundlingParts(
             : isAyam
               ? 'ayam'
               : 'bojot';
+        if (targetIsDoubleMozzaOnly && category !== 'mozza') {
+          hasInvalidDoublePart = true;
+          continue;
+        }
         if (category === 'beef' && targetBundleName && !/\b(?:beef|sapi)\b/i.test(targetBundleName)) {
           continue;
         }
@@ -1869,6 +1918,13 @@ export function extractDynamicBundlingParts(
           qty: subQty,
         });
       }
+    }
+  }
+
+  if (targetIsDoubleMozzaOnly) {
+    const totalMozzaBags = parts.reduce((sum, p) => sum + p.qty, 0);
+    if (hasInvalidDoublePart || totalMozzaBags !== bundlingQty * 2) {
+      return [];
     }
   }
 

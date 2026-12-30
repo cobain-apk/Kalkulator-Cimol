@@ -13,7 +13,7 @@ export interface ModifierQualityScore {
 }
 
 const MOD_HEADER_RE =
-  /\b(?:bumbu\s*(?:1|2|porsi\s*(?:besar|kecil))|level\s*pedas\s*(?:1|2|porsi\s*(?:besar|kecil))|topp?ing\s*(?:1|2|untuk\s*porsi\s*(?:besar|kecil))|ngeju\s+(?:ayam|beef)\s+(?:small|big)\s+menu\s*[12])\b/i;
+  /\b(?:bumbu\s*(?:1|2|porsi\s*(?:besar|kecil))|level\s*pedas\s*(?:1|2|porsi\s*(?:besar|kecil))|topp?ing\s*(?:1|2|untuk\s*porsi\s*(?:besar|kecil))|(?:double\s*(?:ngeju|creamy)|ngeju\s+(?:ayam|beef)\s+(?:small|big)|exclusive\s+tiktok[^\n]{0,16})\s+menu\s*[12])\b/i;
 
 const MOD_DETAIL_NUMERIC_RE =
   /^\s*[-•*]?\s*(?:ayam\s*bawang|asin\s*pedas|jagung\s*bakar|balado|barbeque|bbq|lv\s*[0-3]|extra\s*pedas|bawang\s*putih\s*goreng|tidak\s*pakai|cimol\s+\w+\s+porsi\s+(?:besar|kecil))\s+\d{1,3}\s*$/i;
