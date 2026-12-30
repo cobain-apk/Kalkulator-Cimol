@@ -1959,7 +1959,7 @@ function buildImpactText(
       const dynamicText = extractDynamicBundlingImpactText(modifierSourceText, qty, name);
       if (dynamicText) return dynamicText;
     }
-    if (/\bdouble\s*ngeju\b/i.test(name)) {
+    if (/\bdouble\s*(?:ngeju|creamy)\b/i.test(name)) {
       return `+${qty * 3} Mozza, +${qty * 2} Bag`;
     }
     return `+${qty * 2} Mozza, +${qty} Bag`;
@@ -3549,7 +3549,7 @@ export function parseReceiptFromText(text: string): ParsedReceiptTextResult {
                     {category: 'ayam', size: fallbackBundlingSize, qty},
                     {category: 'mozza', size: fallbackBundlingSize, qty},
                   ]
-              : /\bdouble\s*ngeju\b/i.test(displayName)
+              : /\bdouble\s*(?:ngeju|creamy)\b/i.test(displayName)
                 ? [
                     {category: 'mozza', size: 'besar', qty},
                     {category: 'mozza', size: 'kecil', qty},

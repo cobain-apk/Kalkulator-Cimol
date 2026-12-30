@@ -666,7 +666,7 @@ test('PendukungOCRoffline/fixBumbuAndToppingTypos: bersihkan typo seluruh bumbu 
   }
 });
 
-test('Double Ngeju (1 Besar + 1 Kecil Mozzarella) & label varian Kuah di Item yang Ditambahkan ke Penjualan', async () => {
+test('Double Ngeju & Double Creamy (1 Besar + 1 Kecil Mozzarella) & label varian Kuah di Item yang Ditambahkan ke Penjualan', async () => {
   const {parseReceiptFromText} = await import('../src/utils/receiptParser');
   const {parseSalesReceiptWithRules, sanitizeParsedReceiptResult} = await import(
     '../src/constants/categories'
@@ -674,6 +674,8 @@ test('Double Ngeju (1 Besar + 1 Kecil Mozzarella) & label varian Kuah di Item ya
   const cases: Array<[string, string]> = [
     ['Category:Bundling\nDouble Ngeju 30.000 1 30.000', '+3 Mozza, +2 Bag'],
     ['Category:Bundling\nDouble N 30.000 1 30.000\ngeju', '+3 Mozza, +2 Bag'],
+    ['Category:Bundling\nDouble Creamy 30.000 1 30.000', '+3 Mozza, +2 Bag'],
+    ['Category:Bundling\nDouble C 30.000 1 30.000\nreamy', '+3 Mozza, +2 Bag'],
     ['Category:Cimol Kuah\nCimol Mozzarella Kuah Keju 15.000 3 45.000', '+3 Mozza, +3 Kuah (Bowl)'],
     ['Category:Cimol Kuah\nCimol Beef Kuah Keju 15.000 3 45.000', '+3 Beef, +3 Kuah (Bowl)'],
     ['Category:Cimol Kuah\nCimol Ayam Kuah Keju 15.000 2 30.000', '+2 Ayam, +2 Kuah (Bowl)'],
@@ -684,6 +686,11 @@ test('Double Ngeju (1 Besar + 1 Kecil Mozzarella) & label varian Kuah di Item ya
     const parsed = parseSalesReceiptWithRules(snippet, parseReceiptFromText);
     assert.equal(parsed.itemImpacts.length, 1, snippet);
     assert.equal(parsed.itemImpacts[0].impactsText, expectedImpact, snippet);
+    if (/double\s*(?:ngeju|creamy)/i.test(snippet)) {
+      assert.deepEqual(parsed.detectedBreakdown.bundlingBreakdown, {
+        mozza: {besar: 1, kecil: 1},
+      });
+    }
   }
 
   // Upgrade impactsText lama "+3 Kuah (Bowl)" bila masuk melalui sanitizeParsedReceiptResult

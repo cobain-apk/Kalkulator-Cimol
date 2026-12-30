@@ -3682,7 +3682,7 @@ function buildFallbackImpactForSubItem(item: ReceiptSubItem): string {
     if (/\b(?:ayam|chicken)\b/i.test(item.name)) {
       return `+${q * mult} Ayam, +${q * mult} Mozza, +${q * 2} Bag`;
     }
-    if (/\bdouble\s*ngeju\b/i.test(item.name)) {
+    if (/\bdouble\s*(?:ngeju|creamy)\b/i.test(item.name)) {
       return `+${q * 3} Mozza, +${q * 2} Bag`;
     }
     return `+${q * 2} Mozza, +${q} Bag`;
@@ -4067,7 +4067,7 @@ export function sanitizeParsedReceiptResult<T extends SanitizableParsedReceipt>(
         if (
           !isExplicitBeef &&
           !isExplicitAyam &&
-          /\bdouble\s*ngeju\b/i.test(it.name) &&
+          /\bdouble\s*(?:ngeju|creamy)\b/i.test(it.name) &&
           totalRemainingModPortions > 0 &&
           totalRemainingModPortions <= qty * 2
         ) {
@@ -4092,7 +4092,7 @@ export function sanitizeParsedReceiptResult<T extends SanitizableParsedReceipt>(
         } else if (isExplicitAyam) {
           applyBundlingPart('ayam', fallbackSize, qty);
           applyBundlingPart('mozza', fallbackSize, qty);
-        } else if (/\bdouble\s*ngeju\b/i.test(it.name)) {
+        } else if (/\bdouble\s*(?:ngeju|creamy)\b/i.test(it.name)) {
           applyBundlingPart('mozza', 'besar', qty);
           applyBundlingPart('mozza', 'kecil', qty);
         } else {
@@ -4765,7 +4765,7 @@ export function rebuildParsedReceiptAggregates<T extends SanitizableParsedReceip
         const mozzaM = /\+(\d+)\s*Mozza\b/i.exec(impText);
         const mozzaUnits = mozzaM
           ? parseInt(mozzaM[1], 10)
-          : /\bdouble\s*ngeju\b/i.test(it.name)
+          : /\bdouble\s*(?:ngeju|creamy)\b/i.test(it.name)
             ? qty * 3
             : qty * BESAR_WEIGHT;
         if (bagQty > 0 && mozzaUnits >= bagQty) {
@@ -4773,7 +4773,7 @@ export function rebuildParsedReceiptAggregates<T extends SanitizableParsedReceip
           const kecilCount = bagQty - besarCount;
           applyBundlingPart('mozza', 'besar', besarCount);
           applyBundlingPart('mozza', 'kecil', kecilCount);
-        } else if (/\bdouble\s*ngeju\b/i.test(it.name)) {
+        } else if (/\bdouble\s*(?:ngeju|creamy)\b/i.test(it.name)) {
           applyBundlingPart('mozza', 'besar', qty);
           applyBundlingPart('mozza', 'kecil', qty);
         } else {
