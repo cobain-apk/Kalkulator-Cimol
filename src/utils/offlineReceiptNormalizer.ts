@@ -202,16 +202,36 @@ function repairOfflineNumericTokens(rawLine: string): string {
     .trim();
 
   line = line.replace(/(^|\s)(\d{1,3})[.,]00(?=$|\s|[,;])/g, '$1$2.000');
+  // Normalize OCR space / letter 'O' in thousands subtotal (e.g. "22 O00." -> "22.000", "22 000" -> "22.000")
+  line = line.replace(
+    /(\d{1,3}(?:[.,]\d{3})+\s+\d{1,3}\s+)(\d{1,3})[\s.,]+([0Oo]{3})(?=[.,|\]})'"~=\s]*$)/g,
+    '$1$2.000',
+  );
   // Normalize hyphenated thousands from tablet screen glare (e.g. "17-000" -> "17.000", "39-500" -> "39.500")
   line = line.replace(/(^|\s)(\d{1,3})-(\d00)(?=$|\s|[,;|A-Za-z])/g, '$1$2.$3');
-  // Strip leading tablet-bezel dash/punctuation before priced menu item lines (never touches modifier sub-items without prices)
+  // Strip quote/asterisk/degree specks around qty right after unit price (e.g. '17.000 "3.' -> '17.000 3', '17.000 * 3' -> '17.000 3')
+  line = line.replace(/(\b\d{1,3}(?:[.,]\d{3})+)\s+["'`°*•·]+\s*(\d{1,3})[.,'"`°*]*$/g, '$1 $2');
+  // Strip leading tablet-bezel dash/punctuation, single bezel digit, or short 1-2 char bezel tag (e.g. "o- ", "Fr ", "FE ", "I ", "5 ", "4 ") before priced menu item lines
   line = line.replace(
-    /^[-—–_=~•·|'"`]+\s*((?:CIMOL|MIX|NGEJU|DOUBLE|KUAH|FROZEN|AIR\s+MINERAL)\b.*\d{1,3}[.,]\d{3})/i,
+    /^(?:[-—–_=~•·|'"`]+|\d|(?:[oO]-|[A-Za-z]{1,2}\s*[-—–_=~]*))\s+((?:CIMOL|MIX|NGEJU|DOUBLE|KUAH|FROZEN|AIR\s+MINERAL)\b.*\d{1,3}[.,]\d{3})/i,
     '$1',
   );
-  // Strip trailing tablet-bezel single digit or border tag (e.g. " 3", " Su", " =|", " FE", " NN") after a complete unit + qty/token + rupiah subtotal
+  // Repair missing middle qty when unit price equals subtotal and a single bezel digit trails at right edge
+  // (e.g. "Ngeju Ayam BIG 40.000 40.000 3" -> "Ngeju Ayam BIG 40.000 1 40.000")
   line = line.replace(
-    /(\d{1,3}(?:[.,]\d{3})+\s+[^\s]{1,3}\s+\d{1,3}(?:[.,]\d{3})+)\s+(?:\d|[BFGE]E|Su|NN|LL|II|[=|—–~•·]+)\s*[-=|—–~]*$/i,
+    /(\b\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3}(?:[.,]\d{3})+)\s+\d\s*[-=|—–~]*$/,
+    (full, p1Raw: string, p2Raw: string) => {
+      const p1 = parseInt(p1Raw.replace(/[.,]/g, ''), 10) || 0;
+      const p2 = parseInt(p2Raw.replace(/[.,]/g, ''), 10) || 0;
+      if (p1 >= 1000 && p1 === p2) {
+        return `${formatOfflineIdNumber(p1)} 1 ${formatOfflineIdNumber(p2)}`;
+      }
+      return full;
+    },
+  );
+  // Strip trailing tablet-bezel single digit or short border noise tag (e.g. " 3", " i", " Su", " =|", " FE", " EEE.", " SENG") after a complete unit + qty/token + rupiah subtotal
+  line = line.replace(
+    /(\d{1,3}(?:[.,]\d{3})+\s+[^\s]{1,3}\s+\d{1,3}(?:[.,]\d{3})+)\s+(?:\d|[A-Za-z]{1,4}\.?|[=|—–~•·]+)\s*[-=|—–~]*$/i,
     '$1',
   );
 
@@ -418,9 +438,9 @@ function splitOfflineItemLine(
     }
   }
 
-  // Format "<Nama> <HargaSatuan> <Qty> [<tail sampah tepi kanan>]" saat kolom subtotal paling kanan terpotong/rusak (misal "22.000 1", "22.000 2 400", "22.000 2 4.00 =", "17.000 2 340g", "17.000 2 34 gop")
+  // Format "<Nama> <HargaSatuan> <Qty> [<tail sampah tepi kanan>]" saat kolom subtotal paling kanan terpotong/rusak (misal "22.000 1", "22.000 2 400", "22.000 1 = JE E", "40.000 1 SENN", "17.000 2 34 gop")
   const priceQtyMatch =
-    /^(.*?)\s+(?:rp|idr)?\.?\s*(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3})(?:\s+(?:\d{1,3}(?:[.,]\d{1,2})?(?:\s*[A-Za-z]{1,4})?|[|=!~'"`]{1,3})|\s+[|=!~'"`]{1,3})*[.,|\]})'"~!=]*\s*$/i.exec(
+    /^(.*?)\s+(?:rp|idr)?\.?\s*(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3})(?:\s+(?:\d{1,3}(?:[.,]\d{1,2})?(?:\s*[A-Za-z]{1,4})?|[|=!~'"`]{1,3}|[A-Za-z]{1,4}))*[.,|\]})'"~!=]*\s*$/i.exec(
       repairedLine,
     );
   if (priceQtyMatch) {
@@ -841,6 +861,7 @@ function isOfflineContinuationLine(line: string): boolean {
     .replace(/\b600\s*ml\b/gi, ' ')
     .replace(/\b3\s*in\s*1\b/gi, ' ')
     .replace(/^(?:[“"'`(\[]*\s*)?(?:[17Il|!ZT]{1,4}[A4]?|1\b|et\b|ttt\b)(?=\s+(?:p?[o0]r[s5]|k?[e3a]c|[yae]c|[b8]es))/gi, 'ZZA ')
+    .replace(/^4(?=\s+(?:ay[a4][mn]|be+[fp])\b)/i, 'A')
     .replace(/\b[17Il|!Z]A\b/gi, 'IA')
     .replace(/(?:^|[\s'"`])p?[o0]r[s5][t1li!)\]]+(?=\s|[^\w]|$)/gi, ' PORSI ')
     .replace(/\b(?:k[e3]\s*c[t1li!\]]{1,4}|yec[i1l]l?|aectl|kbc[i1]l)\b/gi, ' KECIL ')
@@ -862,7 +883,7 @@ function isOfflineContinuationLine(line: string): boolean {
 
   // Hanya izinkan baris lanjutan yang mengandung fragmen nama menu/rasa/ukuran valid
   const hasMenuOrSizeCue =
-    /(?:c[i1][hmw]?[o0]?[l1\]]|cmol|b[o0]j[o0]?t?|j[o0]t|m[o0][i1]?[z2]+a?|ay[a4]?[mn]?|y[a4][mn]|^am\b|be+f|eef|kuah|fro?zen|miner[a4]l|aqu[a4]|p[o0]r[s5][t1li!)\]]*|[o0]r[s5][t1li!)\]]+|p[o0]ps|bes[a4]?r?|8es[a4]?r?|k[e3]\s*c[t1li!\]]{1,4}|yec[i1l]l?|aectl|kbc[i1]l|kec[i1]?l?\]?|small|large|kej[uv]|600\s*ml|tiktok|exclusiv|3\s*in\s*1|\bpa(?:ck|c)?\b|[17iIl|!]a\s+p[o0]r[s5]|^(?:t|a)\s+(?:m[o0]zz|ay[a4][mn]|be+f)|\baw\b)/i.test(
+    /(?:c[i1][hmw]?[o0]?[l1\]]|cmol|b[o0]j[o0]?t?|j[o0]t|m[o0][i1]?[z2]+a?|ay[a4]?[mn]?|y[a4][mn]|^am\b|be+[fp]|eef|kuah|fro?zen|miner[a4]l|aqu[a4]|p[o0]r[s5][t1li!)\]]*|[o0]r[s5][t1li!)\]]+|p[o0]ps|bes[a4]?r?|8es[a4]?r?|k[e3]\s*c[t1li!\]]{1,4}|yec[i1l]l?|aectl|kbc[i1]l|kec[i1]?l?\]?|small|shall|large|kej[uv]|600\s*ml|tiktok|exclusiv|3\s*in\s*1|\bpa(?:ck|c)?\b|[17iIl|!]a\s+p[o0]r[s5]|^(?:t|a|4)\s+(?:m[o0]zz|ay[a4][mn]|be+[fp])|\baw\b)/i.test(
       trimmed,
     );
   if (!hasMenuOrSizeCue) return false;
@@ -950,7 +971,7 @@ function standardizeOfflineItemName(
     .replace(/£?\bph[o0]l\s*be\w*/gi, 'CIMOL BEEF')
     .replace(/£ph[o0]l\s*be\w*/gi, 'CIMOL BEEF')
     .replace(/\b(?:[&a]y\s*am|ay\s+am|ay[a4]n|ayman|aym|av[a4][mn]|ay[e3]m|py[a4]m|y[a4][mn])\b/gi, 'AYAM')
-    .replace(/\b(?:be\s+ef|eef|b3ef|beaf|boef|bef|reef|seef|sef)\b/gi, 'BEEF')
+    .replace(/\b(?:be\s+ef|eef|b3ef|beaf|boef|bef|b[e3]{2}p|reef|seef|sef)\b/gi, 'BEEF')
     .replace(/\b(?:b[o0q]j[o0]t?|8[o0]j[o0]t?)\b/gi, 'BOJOT')
     .replace(/\b(?:m[o0][i1]?[z2]{1,2}a?|m[o0]\s*2\s*2)\b/gi, 'MOZZA')
     .replace(/\b[l1i]{1,2}\s*m[o0]\b(?=\s+(?:porsi|besar|kecil|$))/gi, 'CIMOL MOZZA')
@@ -980,9 +1001,10 @@ function standardizeOfflineItemName(
     }
     if (
       /\b(?:ngeju|double|doble)\b/i.test(cleaned) &&
-      /\b(?:ayam|aw)\b/i.test(cleaned)
+      /\b(?:ayam|ay|aw)\b/i.test(cleaned) &&
+      !/\b(?:beef|sapi|be(?:\s*(?:ef|of|nf|mf))?)\b/i.test(cleaned)
     ) {
-      const sizeWord = /\bbig\b/i.test(cleaned)
+      const sizeWord = /\b(?:big|b1g|btg|r1[08]|rib)\b/i.test(cleaned)
         ? 'BIG'
         : /\b(?:large|besar)\b/i.test(cleaned)
           ? 'LARGE'
@@ -997,20 +1019,25 @@ function standardizeOfflineItemName(
       }
       return 'Double Ngeju';
     }
-    if (/\b(?:beef|sapi)\b/i.test(cleaned)) {
-      const sizeWord = /\bbig\b/i.test(cleaned)
+    if (
+      /\b(?:beef|sapi)\b/i.test(cleaned) ||
+      (/\b(?:ngeju|double|doble)\b/i.test(cleaned) && /\bbe\b/i.test(cleaned))
+    ) {
+      const sizeWord = /\b(?:big|b1g|btg|r1[08]|rib)\b/i.test(cleaned)
         ? 'BIG'
         : /\b(?:large|besar)\b/i.test(cleaned)
           ? 'LARGE'
-          : 'SMALL';
+          : unitPrice >= 35000
+            ? 'BIG'
+            : 'SMALL';
       return `Ngeju Beef ${sizeWord}`;
     }
     if (
       activeCategory === 'Category:Bundling' &&
-      !/\b(?:beef|sapi)\b/i.test(cleaned) &&
-      (/\b(?:ayam|aw)\b/i.test(cleaned) || (unitPrice > 0 && unitPrice <= 24000))
+      !/\b(?:beef|sapi|be)\b/i.test(cleaned) &&
+      (/\b(?:ayam|ay|aw)\b/i.test(cleaned) || (unitPrice > 0 && unitPrice <= 24000))
     ) {
-      const sizeWord = /\bbig\b/i.test(cleaned)
+      const sizeWord = /\b(?:big|b1g|btg|r1[08]|rib)\b/i.test(cleaned)
         ? 'BIG'
         : /\b(?:large|besar)\b/i.test(cleaned)
           ? 'LARGE'
@@ -1179,6 +1206,14 @@ function cleanOfflineMenuMarginLine(rawLine: string): string {
     .replace(/^[\]§~*`"'\\]+/, '')
     .replace(/[\]§~*`"'\\]+$/, '')
     .replace(/^Fo\s+(?=t[a4][l1)\]]\b)/i, 'To')
+    .replace(
+      /^(?:[oO]-|Fr|[A-Z]{1,2})\s+(?=(?:CIMOL|MIX|NGEJU|DOUBLE|FROZEN|Category\s*:|Total\b|ReportNo\b|TAKE\s+AWAY\b))/,
+      '',
+    )
+    .replace(
+      /^\d\s+(?=(?:CIMOL|MIX|NGEJU|DOUBLE|FROZEN)\b.*\d{1,3}[.,]\d{3}|(?:Category\s*:|Total\b|ReportNo\b|TAKE\s+AWAY\b))/i,
+      '',
+    )
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -2146,7 +2181,7 @@ function reconcileMenuCategoryBlockTotals(
             matches.push({item, recalcQty, expectedTotal});
           }
 
-          if (matches.length === 1) {
+          if (!currentCatHasUnparsedLine && matches.length === 1) {
             const {item, recalcQty, expectedTotal} = matches[0];
             menuLines[item.lineIdx] =
               `${item.stdName} ${formatOfflineIdNumber(item.unitPrice)} ${recalcQty} ${formatOfflineIdNumber(expectedTotal)}`;
@@ -2192,7 +2227,11 @@ function reconcileMenuCategoryBlockTotals(
                     : 'Double Ngeju';
                 }
                 else if (unitPrice === 38000) inferredName = 'Ngeju Ayam BIG';
-                else if (unitPrice === 40000) inferredName = 'Ngeju Beef BIG';
+                else if (unitPrice === 40000) {
+                  inferredName = !existingNames.some((n) => n.includes('AYAM') && n.includes('BIG'))
+                    ? 'Ngeju Ayam BIG'
+                    : 'Ngeju Beef BIG';
+                }
               } else if (currentCatHeader.includes('Bojot')) {
                 if (unitPrice === 12000) inferredName = 'CIMOL BOJOT PORSI BESAR';
                 else if (unitPrice === 6000) inferredName = 'CIMOL BOJOT PORSI KECIL';
@@ -3832,13 +3871,22 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       )
     ) {
       const existingQtyMatch = /\b(\d{1,4})\s*$/.exec(line);
-      const existingQty = existingQtyMatch ? parseInt(existingQtyMatch[1], 10) || 0 : 0;
+      const isRupiahDecimalFragment = /\d[.,-]\d{2,3}\s*$/.test(line);
+      const existingQty =
+        existingQtyMatch && !isRupiahDecimalFragment
+          ? parseInt(existingQtyMatch[1], 10) || 0
+          : 0;
       const isTruncatedLeadingDigit =
         existingQty > 0 &&
         existingQty < 10 &&
         itemsQtySum >= existingQty * 8 &&
         String(itemsQtySum).startsWith(String(existingQty));
-      if (existingQty > 0 && !isTruncatedLeadingDigit) {
+      const isLikelyShiftedMoneySuffix =
+        existingQty >= 200 &&
+        itemsQtySum > 0 &&
+        existingQty % 100 === 0 &&
+        existingQty > itemsQtySum * 2;
+      if (existingQty > 0 && !isTruncatedLeadingDigit && !isLikelyShiftedMoneySuffix) {
         line = `Total Qty Item Penjualan ${existingQty}`;
       } else if (itemsQtySum > 0) {
         line = `Total Qty Item Penjualan ${itemsQtySum}`;

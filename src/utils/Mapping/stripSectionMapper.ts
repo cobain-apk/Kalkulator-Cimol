@@ -29,6 +29,11 @@ const SUMMARY_STRIP_RX =
 const ITEMS_STRIP_RX =
   /\b(?:shift\s*report|category\s*:|cim[o0]l|report\s*no|sales\s*receipt)\b/i;
 
+const STRONG_ITEMS_STRIP_RX = /\bcategory\s*:/i;
+
+const STRONG_SUMMARY_STRIP_RX =
+  /\b(?:item\s*sales|g[rw][o0]ss\s*(?:sales|ses|shles)|discount\s*b[il1]{1,2}|[mh]ethod\s*of\s*payment|(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca|tiktok\s*(?:go|g[(@C0]|60)|total\s+om[sz]et|total\s+settlement)\b/i;
+
 /**
  * Menentukan peran bagian teks dari satu potongan struk (`items`, `modifier`, atau `summary`),
  * dengan fallback posisi baku bila foto terdeteksi tepat 3 potongan (kiri -> tengah -> kanan).
@@ -38,6 +43,15 @@ export function classifyStripSection(
   idx: number,
   total: number,
 ): StripSectionRole {
+  const hasCategoryAnchor = STRONG_ITEMS_STRIP_RX.test(text);
+  const hasStrongSummary = STRONG_SUMMARY_STRIP_RX.test(text);
+
+  if (hasCategoryAnchor && !/\bmethod\s*of\s*payment\b/i.test(text)) {
+    return 'items';
+  }
+  if (hasStrongSummary && !hasCategoryAnchor) {
+    return 'summary';
+  }
   if (MODIFIER_STRIP_RX.test(text)) {
     return 'modifier';
   }

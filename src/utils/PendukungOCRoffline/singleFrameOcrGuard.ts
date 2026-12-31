@@ -406,7 +406,23 @@ export function scoreSingleFrameOcrCandidate(rawText: string, conf: number): Sin
   const amountCount = (cleaned.match(/\b\d{1,3}(?:[.,]\d{3})+\b/g) ?? []).length;
   const noiseLineCount = countMoireNoiseLines(rawText ?? '');
 
-  let totalScore = quality.score + conf * 0.45 + Math.min(20, amountCount * 3);
+  let verifiedTripleCount = 0;
+  const tripleRe = /\b(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3})\s+(\d{1,3}(?:[.,]\d{3})+)\b/g;
+  let tm: RegExpExecArray | null;
+  while ((tm = tripleRe.exec(cleaned)) !== null) {
+    const up = parseInt(tm[1].replace(/[.,]/g, ''), 10) || 0;
+    const qty = parseInt(tm[2], 10) || 0;
+    const tot = parseInt(tm[3].replace(/[.,]/g, ''), 10) || 0;
+    if (up >= 1000 && qty >= 1 && qty <= 100 && up * qty === tot) {
+      verifiedTripleCount++;
+    }
+  }
+
+  let totalScore =
+    quality.score +
+    conf * 0.45 +
+    Math.min(20, amountCount * 3) +
+    Math.min(64, verifiedTripleCount * 8);
   if (isBalancedSummary) totalScore += 45;
   if (isTabletModal) totalScore += 15;
   totalScore -= noiseLineCount * 12;
@@ -423,6 +439,46 @@ export function scoreSingleFrameOcrCandidate(rawText: string, conf: number): Sin
   };
 }
 
+function hasIncompleteMenuOrMalformedTotal(rawText: string): boolean {
+  const lines = (rawText ?? '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const ln = rawLine.trim();
+    if (!ln) continue;
+    // Garbled category Total amount (e.g. "Total 8 1677", "Total 8 161.0%", "Total 8 161.00")
+    if (/^(?:[^A-Za-z0-9]{0,3}[A-Za-z]{1,2}\s+)?tot[aeo]?l\s+\d{1,3}\s+(?:\d{3,4}(?:[.,]\d{0,2})?%?|[^\s]{1,10}%)/i.test(ln)) {
+      if (!/^tot[aeo]?l\s+\d{1,3}\s+\d{1,3}(?:[.,]\d{3})+$/i.test(ln.replace(/[^A-Za-z0-9.,\s]/g, ' ').replace(/\s+/g, ' ').trim())) {
+        return true;
+      }
+    }
+    // Menu item line with unit price missing valid qty or missing valid rupiah subtotal
+    if (
+      /\b(?:CIMOL|MIX|NGEJU|DOUBLE|KUAH|FROZEN)\b/i.test(ln) &&
+      /\b\d{1,3}(?:[.,]\d{3})\b/.test(ln) &&
+      !/\bcategory\s*:/i.test(ln)
+    ) {
+      const mTriple = /\b(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,3})\s+(\d{1,3}(?:[.,]\d{3})+)\b/.exec(ln);
+      if (!mTriple) {
+        const mDivisible = /\b(\d{1,3}(?:[.,]\d{3})+)\s+[^\d\s.,]{1,2}\s+(\d{1,3}(?:[.,]\d{3})+)\b/.exec(ln);
+        if (mDivisible) {
+          const up = parseInt(mDivisible[1].replace(/[.,]/g, ''), 10) || 0;
+          const tot = parseInt(mDivisible[2].replace(/[.,]/g, ''), 10) || 0;
+          if (up >= 1000 && tot >= up && tot % up === 0 && Math.round(tot / up) <= 50) {
+            continue;
+          }
+        }
+        return true;
+      }
+      const up = parseInt(mTriple[1].replace(/[.,]/g, ''), 10) || 0;
+      const qty = parseInt(mTriple[2], 10) || 0;
+      const tot = parseInt(mTriple[3].replace(/[.,]/g, ''), 10) || 0;
+      if (up >= 1000 && qty >= 1 && up * qty !== tot) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Menentukan apakah pass grayscale bersih untuk foto tunggal sudah cukup akurat
  * untuk melewati fallback binarisasi termal yang lambat & rentan merusak layar LCD.
@@ -431,6 +487,20 @@ export function shouldSkipBinarizationFallback(rawText: string, conf: number): b
   const s = scoreSingleFrameOcrCandidate(rawText, conf);
   if (s.isBalancedSummary && s.noiseLineCount <= 2) {
     return true;
+  }
+  const hasSummarySection =
+    /\b(?:item\s*sales|gross\s*sales|method\s*of\s*payment)\b/i.test(rawText ?? '') &&
+    s.amountCount >= 2;
+  const hasSuspectSummaryTrailingDigit =
+    hasSummarySection &&
+    /\b(?:cash|qr\s*bca|tiktok\s*go|take\s*away|item\s*sales|gross\s*sales|omset|total)\b[^\n]{0,36}\d{1,3}[.,]\d{2}[1-9]\b/i.test(
+      rawText ?? '',
+    );
+  if ((hasSummarySection && !s.isBalancedSummary) || hasSuspectSummaryTrailingDigit) {
+    return false;
+  }
+  if (hasIncompleteMenuOrMalformedTotal(rawText ?? '')) {
+    return false;
   }
   if (
     s.isTabletModal &&
@@ -489,6 +559,14 @@ export function shouldPreferSingleFrameCandidate(
   }
   if (a.isReadable !== b.isReadable) {
     return a.isReadable;
+  }
+  // Jangan biarkan pass PSM.AUTO/PSM.SINGLE_COLUMN yang kehilangan seluruh kolom angka
+  // menggantikan hasil yang sudah membaca banyak nominal rupiah.
+  if (b.amountCount >= 4 && a.amountCount === 0) {
+    return false;
+  }
+  if (a.amountCount >= 4 && b.amountCount === 0) {
+    return true;
   }
   return a.totalScore > b.totalScore;
 }

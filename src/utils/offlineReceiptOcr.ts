@@ -45,6 +45,7 @@ import {
   shouldPreferSingleFrameCandidate,
   shouldSkipBinarizationFallback,
   shouldSplitWideInterval,
+  whitenDarkOuterBezelEdges,
 } from './PendukungOCRoffline';
 import {
   assembleMappedStripSections,
@@ -2061,12 +2062,12 @@ export function mergeSplitPriceAndTotalLines(text: string): string {
 
 export function normalizeAnchorCategoryLine(rawAnchor: string): string | null {
   const s = rawAnchor.toLowerCase();
-  if (/bund|bung[1l]|\bbum\b|\bb[a4][il]g\b/.test(s)) return 'Category:Bundling';
+  if (/bund|bung[1l]|\bbum\b|\bb[a4][il]g\b|\bcategory\s*[:\s]\s*b[uy]\b/.test(s)) return 'Category:Bundling';
   if (/mix|m[i1l]x|h[i1l]x|n[i1l]x|col\s*mc|\b[nhk][i1l]x\b|c[i1]n[o0][l1\]\)]?[\]\s]*[i1l]x\b/.test(s)) return 'Category:Cimol Mix';
   if (/moz+a|noz+a|hoz+e|maz+a|muzz?a|mazz/.test(s)) return 'Category:Cimol Mozza';
   if (/kuah|kuch|xuah/.test(s)) return 'Category:Cimol Kuah';
   if (/bojot/.test(s)) return 'Category:Cimol Bojot';
-  if (/(?:beef|beet|cim[uo][i1l]\s*[pb]?e[sf]?\b)/.test(s)) return 'Category:Cimol Beef';
+  if (/(?:beef|beet|\bbee\b|cim[uo][i1l]\s*[pb]?e[sf]?\b)/.test(s)) return 'Category:Cimol Beef';
   if (/ayam|ayan|ayar|av[a4][mn]|\by[a4][mn]\b/.test(s)) return 'Category:Cimol Ayam';
   if (/frozen/.test(s)) return 'Category:Cimol Frozen';
   if (/mineral|aqua/.test(s)) return 'Category:Air Mineral';
@@ -2639,14 +2640,16 @@ export function evaluateCategoryBlock(
             : '';
         const bundHint = `${targetRaw} ${isPureWrapContLine(nextRaw) ? nextRaw : ''}`.toLowerCase();
         if (unitPrice === 35000) inferredName = 'Exclusive Tiktok 3in1 Pack';
-        else if (unitPrice === 20000) inferredName = 'Ngeju Ayam SMALL';
+        else if (unitPrice === 20000) inferredName = /beef|sapi|\bbe\b/i.test(bundHint) ? 'Ngeju Beef SMALL' : 'Ngeju Ayam SMALL';
         else if (unitPrice === 22000) inferredName = 'Ngeju Beef SMALL';
         else if (unitPrice === 25000) inferredName = 'Double Ngeju';
         else if (unitPrice === 30000) {
           inferredName = /creamy/i.test(bundHint) ? 'Double Creamy' : 'Double Ngeju';
         }
         else if (unitPrice === 38000) inferredName = 'Ngeju Ayam BIG';
-        else if (unitPrice === 40000) inferredName = 'Ngeju Beef BIG';
+        else if (unitPrice === 40000) {
+          inferredName = /beef|sapi/i.test(bundHint) ? 'Ngeju Beef BIG' : 'Ngeju Ayam BIG';
+        }
       } else if (activeCat.includes('bojot')) {
         if (unitPrice === 12000) inferredName = 'CIMOL BOJOT PORSI BESAR';
         else if (unitPrice === 6000) inferredName = 'CIMOL BOJOT PORSI KECIL';
@@ -3008,22 +3011,31 @@ export function downscaleGrayBilinear(
   const ratioX = w / nw;
   const ratioY = h / nh;
   for (let y = 0; y < nh; y++) {
-    const sy0 = Math.floor(y * ratioY);
-    const sy1 = Math.min(h, Math.max(sy0 + 1, Math.ceil((y + 1) * ratioY)));
+    const fy0 = y * ratioY;
+    const fy1 = Math.min(h, (y + 1) * ratioY);
+    const sy0 = Math.floor(fy0);
+    const sy1 = Math.min(h - 1, Math.ceil(fy1) - 1);
     const dstRow = y * nw;
     for (let x = 0; x < nw; x++) {
-      const sx0 = Math.floor(x * ratioX);
-      const sx1 = Math.min(w, Math.max(sx0 + 1, Math.ceil((x + 1) * ratioX)));
+      const fx0 = x * ratioX;
+      const fx1 = Math.min(w, (x + 1) * ratioX);
+      const sx0 = Math.floor(fx0);
+      const sx1 = Math.min(w - 1, Math.ceil(fx1) - 1);
       let sum = 0;
-      let count = 0;
-      for (let sy = sy0; sy < sy1; sy++) {
+      let wSum = 0;
+      for (let sy = sy0; sy <= sy1; sy++) {
+        const wy = Math.min(sy + 1, fy1) - Math.max(sy, fy0);
+        if (wy <= 0) continue;
         const rowOff = sy * w;
-        for (let sx = sx0; sx < sx1; sx++) {
-          sum += src[rowOff + sx];
-          count++;
+        for (let sx = sx0; sx <= sx1; sx++) {
+          const wx = Math.min(sx + 1, fx1) - Math.max(sx, fx0);
+          if (wx <= 0) continue;
+          const wt = wx * wy;
+          sum += src[rowOff + sx] * wt;
+          wSum += wt;
         }
       }
-      out[dstRow + x] = count > 0 ? Math.round(sum / count) : 255;
+      out[dstRow + x] = wSum > 0 ? Math.min(255, Math.max(0, Math.round(sum / wSum))) : 255;
     }
   }
   return {w: nw, h: nh, data: out};
@@ -3235,12 +3247,16 @@ export function fixThermalFragmentText(text: string): string {
     .replace(/\b(?:mol\s+md|cimol\s+mo)\s*\n+\s*(?:ia|za|zza)\s+p[o0]r[s5][t1l\]]?\s*bes[a4]r\b/gi, 'CIMOL MOZZA PORSI BESAR')
     .replace(/\b(?:mol\s+md|cimol\s+mo)\s*\n+\s*(?:ia|za|zza)\s+p[o0]r[s5][t1l\]]?\s*(?:kecil|kectl|yecil|aectl)\b/gi, 'CIMOL MOZZA PORSI KECIL')
     .replace(/\b(?:cc?imol|cihol|ctmol|c1mol|cinol|cimal|c[i1]kol|clol|ciml)\b/gi, 'CIMOL')
+    .replace(/(?<![A-Za-z])(?:cenbl|cimbl|jimul|c[i1]n[gq]l|s[i1]n[gq]l)(?=\s+(?:8[23]|be|bo|go|ho|mo|ay)\b)/gi, 'CIMOL')
+    .replace(/\b(CIMOL)\s+(?:8[23]|b[23])(?=\s|\d|$)/gi, '$1 BE')
+    .replace(/\b(CIMOL)\s+[gh]o(?=[^\n]*\r?\n\s*(?:jot|j0t)\b)/gi, '$1 BO')
+    .replace(/\b(CIMOL)\s+[gh]o(?=[^\n]*\r?\n\s*(?:zza|zia|11x|iix)\b)/gi, '$1 MO')
     .replace(/\b(?:c[i1]n[o0]l|cim[o0]l|mol)\s+m[d0]\b/gi, 'CIMOL MO')
     .replace(/\b(Ngeju\s+Ay)\s+(20\.000)\s*[;,:]?\s*am\s+(SMALL|BIG)\s+(20\.000)\b/gi, 'Ngeju Ayam $3 $2 1 $4')
     .replace(/\b(Ngeju\s+Ay)\s+(20\.000)\s*[!,;:]?\s*am\s+(SMALL|BIG)\b/gi, 'Ngeju Ayam $3 $2 1 $2')
     .replace(/\b(?:c[i1]n[o0]l|cim[o0]l)\s+m0\b/gi, 'CIMOL MO')
     .replace(/\b(?:porst|pors1|por5i|pors\]|p0rsi)\b/gi, 'PORSI')
-    .replace(/\b(?:be5ar|8esar|bes4r)\b/gi, 'BESAR')
+    .replace(/\b(?:be5ar|8esar|bes4r|5e[s5][ao]r|se[s5][ao]r)\b/gi, 'BESAR')
     .replace(/\b(?:kectl|kbcil|kec\]l|yec[i1]l|aectl)\b/gi, 'KECIL')
     .replace(
       /^([ \t]*)(?:["“”'`(\[]*\s*)?(?:[17Il|!]z[a4]|[17Il|!]{2,4}[A4]?|I[A4])\s+(?=p[o0]r[s5][it1l\]]\s+(?:bes[a4]r|kecil)\b(?![^\n]*\d{1,3}[.,]\d{3}))/gim,
@@ -3276,18 +3292,25 @@ export function fixThermalFragmentText(text: string): string {
     .replace(/\bco(mix)\b/gi, '$1')
     .replace(/\b(?:[mnkh][i1l]x)\s+(boj[o0]?|bqo|mozz?a?|ayam|beef)\b/gi, 'MIX $1')
     .replace(/\b(?:mix\s+moll|[mn][i1l]x\s+(?:w0[12]2|mlz|m0zz?a?)|[km][i1]x\s+[vw][i1][z2]|mix\s+[0o]?j[z2]{2}|m[i1]x\s+m[o0][z2][il1])\b/gi, 'MIX MOZZA')
-    .replace(/\b([tm])\s+(?:mot+a|mc[iz1]ta|mczta)\b/gi, 'T MOZZA')
+    .replace(/\b([tm])\s+(?:mezz?a|mot+a|mc[iz1]ta|mczta)\b/gi, 'T MOZZA')
+    .replace(/\bm[e3]{2}f\b/gi, 'BEEF')
     .replace(/\b(?:mix\s+)?mozz\s+a\s+(ayam|beef)\b/gi, 'MIX MOZZA $1')
     .replace(/\bmozz\s+a\s+(ayam|beef)\b/gi, 'MOZZA $1')
     .replace(/^\s*s[li]\s*ef\s*$/gim, 'BEEF')
     .replace(/^([A-Z]\s+MOZZ?A?)\s+(MIX\s+(?:MOZZ?A|BOJO|AYAM|BEEF)\b)/gim, '$1\n$2')
     .replace(/\btouble\s+ngeju\b/gi, 'Double Ngeju')
-    .replace(/\b(?:hoedu|noedu|noeu|noeju)\b/gi, 'Ngeju')
+    .replace(/(?<![A-Za-z])(?:hoedu|noedu|noeu|noeju|n[gq]e[li1\]j]u|n[ao]e[li1j]u|n[gq]piu|neelu)\s*(ay(?:am)?|be(?:ef)?)(?=\s|$|\d)/gi, 'Ngeju $1')
+    .replace(/\b(?:hoedu|noedu|noeu|noeju|n[gq]e[li1\]j]u|n[ao]e[li1j]u|n[gq]piu|neelu)\b/gi, 'Ngeju')
     .replace(/\bnae[;,]?\s+(ayam|beef|small|big)\b/gi, 'Ngeju $1')
+    .replace(/\b(Ngeju\s+(?:Ay|Ayam))\b([^\n]*?)\r?\n\s*(?:[onm]{1,2}[fmn]?)\s+(shall|smal+l?)\b/gi, '$1$2\nam SMALL')
+    .replace(/\b(Ngeju\s+(?:Be|Beef))\b([^\n]*?)\r?\n\s*(?:[oae]?[fmn]{1,2})\s+(shall|smal+l?)\b/gi, '$1$2\nef SMALL')
+    .replace(/\b(Ngeju\s+Ay)\b([^\n]*?)\r?\n\s*(?:[onm]{1,2})\s+(?:r1[08]|rib|b1g|btg)\b/gi, '$1$2\nam BIG')
+    .replace(/\b(Ngeju\s+Be)\b([^\n]*?)\r?\n\s*(?:[oae]?[fmn]{1,2})\s+(?:r1[08]|rib|b1g|btg)\b/gi, '$1$2\nef BIG')
     .replace(/\b(?:c[i1]mo\]|cimo\))\s+(ayam|beef|bojot|moz+a|mozz?arella)\b/gi, 'Cimol $1')
     .replace(/\bpors[il]\s+keci[\])!1]/gi, 'Porsi Kecil')
     .replace(/\b(Ngeju\s+Ay)\s+(40\.000)\s+0\.00\s*am\b/gi, 'Ngeju Ayam 40.000 1 40.000')
     .replace(/\bcategory\s*[:\s]\s*(?:bund|bung)[\]\s1l)]*(?:ing|i)\b/gi, 'Category:Bundling')
+    .replace(/^\s*category\s*[:\s]\s*b[uy]\s*$/gim, 'Category:Bundling')
     .replace(/\bcategory\s+bundling\b/gi, 'Category:Bundling')
     .replace(/\b(?:category|c[ao]te?[gs]ory)\s*[:\s]\s*c[i1][smn][o0][l1\]!I|]?\s+(?:h[o0]zz[ea]|n[o0]zz[ea]|m[a4]zz[ea]|moz+a)\b/gi, 'Category:Cimol Mozza')
     .replace(/\b(?:category|c[ao]te?[gs]ory)\s*[:\s]\s*c[i1][nm][o0][l1\]!I|]?\s+ay[a4v][mnr]\b/gi, 'Category:Cimol Ayam')
@@ -3439,17 +3462,18 @@ export function fixThermalFragmentText(text: string): string {
     .replace(/\btota[l1\]\)!]\s+qty\s+[i1l|]?te[mnrs]\b/gi, 'Total Qty Item')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:kuah|kuch|xuah|kush|kuzh)\b/gi, 'Category:Cimol Kuah')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:bojot|bojo[t!])\b/gi, 'Category:Cimol Bojot')
-    .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:beef|b[e3]mf|tee!|be[e3]t)\b/gi, 'Category:Cimol Beef')
+    .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:beef|bee|b[e3]mf|tee!|be[e3]t)\b/gi, 'Category:Cimol Beef')
     .replace(/\bcategory\s*:\s*c[i1][nm][o0][l1\]!I|)]?\s*[\]\s]*[mnkh]?[i1l]x\b/gi, 'Category:Cimol Mix')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:moz+a|m[o0]z+a)\b/gi, 'Category:Cimol Mozza')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:ayam|ay[a4]n|ay[a4]m)\b/gi, 'Category:Cimol Ayam')
     .replace(/(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/gi, 'QR BCA')
-    .replace(/\btiktok\s*60\b/gi, 'TIKTOK GO')
+    .replace(/\btiktok\s*(?:60|g[(@C0])(?=\s*[:=-]?\s*\d|\s|$)/gi, 'TIKTOK GO')
+    .replace(/(?<![A-Za-z0-9])(?:ash|suash|sash|cuash|cah|c4sh|ca5h)(?=\s*[:=-]?\s*\d{1,3}[.,]\d{3})/gi, 'CASH')
     .replace(/\b(?:gummary|sumnary)\s*sales\b/gi, 'SUMMARY SALES')
-    .replace(/\b(?:nethod|hethod)\s*of\s*payment\b|\bheth\w*\s+yment\b/gi, 'METHOD OF PAYMENT')
+    .replace(/\b(?:nethod|hethod|netung|het)\s*of\s*pa[ty]m?[e3]nt\b|\bheth\w*\s+yment\b/gi, 'METHOD OF PAYMENT')
     .replace(/\b(?:gwoss|gr[o0]ss|goss)\s*(?:s[ae3]l[e3]s|ses|shles|shes|wes|s[mn][gq][s5]|sags|s[ae][e3]s|sLs|sas)\b/gi, 'GROSS SALES')
     .replace(/(?:^|\b|\[)(?:[\[\]|1il!]*t[e3]m|[1il|]?tem|1?ten|iten|iteh|[i1l]tn)\s*[§$s5]?\s*(?:sales|ales)\b/gi, 'ITEM SALES')
-    .replace(/\bdiscount\s*b(?:[il1]{1,3}|ry)\b,?/gi, 'DISCOUNT BILL')
+    .replace(/\bdis[cs][o0]unt\s*b(?:[il1]{1,3}|ry)\b,?/gi, 'DISCOUNT BILL')
     .replace(/\b(?:sel[i1l]s[i1l][nh]|selish|salish|sel1eth|selisth)\s+(?:u?ang|lang)\b/gi, 'Selisih Uang')
     .replace(/\bselisih\s+uang\s*[:=-]?\s*[®©](?=\s|$)/gi, 'Selisih Uang 0')
     .replace(/\b(?:jumlah|juslah|junlah)\s+(?:u?ang|lang)\b/gi, 'Jumlah Uang')
@@ -3590,7 +3614,19 @@ export function synthesizeBalancedSummaryFromPasses(
   for (const sv of settlementVals) {
     if (sv > 0 && !cashVals.includes(sv)) cashVals.push(sv);
   }
-  const qrVals = collectSet(/(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, false);
+  // Recover printed CASH amount when yellow glare garbled only the word "CASH" (e.g. "Co Se 235.000" right above "QR BCA 258.000")
+  if (!cashVals.some((v) => v > 0)) {
+    for (const t of allTexts) {
+      const mPay = /\bmethod\s*(?:of\s*)?payment\b[\s\S]{0,120}?(\d{1,3}(?:[.,]\d{3})+)[ \t—–\-=|,.:;~_]*\r?\n[ \t—–\-=|,.:;~_]*(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\b/i.exec(t);
+      if (mPay) {
+        const cv = parseInt(mPay[1].replace(/[.,]/g, ''), 10) || 0;
+        if (cv > 0 && cv < targetOmset && !cashVals.includes(cv)) {
+          cashVals.push(cv);
+        }
+      }
+    }
+  }
+  const qrVals = collectSet(/(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca?\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, false);
   const tikVals = collectSet(/\btiktok\s*g[o0]\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, true);
 
   if (cashVals.length === 0 || qrVals.length === 0) return bestText;
@@ -3635,13 +3671,52 @@ export function synthesizeBalancedSummaryFromPasses(
       for (const q of qrVals) {
         if (q <= 0) continue;
         const remTik = targetOmset - c - q;
+        const isDroppedLeadDigit = (full: number, partial: number): boolean => {
+          if (full <= 0 || partial <= 0) return false;
+          const sf = String(Math.round(full));
+          const sp = String(Math.round(partial));
+          return sf.length === sp.length + 1 && sf.endsWith(sp);
+        };
+        const isLastDigitRoundedNoise = (exact: number, noisy: number): boolean => {
+          return (
+            exact > 0 &&
+            noisy > 0 &&
+            exact % 100 === 0 &&
+            noisy % 100 !== 0 &&
+            Math.floor(exact / 10) === Math.floor(noisy / 10)
+          );
+        };
         if (
           remTik > 0 &&
           remTik % 100 === 0 &&
-          tikVals.some((tv) => tv > 0 && isSingleDigitConfusableMoney(remTik, tv)) &&
+          tikVals.some(
+            (tv) =>
+              tv > 0 &&
+              (isSingleDigitConfusableMoney(remTik, tv) ||
+                isDroppedLeadDigit(remTik, tv) ||
+                isLastDigitRoundedNoise(remTik, tv)),
+          ) &&
           !confusableSolutions.some((s) => s.cash === c && s.qr === q && s.tik === remTik)
         ) {
           confusableSolutions.push({cash: c, qr: q, tik: remTik});
+        }
+      }
+    }
+    // Also recover 1-digit OCR confusable CASH (e.g. "235.006" -> "235.000" from moiré 0<->6)
+    if (confusableSolutions.length === 0) {
+      for (const q of qrVals) {
+        if (q <= 0 || q % 100 !== 0) continue;
+        for (const tk of tikVals) {
+          if (tk < 0 || tk % 100 !== 0) continue;
+          const remCash = targetOmset - q - tk;
+          if (
+            remCash > 0 &&
+            remCash % 100 === 0 &&
+            cashVals.some((cv) => cv > 0 && isSingleDigitConfusableMoney(remCash, cv)) &&
+            !confusableSolutions.some((s) => s.cash === remCash && s.qr === q && s.tik === tk)
+          ) {
+            confusableSolutions.push({cash: remCash, qr: q, tik: tk});
+          }
         }
       }
     }
@@ -3689,15 +3764,41 @@ export function synthesizeBalancedSummaryFromPasses(
     return s.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   };
 
-  let out = bestText
-    .replace(
-      /(?<!settlement\s)(?<!total\s)(\bcash\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
-      `$1${fmt(win.cash)}`,
-    )
-    .replace(
-      /((?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
-      `$1${fmt(win.qr)}`,
+  let out = bestText;
+  const cashLabelRe = /(?<!settlement\s)(?<!total\s)(\bcash\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i;
+  if (cashLabelRe.test(out)) {
+    out = out.replace(cashLabelRe, `$1${fmt(win.cash)}`);
+  } else if (win.cash > 0 && /\bmethod\s*(?:of\s*)?payment\b/i.test(out)) {
+    const garbledCashLineRe = /(\bmethod\s*(?:of\s*)?payment[^\n]*\r?\n)([^\n]*\d{1,3}(?:[.,]\d{3})+[^\n]*)(?=\r?\n[^\n]*(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\b)/i;
+    if (garbledCashLineRe.test(out)) {
+      out = out.replace(garbledCashLineRe, `$1CASH ${fmt(win.cash)}`);
+    } else if (/(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\b/i.test(out)) {
+      out = out.replace(
+        /(\r?\n)([^\n]*(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\b)/i,
+        `$1CASH ${fmt(win.cash)}$1$2`,
+      );
+    }
+  }
+  const qrLabelRe = /((?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i;
+  if (qrLabelRe.test(out)) {
+    out = out.replace(qrLabelRe, `$1${fmt(win.qr)}`);
+  } else if (win.qr > 0 && /\btiktok\s*g[o0]\b/i.test(out) && /\bcash\s+\d{1,3}(?:[.,]\d{3})+/i.test(out)) {
+    out = out.replace(
+      /(\r?\n)([^\n]*\btiktok\s*g[o0]\b)/i,
+      `$1QR BCA ${fmt(win.qr)}$1$2`,
     );
+  }
+  if (
+    discount > 0 &&
+    itemSales > 0 &&
+    itemSales - discount === targetOmset &&
+    /\bdiscount\s*bill\s*[:=-]?\s*\(?\s*[\d.!,\s]+\)?/i.test(out)
+  ) {
+    out = out.replace(
+      /(\bdiscount\s*bill\s*[:=-]?\s*)\(?\s*[\d.!,\s]+\)?/i,
+      `$1(${fmt(discount)})`,
+    );
+  }
   if (itemSales > 0 && itemSales - discount === targetOmset && itemSalesRe.test(out)) {
     out = out.replace(
       /(\b(?:[i1l]?t[e3]?[mnr]|[i1l]tn)\s*sales\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
@@ -3744,6 +3845,35 @@ export function synthesizeBalancedSummaryFromPasses(
       /([^\n]*\btiktok\s*g[o0]\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
       `TIKTOK GO ${fmt(win.tik)}`,
     );
+  }
+  const paymentTotalRe = /(\btiktok\s*g[o0]\s*[:=-]?\s*\d{1,3}(?:[.,]\d{3})+[^\n]*\r?\n\s*total\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
+  const curPayTot = paymentTotalRe.exec(out);
+  if (curPayTot) {
+    const curVal = parseInt(curPayTot[2].replace(/[.,]/g, ''), 10) || 0;
+    const sCur = String(curVal);
+    const sTar = String(Math.round(targetOmset));
+    let singleDiff = false;
+    if (sCur.length === sTar.length) {
+      let diffs = 0;
+      for (let k = 0; k < sCur.length; k++) {
+        if (sCur[k] !== sTar[k]) diffs++;
+      }
+      singleDiff = diffs === 1;
+    }
+    if (curVal > 0 && curVal !== targetOmset && (isSingleDigitConfusableMoney(curVal, targetOmset) || singleDiff)) {
+      out = out.replace(paymentTotalRe, `$1${fmt(targetOmset)}`);
+    }
+  }
+  const takeAwayLineRe = /(\btake\s*away\b[^\n\d]{0,12})(\d{1,3}(?:[.,]\d{3})+)/i;
+  const curTakeLine = takeAwayLineRe.exec(out);
+  if (curTakeLine) {
+    const curVal = parseInt(curTakeLine[2].replace(/[.,]/g, ''), 10) || 0;
+    const altTakeMatch = allTexts.some(
+      (t) => extractSummaryMoney(t, /\btake\s*away\b[^\n\d]{0,12}(\d{1,3}(?:[.,]\d{3})+)/i) === targetOmset,
+    );
+    if (curVal > 0 && curVal !== targetOmset && altTakeMatch) {
+      out = out.replace(takeAwayLineRe, `$1${fmt(targetOmset)}`);
+    }
   }
   const jumlahUangVals = collectSet(/\bjumlah\s+uang\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, false);
   const hasCashMovement = /\bcash\s*(?:in|out)\s*[:=-]?\s*[1-9]/i.test(out);
@@ -4057,13 +4187,34 @@ export async function runHighResOfflineReceiptOcr(
     // light/dark mode, atau struk bersih).
     // Mencegah moiré layar LCD berubah menjadi artefak zebra seperti "i B oo Co So oo N".
     if (components.length === 1) {
-      const cleanPrep = prepareCleanSingleFrameGray(
+      const cleanPrepNoPad = prepareCleanSingleFrameGray(
         stripGray,
         stripGridW,
         stripGridH,
         components[0].box,
-        {whiteBorderPad: 16},
+        {whiteBorderPad: 0},
       );
+      if (!cleanPrepNoPad.invertedDarkMode) {
+        whitenDarkOuterBezelEdges(
+          cleanPrepNoPad.w,
+          cleanPrepNoPad.h,
+          cleanPrepNoPad.data,
+          140,
+        );
+      }
+      const cleanPadPx = 16;
+      const cleanPrep = (() => {
+        const nw = cleanPrepNoPad.w + cleanPadPx * 2;
+        const nh = cleanPrepNoPad.h + cleanPadPx * 2;
+        const padded = new Uint8Array(nw * nh);
+        padded.fill(255);
+        for (let y = 0; y < cleanPrepNoPad.h; y++) {
+          const srcOff = y * cleanPrepNoPad.w;
+          const dstOff = (y + cleanPadPx) * nw + cleanPadPx;
+          padded.set(cleanPrepNoPad.data.subarray(srcOff, srcOff + cleanPrepNoPad.w), dstOff);
+        }
+        return {...cleanPrepNoPad, w: nw, h: nh, data: padded};
+      })();
       if (cleanPrep.invertedDarkMode) {
         // Balik stripGray sekali agar jika tetap lanjut ke fallback biner, teks tetap hitam di atas putih
         for (let p = 0; p < stripGray.length; p++) {
@@ -4095,6 +4246,7 @@ export async function runHighResOfflineReceiptOcr(
         let bestCleanConf =
           typeof cleanRec?.data?.confidence === 'number' ? cleanRec.data.confidence : 0;
         let bestCleanAngle = 0;
+        const cleanCandidates: string[] = bestCleanText ? [bestCleanText] : [];
 
         if (shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)) {
           return {
@@ -4145,6 +4297,7 @@ export async function runHighResOfflineReceiptOcr(
               const deskewText = fixThermalFragmentText(fixTabletAndModifierTypos(rawDeskew));
               const deskewConf =
                 typeof deskewRec?.data?.confidence === 'number' ? deskewRec.data.confidence : 0;
+              if (deskewText) cleanCandidates.push(deskewText);
               if (
                 rawDeskew &&
                 shouldPreferSingleFrameCandidate(rawDeskew, deskewConf, bestRawClean, bestCleanConf)
@@ -4178,6 +4331,7 @@ export async function runHighResOfflineReceiptOcr(
             const autoText = fixThermalFragmentText(fixTabletAndModifierTypos(rawAuto));
             const autoConf =
               typeof autoRec?.data?.confidence === 'number' ? autoRec.data.confidence : 0;
+            if (autoText) cleanCandidates.push(autoText);
             if (
               rawAuto &&
               shouldPreferSingleFrameCandidate(rawAuto, autoConf, bestRawClean, bestCleanConf)
@@ -4188,6 +4342,77 @@ export async function runHighResOfflineReceiptOcr(
             }
           } finally {
             await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
+          }
+
+          // Uji kanal merah (Red channel) PENUH tanpa contrast-stretch / bezel-whiten pada lebar ~1350px
+          // (dan ~1550px bila foto summary masih belum seimbang di resolusi tinggi) untuk layar tablet LCD
+          // terkena pantulan lampu kuning (kuning = R+G tinggi, B rendah).
+          if (
+            !cleanPrepNoPad.invertedDarkMode &&
+            stripGridW === targetW &&
+            stripGridH === targetH &&
+            !shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)
+          ) {
+            const redFull = new Uint8Array(targetW * targetH);
+            for (let p = 0; p < redFull.length; p++) {
+              redFull[p] = rgba[p * 4];
+            }
+            const redWidths = [1350, 1550];
+            for (let rwIdx = 0; rwIdx < redWidths.length; rwIdx++) {
+              const redTargetW = redWidths[rwIdx];
+              const redScaleRaw = targetW > 0 ? redTargetW / targetW : 1.0;
+              const redScale = Math.min(redScaleRaw, 1900 / Math.max(1, targetW, targetH));
+              const redScaled =
+                redScale > 1.01
+                  ? upscaleGrayBilinear(targetW, targetH, redFull, redScale)
+                  : redScale < 0.99
+                    ? downscaleGrayBilinear(targetW, targetH, redFull, redScale)
+                    : {w: targetW, h: targetH, data: redFull};
+              const redCanvas = binaryToCanvas(redScaled.w, redScaled.h, redScaled.data);
+              try {
+                const redRec = await recognizeCanvasViaBlob(worker, redCanvas, {text: true}, false);
+                const rawRed = (redRec?.data?.text ?? '').trim();
+                const redText = fixThermalFragmentText(fixTabletAndModifierTypos(rawRed));
+                const redConf =
+                  typeof redRec?.data?.confidence === 'number' ? redRec.data.confidence : 0;
+                if (redText) cleanCandidates.push(redText);
+                if (
+                  rawRed &&
+                  shouldPreferSingleFrameCandidate(rawRed, redConf, bestRawClean, bestCleanConf)
+                ) {
+                  bestRawClean = rawRed;
+                  bestCleanText = redText;
+                  bestCleanConf = redConf;
+                }
+              } finally {
+                releaseCanvasMemory(redCanvas);
+              }
+              const needHighRed =
+                !shouldSkipBinarizationFallback(bestRawClean, bestCleanConf) &&
+                /\b(?:item\s*sales|gross\s*sales|omset|method\s*of\s*payment)\b/i.test(bestCleanText) &&
+                !isSummaryOcrBalanced(bestCleanText);
+              if (!needHighRed) break;
+            }
+          }
+
+          // Jika ini foto SUMMARY SALES tablet yang belum seimbang (mis. 235.006 akibat moiré / pantulan kuning),
+          // jalankan konsensus lintas-pass untuk memperbaiki digit 1-bit yang membingungkan (tanpa mengarang angka).
+          if (
+            /\b(?:item\s*sales|gross\s*sales|omset|method\s*of\s*payment)\b/i.test(bestCleanText) &&
+            !isSummaryOcrBalanced(bestCleanText)
+          ) {
+            const synthBases = [
+              bestCleanText,
+              ...cleanCandidates.filter((t) => t && t !== bestCleanText),
+            ];
+            for (const baseCand of synthBases) {
+              const synthClean = synthesizeBalancedSummaryFromPasses(baseCand, cleanCandidates);
+              if (isSummaryOcrBalanced(synthClean)) {
+                bestCleanText = synthClean;
+                bestRawClean = synthClean;
+                break;
+              }
+            }
           }
         }
 
@@ -4356,6 +4581,9 @@ export async function runHighResOfflineReceiptOcr(
           section === 'summary' && shouldRunFullSummaryRetryLoop(rawPart, components.length);
         if (runFullSummaryRetries) {
           const summaryCandidates: string[] = [rawPart];
+          if (cleanSingleCandidate?.text && cleanSingleCandidate.text !== rawPart) {
+            summaryCandidates.push(cleanSingleCandidate.text);
+          }
           sectionAltTexts = summaryCandidates;
           const tryConsensusStop = (): boolean => {
             if (isSummaryOcrBalanced(rawPart)) return true;
@@ -4776,6 +5004,14 @@ export async function runHighResOfflineReceiptOcr(
             }
             const finalHeaderLines = bestHeaderText ? bestHeaderText.split(/\r?\n/).filter(Boolean) : headerLines;
 
+            const lastCatAnchor = catAnchors[catAnchors.length - 1];
+            const modAnchorLine = scaledLines.find(
+              (ln) =>
+                ln.y0 > lastCatAnchor.y1 + 10 &&
+                /(?:^[-—=_~\s]*modifier[-—=_~\s]*$|\bbumbu\s*(?:1|2|porsi)\b)/i.test(
+                  fixThermalFragmentText(ln.text),
+                ),
+            );
             const topPad = Math.max(4, Math.min(10, Math.round(medLineH * 0.42)));
             const botGap = Math.max(2, Math.min(6, Math.round(medLineH * 0.22)));
             const catParts: string[] = [];
@@ -4788,7 +5024,9 @@ export async function runHighResOfflineReceiptOcr(
               const y1 =
                 ci + 1 < catAnchors.length
                   ? Math.min(stBase.h - 1, catAnchors[ci + 1].y0 - botGap)
-                  : stBase.h - 1;
+                  : modAnchorLine
+                    ? Math.max(y0 + 16, Math.min(stBase.h - 1, modAnchorLine.y0 - botGap))
+                    : stBase.h - 1;
               if (y1 - y0 < 16) continue;
 
               // Map y0..y1 proportionally when boost buffer dimensions differ slightly from stBase
@@ -4821,7 +5059,11 @@ export async function runHighResOfflineReceiptOcr(
                 .filter(
                   (ln) =>
                     ln.y0 >= catAnchors[ci].y0 - topPad &&
-                    (ci + 1 < catAnchors.length ? ln.y1 <= catAnchors[ci + 1].y0 - 1 : true),
+                    (ci + 1 < catAnchors.length
+                      ? ln.y1 <= catAnchors[ci + 1].y0 - 1
+                      : modAnchorLine
+                        ? ln.y1 <= modAnchorLine.y0 - 1
+                        : true),
                 )
                 .map((ln) => ln.text)
                 .join('\n')
@@ -4900,10 +5142,16 @@ export async function runHighResOfflineReceiptOcr(
             }
 
             if (catParts.length > 0) {
-              const combinedText = [...finalHeaderLines, ...catParts].join('\n').trim();
+              const modTailLines = modAnchorLine
+                ? scaledLines
+                    .filter((ln) => ln.y0 >= modAnchorLine.y0)
+                    .map((ln) => fixThermalFragmentText(ln.text))
+                    .filter(Boolean)
+                : [];
+              const combinedItemsOnly = [...finalHeaderLines, ...catParts].join('\n').trim();
               const combinedConf = Math.round(catConfSum / catParts.length);
               const combinedEval = scoreItemsStripAgainstTargets(
-                combinedText,
+                combinedItemsOnly,
                 combinedConf,
                 targetItemSales,
                 targetTotalQty,
@@ -4913,7 +5161,9 @@ export async function runHighResOfflineReceiptOcr(
                 combinedEval.score > bestEval.score
               ) {
                 bestEval = combinedEval;
-                itemsEntry.text = combinedText;
+                itemsEntry.text = modTailLines.length > 0
+                  ? `${combinedItemsOnly}\n---MODIFIER---\n${modTailLines.join('\n')}`
+                  : combinedItemsOnly;
                 itemsEntry.conf = combinedConf;
               }
             }

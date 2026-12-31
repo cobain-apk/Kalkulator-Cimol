@@ -2324,15 +2324,15 @@ export function extractTotalItemSoldFromText(text: string): number | null {
       if (!line) continue;
       const match = labelRegex.exec(line);
       if (!match) continue;
-      const after = line.slice(match.index + match[0].length);
-      const numMatch = /(\d{1,5})/.exec(after);
+      const after = line.slice(match.index + match[0].length).replace(/\s*\d{1,3}[.,-]\d{2,3}\b/g, ' ');
+      const numMatch = /(?:^|[\s:=-])(\d{1,5})\b/.exec(after);
       if (numMatch) {
         blockValue = parseInt(numMatch[1], 10);
       } else {
         for (let nextIdx = i + 1; nextIdx < Math.min(lines.length, i + 3); nextIdx++) {
           const nextLine = lines[nextIdx].trim();
           if (!nextLine) continue;
-          const nextNum = /^(\d{1,5})\b/.exec(nextLine);
+          const nextNum = /^(\d{1,5})\b(?![.,-]\d{2,3})/.exec(nextLine);
           if (nextNum) {
             blockValue = parseInt(nextNum[1], 10);
           }
@@ -3588,7 +3588,13 @@ function getCanonicalReceiptSkuKey(item: ReceiptSubItem): string {
   }
   if (item.category === 'bundling') {
     const size =
-      nameCompact.includes('LARGE') || nameCompact.includes('BESAR') ? 'large' : 'small';
+      nameCompact.includes('LARGE') ||
+      nameCompact.includes('BESAR') ||
+      nameCompact.includes('BIG') ||
+      nameCompact.includes('JUMBO') ||
+      item.size === 'besar'
+        ? 'large'
+        : 'small';
     if (nameCompact.includes('CREAMY')) return `bundling:doublecreamy:${size}`;
     if (
       (nameCompact.includes('NGEJU') || nameCompact.includes('DOUBLE') || nameCompact.includes('DOBLE')) &&
@@ -5019,7 +5025,7 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
         headerLine: string;
         lines: string[];
         seenLineKeys: Set<string>;
-        seenSkuKeys: Set<string>;
+        seenSkuKeys: Map<string, {lineIdx: number; qty: number; complete: boolean}>;
         parsedQtySum: number;
         expectedTotalQty: number;
         hasTotal: boolean;
@@ -5122,12 +5128,24 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
       return `${norm.name}${tail}`;
     };
 
+    const isCompleteVerifiedTriple = (ln: string, catKey?: string): boolean => {
+      const m = /\s+(?:(?:rp|idr)\.?\s*)?(\d{1,3}(?:[.,]\d{3})+)\s+(\d{1,4})\s+(?:(?:rp|idr)\.?\s*)?(\d{1,3}(?:[.,]\d{3})+)$/i.exec(
+        ln.trim(),
+      );
+      if (!m) return false;
+      const up = parseInt(m[1].replace(/[.,]/g, ''), 10) || 0;
+      const qty = parseInt(m[2], 10) || 0;
+      const tot = parseInt(m[3].replace(/[.,]/g, ''), 10) || 0;
+      if (catKey === 'bundling' && up < 15000) return false;
+      return up > 0 && qty > 0 && up * qty === tot;
+    };
+
     const insertMissingLineIntoBlock = (
       blk: {
         headerLine: string;
         lines: string[];
         seenLineKeys: Set<string>;
-        seenSkuKeys: Set<string>;
+        seenSkuKeys: Map<string, {lineIdx: number; qty: number; complete: boolean}>;
         parsedQtySum: number;
         expectedTotalQty: number;
         hasTotal: boolean;
@@ -5147,8 +5165,24 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
         return;
       }
       const skuKey = extractItemSkuKeyForBlock(catKey, normalizedLine);
-      if (blk.seenLineKeys.has(dedupeKey) || blk.seenSkuKeys.has(skuKey)) return;
+      const candComplete = isCompleteVerifiedTriple(normalizedLine, catKey);
+      const existingSku = blk.seenSkuKeys.get(skuKey);
+      if (existingSku) {
+        // Upgrade an earlier clipped/garbled line (e.g. "Ngeju Ayam BIG 40.000 1 SENN")
+        // when a later photo has the complete verified triple ("NGEJU AYAM BIG 40.000 1 40.000").
+        if (!existingSku.complete && candComplete && existingSku.lineIdx >= 0 && existingSku.lineIdx < blk.lines.length) {
+          const oldLine = blk.lines[existingSku.lineIdx];
+          blk.seenLineKeys.delete(normalizeDedupeKey(oldLine));
+          blk.lines[existingSku.lineIdx] = normalizedLine;
+          blk.seenLineKeys.add(dedupeKey);
+          blk.parsedQtySum = blk.parsedQtySum - existingSku.qty + candQty;
+          blk.seenSkuKeys.set(skuKey, {lineIdx: existingSku.lineIdx, qty: candQty, complete: true});
+        }
+        return;
+      }
+      if (blk.seenLineKeys.has(dedupeKey)) return;
 
+      let insertedIdx: number;
       // If category already closed with Total, ONLY allow filling missing unique SKUs when qty sum < printed Total
       // (recovers missing "Cimol Ayam Kuah Keju" from RINGKASAN without ever inflating Mix or complete categories!)
       if (blk.hasTotal) {
@@ -5159,15 +5193,21 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
         const totIdx = blk.lines.findIndex((existing) => isCategoryTotalLine(existing));
         if (totIdx >= 0) {
           blk.lines.splice(totIdx, 0, normalizedLine);
+          insertedIdx = totIdx;
+          for (const [k, v] of blk.seenSkuKeys.entries()) {
+            if (v.lineIdx >= totIdx) {
+              blk.seenSkuKeys.set(k, {...v, lineIdx: v.lineIdx + 1});
+            }
+          }
         } else {
-          blk.lines.push(normalizedLine);
+          insertedIdx = blk.lines.push(normalizedLine) - 1;
         }
       } else {
-        blk.lines.push(normalizedLine);
+        insertedIdx = blk.lines.push(normalizedLine) - 1;
       }
 
       blk.seenLineKeys.add(dedupeKey);
-      blk.seenSkuKeys.add(skuKey);
+      blk.seenSkuKeys.set(skuKey, {lineIdx: insertedIdx, qty: candQty, complete: candComplete});
       blk.parsedQtySum += candQty;
     };
 
@@ -5186,7 +5226,7 @@ export function preprocessDretailByReportNo(rawText: string): string[] {
           headerLine,
           lines: [],
           seenLineKeys: new Set<string>(),
-          seenSkuKeys: new Set<string>(),
+          seenSkuKeys: new Map<string, {lineIdx: number; qty: number; complete: boolean}>(),
           parsedQtySum: 0,
           expectedTotalQty: 0,
           hasTotal: false,

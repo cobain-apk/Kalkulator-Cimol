@@ -2608,11 +2608,29 @@ function extractDretailTripleNumberItems(
     return null;
   }
 
+  const sanitizePrefixBeforeTriple = (rawPrefix: string): string => {
+    const trimmed = rawPrefix.replace(/^[\s.,:=+-]+|[\s.,:=+-]+$/g, '').trim();
+    if (!trimmed.includes('\n')) return trimmed;
+    const prefixLines = trimmed
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (prefixLines.length < 2) return trimmed;
+    const lastLine = prefixLines[prefixLines.length - 1];
+    const hasEarlierPricedOrClippedLine = prefixLines
+      .slice(0, -1)
+      .some((l) => /\d{1,3}(?:[.,]\d{3})+/.test(l));
+    if (
+      hasEarlierPricedOrClippedLine &&
+      DRETAIL_MENU_STARTER_REGEX.test(lastLine)
+    ) {
+      return lastLine;
+    }
+    return trimmed;
+  };
+
   const items: ExtractedBlockItem[] = [];
-  let currentPrefix = cleaned
-    .slice(0, matches[0].start)
-    .replace(/^[\s.,:=+-]+|[\s.,:=+-]+$/g, '')
-    .trim();
+  let currentPrefix = sanitizePrefixBeforeTriple(cleaned.slice(0, matches[0].start));
 
   for (let i = 0; i < matches.length; i++) {
     const curr = matches[i];
