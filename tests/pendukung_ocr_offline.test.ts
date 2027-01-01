@@ -542,8 +542,15 @@ test('PendukungOCRoffline/menuItemDisplay: normalisasi CIMOL AY/BE/BO/MO, kapita
   const accordionSnippet = panelSource.slice(accordionIdx - 500, accordionEndIdx);
   assert.ok(!accordionSnippet.includes('truncate'), 'Header & item list tidak boleh memakai truncate/ellipsis');
   assert.ok(accordionSnippet.includes('normalizeMenuItemDisplayName('));
-  assert.ok(accordionSnippet.includes('Qty Cocok'));
+  assert.ok(accordionSnippet.includes('QTY Cocok'));
+  assert.ok(accordionSnippet.includes('Omset Cocok'));
   assert.ok(accordionSnippet.includes('whitespace-nowrap'));
+  assert.ok(panelSource.includes('Total QTY Cocok'));
+  assert.ok(panelSource.includes('Total QTY Selisih'));
+  assert.ok(panelSource.includes('Total Omset Cocok'));
+  assert.ok(panelSource.includes('Total Omset Selisih'));
+  assert.ok(!panelSource.includes("'Item Selisih'"));
+  assert.ok(!panelSource.includes("'Item Cocok'"));
 });
 
 test('Core OCR normalization: gabung wrap harga tanpa titik, perbaiki typo aman, & jaga anti-halusinasi angka/cabang', async () => {
@@ -1088,5 +1095,155 @@ test('Regression: ASH/SUASH/TIKTOK G(, NgeluBe + of SHALL, CENBL 82 + 5ESOR, dan
   const strip1 = 'Level Pedas Porsi Kecil\nTopping Untuk Porsi Kecil\n---SUMMARY SALES---\nITEM SALES 596.000\nCASH 258.000\nQR BCA 258.000';
   assert.equal(classifyStripSection(strip0, 0, 2), 'items');
   assert.equal(classifyStripSection(strip1, 1, 2), 'summary');
+});
+
+test('Report 26-0295 regression: spaced thousands, WSET/WETHOD, ReportNo header, modifier bullets, dan skor summary seimbang', async () => {
+  const {fixThermalFragmentText, isSummaryOcrBalanced, scoreSummaryOcrPass} = await import(
+    '../src/utils/offlineReceiptOcr'
+  );
+  const {assembleMappedStripSections} = await import('../src/utils/Mapping/stripSectionMapper');
+  const {normalizeModifierLineNoise} = await import(
+    '../src/utils/PendukungOCRoffline/modifierLineNormalizer'
+  );
+  const fixedFrag = fixThermalFragmentText(
+    [
+      'CIMOL BOJUT AA ALUN ALUN BEKASI',
+      '| Jl. Pramuka No.59, R1.006/RW 00',
+      'OP : Jasirt4',
+      '-  ReportNo : 26-0295',
+      'WSET 288 . 500',
+      'WETHOD OF PAYMENT',
+      'OMSET 286 . 500',
+      'Void Itam 0',
+      'Total Qty Item Penjualan 26',
+    ].join('\n'),
+  );
+  assert.ok(fixedFrag.includes('BOJOT'), fixedFrag);
+  assert.ok(fixedFrag.includes('RT.006/RW.00'), fixedFrag);
+  assert.ok(fixedFrag.includes('Jasir14'), fixedFrag);
+  assert.ok(fixedFrag.includes('ReportNo : 26-0295'), fixedFrag);
+  assert.ok(fixedFrag.includes('OMSET 288.500'), fixedFrag);
+  assert.ok(fixedFrag.includes('METHOD OF PAYMENT'), fixedFrag);
+  assert.ok(fixedFrag.includes('OMSET 286.500'), fixedFrag);
+  assert.ok(fixedFrag.includes('Void Item 0'), fixedFrag);
+
+  const assembled = assembleMappedStripSections([
+    {
+      section: 'items',
+      conf: 87,
+      text: 'CIMOL BOJOT AA\n-  ReportNo : 26-0295\nCIMOL AY 11.000 1 11.000\n“AM PORSI KECIL',
+    },
+    {
+      section: 'modifier',
+      conf: 83,
+      text: 'Bumbu Porsi BLATER 17\n~Ba lado 12\nTopping Untuk Porsi Kecil 1\n(Bawang Putih Goreng 17',
+    },
+    {
+      section: 'summary',
+      conf: 81,
+      text: 'ITEM SALES 288.000\nDISCOUNT BILL (1.500)\nGROSS SALES 286 . 500\nOMSET 286 . 500\nCASH 150.000\nQR BCA 127.000\nTIKTOK GO 9.500',
+    },
+  ]);
+  const [itemsPart, modPart] = assembled.assembledText.split('---MODIFIER---');
+  assert.ok(itemsPart.includes('ReportNo : 26-0295'), assembled.assembledText);
+  assert.ok(itemsPart.includes('AM PORSI KECIL'), assembled.assembledText);
+  assert.ok(!modPart.includes('ReportNo'), assembled.assembledText);
+
+  const balancedSpaced =
+    'ITEM SALES 288.000\nDISCOUNT ari, (1.500)\nGROSS SALES 288 . 500\nOMSET 286 . 500\nCASH 150.000\nQR BCA 127.000\nTIKTOK GO 9.500\nVoid Item 0\nTotal Qty Item Penjualan 26\nTotal Settlement Cash 150.000\nJumlah Uang 150.000\nSelisih Uang -0';
+  const garbledSummary =
+    'SUMMARY SALES\nITEM SALES 288.000\nDISCOUNT BILL (1.500)\nGROSS SALES 288.500\nWSET 288.500\nWETHOD OF PAYMENT\nCASH 150.000\nQR BCA 127.000\nTIKTOK GO 9.500\nTotal Qty Item Penjualan ng\nSelisih Uang 9';
+  assert.ok(
+    scoreSummaryOcrPass(balancedSpaced, 81) > scoreSummaryOcrPass(garbledSummary, 77),
+    'Pass balanced spaced-thousands harus mengalahkan pass WSET yang tidak seimbang',
+  );
+  assert.equal(isSummaryOcrBalanced(balancedSpaced), true);
+
+  const modNorm = normalizeModifierLineNoise(
+    'Bumbu Porsi BLATER 7\n~Ba lado 12\nTopping Untuk Porsi Kecil 1(\n(Bawang Putih Goreng 17',
+  );
+  assert.ok(modNorm.includes('Bumbu Porsi Besar 7'), modNorm);
+  assert.ok(modNorm.includes('-Balado 12'), modNorm);
+  assert.ok(modNorm.includes('-Bawang Putih Goreng 17'), modNorm);
+});
+
+test('Total Qty Item Penjualan 26 vs 28: koreksi 1-digit confusable, konsensus lintas pass, & anti-masking selisih nyata', async () => {
+  const {reconcileSummaryTotalQtyText, pickConsensusTotalQtyFromPasses} = await import(
+    '../src/utils/PendukungOCRoffline/summaryBalanceGuard'
+  );
+  const {parseReceiptFromText} = await import('../src/constants/receiptParser');
+
+  // 1. Koreksi 28 -> 26 (konfusabel 6<->8) termasuk typo label Oty
+  const r1 = reconcileSummaryTotalQtyText('Total Omset 286.500\nTotal Qty Item Penjualan 28', 26);
+  assert.equal(r1.replaced, true);
+  assert.ok(r1.text.includes('Total Qty Item Penjualan 26'), r1.text);
+
+  const r2 = reconcileSummaryTotalQtyText('Total Omset 286.500\nTotal Oty Item Penjualan 28', 26);
+  assert.equal(r2.replaced, true);
+  assert.ok(r2.text.includes('26'), r2.text);
+
+  // 2. Tolak koreksi bila bukan 1-digit confusable dan tidak muncul di pass lain (4<->8 bukan confusable)
+  const rNo = reconcileSummaryTotalQtyText('Total Omset 286.500\nTotal Qty Item Penjualan 28', 24);
+  assert.equal(rNo.replaced, false);
+  assert.ok(rNo.text.includes('28'), rNo.text);
+
+  // 3. Konsensus lintas pass memilih 26 bila muncul >= 2 kali vs 28 sekali
+  const consensus = pickConsensusTotalQtyFromPasses(
+    'Total Qty Item Penjualan 28',
+    ['Total Qty Item Penjualan 28', 'Total Qty Item Penjualan 26', 'Total Qty Item Penjualan 26'],
+  );
+  assert.equal(consensus, 'Total Qty Item Penjualan 26');
+
+  // 4. End-to-end parser pada 26-0295: saat semua baris item tepat Rp 288.000 = 286.500 + 1.500 (26 porsi),
+  //    Total Qty terbaca 28 diperbaiki otomatis menjadi 26
+  const receipt295Balanced = [
+    '---Shift Report Settlement---',
+    'ReportNo : 26-0295',
+    'Category:Cimol Ayam',
+    'CIMOL AYAM PORSI BESAR 22.000 1 22.000',
+    'CIMOL AYAM PORSI KECIL 11.000 1 11.000',
+    'Total 2 33.000',
+    'Category:Cimol Bojot',
+    'CIMOL BOJOT PORSI BESAR 12.000 2 24.000',
+    'CIMOL BOJOT PORSI KECIL 6.000 13 78.000',
+    'Total 15 102.000',
+    'Category:Cimol Kuah',
+    'Cimol Ayam Kuah Keju 15.000 1 15.000',
+    'Total 1 15.000',
+    'Category:Cimol Mix',
+    'MIX BOJOT AYAM 17.000 1 17.000',
+    'MIX MOZZA AYAM 22.000 1 22.000',
+    'Total 2 39.000',
+    'Category:Cimol Mozza',
+    'CIMOL MOZZA PORSI BESAR 22.000 3 66.000',
+    'CIMOL MOZZA PORSI KECIL 11.000 3 33.000',
+    'Total 6 99.000',
+    '---SUMMARY SALES---',
+    'ITEM SALES 288.000',
+    'DISCOUNT BILL (1.500)',
+    'GROSS SALES 286.500',
+    'OMSET 286.500',
+    '---METHOD OF PAYMENT---',
+    'CASH 150.000',
+    'QR BCA 127.000',
+    'TIKTOK GO 9.500',
+    'Total 286.500',
+    'Total Omset 286.500',
+    'Total Qty Item Penjualan 28',
+    'Total Settlement Cash 150.000',
+    'Jumlah Uang 150.000',
+    'Selisih Uang -0',
+  ].join('\n');
+  const parsedBalanced = parseReceiptFromText(receipt295Balanced);
+  assert.equal(parsedBalanced.parsedItemsOmset, 288000);
+  assert.equal(parsedBalanced.totalItemSoldReceipt, 26);
+
+  // 5. Anti-masking: bila ada item yang benar-benar hilang (ITEM SALES belum cocok), 28 TIDAK boleh diubah!
+  const receipt295Missing = receipt295Balanced.replace(
+    'CIMOL AYAM PORSI KECIL 11.000 1 11.000\n',
+    '',
+  );
+  const parsedMissing = parseReceiptFromText(receipt295Missing);
+  assert.equal(parsedMissing.totalItemSoldReceipt, 28);
 });
 

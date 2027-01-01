@@ -22,3 +22,4 @@ export * from './mozzaFragmentReconstructor';
 export * from './stripTextArtifactCleaner';
 export * from './modifierStripEvaluator';
 export * from './modifierLineNormalizer';
+export * from './receiptImagePolish';

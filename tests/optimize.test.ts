@@ -451,3 +451,86 @@ test('Optimize/sessionDraftStore: migrasi kunci lama, CRUD draf SO, & pemulihan 
   clearActiveSoId(quotaStorage);
   assert.equal(readActiveSoId(quotaStorage), null);
 });
+
+test('Zero-PNG PGM/PPM encoder, deduplikasi setWorkerParametersCached, dan fast polish/dash suppression', async () => {
+  const {
+    encodeGrayAsPgmBytes,
+    encodeRgbaAsPpmBytes,
+    setWorkerParametersCached,
+  } = await import('../src/utils/tesseractWorker');
+  const {
+    applyGentleStrokePolish,
+    suppressHorizontalDashDividers,
+  } = await import('../src/utils/PendukungOCRoffline/receiptImagePolish');
+
+  // 1. PGM P5 exact byte layout
+  const gray = new Uint8Array([10, 20, 30, 40, 50, 60]);
+  const pgm = encodeGrayAsPgmBytes(3, 2, gray);
+  const pgmHeader = new TextDecoder().decode(pgm.subarray(0, 11));
+  assert.equal(pgmHeader, 'P5\n3 2\n255\n');
+  assert.deepEqual(Array.from(pgm.subarray(11)), [10, 20, 30, 40, 50, 60]);
+
+  // 2. PPM P6 exact byte layout
+  const rgba = new Uint8ClampedArray([1, 2, 3, 255, 4, 5, 6, 128]);
+  const ppm = encodeRgbaAsPpmBytes(2, 1, rgba);
+  const ppmHeader = new TextDecoder().decode(ppm.subarray(0, 11));
+  assert.equal(ppmHeader, 'P6\n2 1\n255\n');
+  assert.deepEqual(Array.from(ppm.subarray(11)), [1, 2, 3, 4, 5, 6]);
+
+  // 3. setWorkerParametersCached skips duplicate IPC calls
+  let ipcCalls = 0;
+  const mockWorker = {
+    setParameters: async () => {
+      ipcCalls += 1;
+    },
+  } as unknown as Parameters<typeof setWorkerParametersCached>[0];
+  await setWorkerParametersCached(mockWorker, {tessedit_pageseg_mode: '6', preserve_interword_spaces: '1'});
+  await setWorkerParametersCached(mockWorker, {tessedit_pageseg_mode: '6', preserve_interword_spaces: '1'});
+  await setWorkerParametersCached(mockWorker, {tessedit_pageseg_mode: '6'});
+  assert.equal(ipcCalls, 1);
+  await setWorkerParametersCached(mockWorker, {tessedit_pageseg_mode: '7'});
+  assert.equal(ipcCalls, 2);
+
+  // 4. applyGentleStrokePolish identity gamma vs non-identity gamma preserves dimensions & sharp text
+  const w = 40;
+  const h = 40;
+  const img = new Uint8Array(w * h).fill(255);
+  for (let y = 10; y < 30; y++) img[y * w + 10] = 20;
+  const polId = applyGentleStrokePolish(w, h, img, {smoothBlend: 0.25, gamma: 1.0});
+  const polGam = applyGentleStrokePolish(w, h, img, {smoothBlend: 0.25, gamma: 1.48});
+  assert.equal(polId.length, w * h);
+  assert.equal(polGam.length, w * h);
+  assert.ok(polGam[20 * w + 10] < 60);
+  assert.equal(polGam[0], 255);
+
+  // 5. suppressHorizontalDashDividers removes wide dashed rule without erasing tall glyph or inline hyphen
+  const dw = 140;
+  const dh = 60;
+  const dImg = new Uint8Array(dw * dh).fill(255);
+  // Row of 8 dashes across width
+  for (let k = 0; k < 8; k++) {
+    const sx = 6 + k * 16;
+    for (let y = 12; y <= 14; y++) {
+      for (let x = sx; x < sx + 9; x++) dImg[y * dw + x] = 10;
+    }
+  }
+  // Tall glyph + inline hyphen + tall glyph on lower row
+  for (let y = 32; y <= 48; y++) {
+    dImg[y * dw + 30] = 10;
+    dImg[y * dw + 31] = 10;
+    dImg[y * dw + 46] = 10;
+    dImg[y * dw + 47] = 10;
+  }
+  for (let y = 39; y <= 40; y++) {
+    for (let x = 35; x <= 42; x++) dImg[y * dw + x] = 10;
+  }
+  const res = suppressHorizontalDashDividers(dw, dh, dImg, {
+    inkThresh: 215,
+    minClusterDashes: 4,
+    minClusterSpanRatio: 0.1,
+  });
+  assert.ok(res.removedCount >= 8);
+  assert.equal(res.data[13 * dw + 8], 255); // dash erased
+  assert.equal(res.data[40 * dw + 38], 10); // inline hyphen preserved
+});
+

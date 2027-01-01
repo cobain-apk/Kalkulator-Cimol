@@ -20,6 +20,8 @@ const PURE_MODIFIER_NOISE_LINES: readonly RegExp[] = [
   /^[-—*•~\s]*\[[A-Za-z]\s*:\s*$/,
   /^[-—*•~\s]*[A-Za-z]\s+\d+\?\s*$/,
   /^[-—*•=_~\s]{2,}[a-z]{1,3}\.?\s+[a-z]{1,3}\.?\s+[a-z]{1,2}\s*$/i,
+  /^(?:eR\s+an\.?|ee\s+TU\s+aa|un\.\s+a\s+a\b.*)$/i,
+  /^[-—*•=_~\s.]*(?:[a-z]{1,2}\s+){3,}[a-z.=—_\s]*$/i,
 ];
 
 /**
@@ -34,12 +36,17 @@ export function normalizeModifierLineNoise(text: string): string {
     if (PURE_MODIFIER_NOISE_LINES.some((re) => re.test(ln))) continue;
 
     ln = ln
+      .replace(/^[|!.,;:\s]+(?=[-—*•~“”'"A-Za-z])/, '')
       .replace(/^(?:[A-Za-z]{1,2}[—\-_=.]*\s+|[.\-_—]+\s+)(?=-?(?:Lv|Double|Ngeju|Menu|Cimol|Topping|Bumbu|Level|Tidak|Daun|Bawang|Asin|Ayam|Balado|Barbeque|Jagung|Extra)\b)/i, '')
       .replace(/^[.\-_—\s]+(?=_)/, '')
+      .replace(/\b(?:ba\s+lado)\b/gi, 'Balado')
+      .replace(/\b(?:barbegue|barbe[qg]ue)\b/gi, 'Barbeque')
+      .replace(/^[~“”"'`•*(]+\s*(?=(?:Lv|Jagung|Balado|Barbeque|Asin|Ayam|Extra|Bawang|Daun|Tidak)\b)/i, '-')
       .replace(/^_((?:Cimol|Tidak|Daun|Bawang|Asin|Balado|Barbeque|Jagung|Lv)\b)/i, '-$1')
       .replace(/\s*\|\s*MODIFIER\b.*$/i, '')
       .replace(/(^|\s)-?Bumbu\s+MODIFIER\b/gi, '$1-Bumbu')
       .replace(/\b(?:bumpy|bumby|busby|bunty|bunby|bunbu|buny)\b/gi, 'Bumbu')
+      .replace(/\b(bumbu\s+porsi)\s+bl[ae]ter\b/gi, '$1 Besar')
       .replace(/\b(?:ayan|avan)\b/gi, 'Ayam')
       .replace(/\b(?:bawang|bayiang|pawang)\b/gi, 'Bawang')
       .replace(/\b(?:pedag|pegas|pedaj|peas|peds)\b/gi, 'Pedas')
@@ -49,9 +56,14 @@ export function normalizeModifierLineNoise(text: string): string {
       .replace(/\bput\s+ih\b|\bputin\b/gi, 'Putih')
       .replace(/\b(?:tod|ruth)\s+putih\s+goreng\b/gi, 'Bawang Putih Goreng')
       .replace(/\b(?:wall|shall)\s+menu\b/gi, 'SMALL Menu')
+      .replace(/\b(Topping\s+Untuk\s+Porsi\s+(?:Besar|Kecil))(\s+\d+)?\s*\(\s*(Bawang\s+Putih\s+Goreng\b)/gi, (_, h: string, tok: string | undefined, child: string) => {
+        const cleanTok = (tok ?? '').trim();
+        return `${h}${cleanTok ? ` ${cleanTok}(` : ''}\n-${child}`;
+      })
       .replace(/\btoping\b/gi, 'Topping')
       .replace(/\bpors;\s*/gi, 'Porsi ')
       .replace(/\bbes[a@](?=\s+\d|\s*$)/gi, 'Besar')
+      .replace(/^(Bawang\s+Putih\s+Goreng\b)/i, '-$1')
       .replace(/\bnaeiu\s+ayam\s+small\b/gi, 'Ngeju Ayam SMALL')
       .replace(/\bd[o0]u?b[l1]e\s+(?:n[aeg]e[;,]?ju|noeju|noedu|naeiu|heju)\b/gi, 'Double Ngeju')
       .replace(/\bd[o0]u?b[l1]e\s+cre[a4]m[yv]\b/gi, 'Double Creamy')

@@ -1,0 +1,13 @@
+{
+  "appId": "com.cimolbojotaa.hitungcimol",
+  "appName": "Hitung Cimol",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#eef1f6",
+    "captureInput": true
+  }
+}

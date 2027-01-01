@@ -1,4 +1,5 @@
 import {normalizeOfflineReceiptText} from '../utils/offlineReceiptNormalizer';
+import {isSingleDigitConfusableInt} from '../utils/PendukungOCRoffline/categoryPriceGuard';
 import {
   CIMOL_CATEGORIES,
   DEFAULT_PORTION_PRICES,
@@ -3834,7 +3835,7 @@ export function parseReceiptFromText(text: string): ParsedReceiptTextResult {
     .map((c) => sliceAfterSettlementHeader(c))
     .join('\n\n')
     .trim();
-  const totalItemSoldReceipt = postSettlementSummaryText
+  const rawTotalItemSoldReceipt = postSettlementSummaryText
     ? extractTotalItemSoldFromText(postSettlementSummaryText)
     : null;
   let detectedPayments = postSettlementSummaryText
@@ -3846,18 +3847,35 @@ export function parseReceiptFromText(text: string): ParsedReceiptTextResult {
   const rawPrintedOmset = detectedPayments.printedOmset ?? detectedPayments.totalOmset ?? 0;
   const rawPrintedDiscount =
     detectedPayments.printedDiscount ?? detectedPayments.tiktokGoDiscount ?? 0;
-  if (parsedItemsOmset > 0 && rawPrintedOmset > 0) {
-    if (parsedItemsOmset === rawPrintedOmset + rawPrintedDiscount) {
-      detectedPayments = finalizeDetectedPayments({
-        ...detectedPayments,
-        grossSales: parsedItemsOmset,
-        tiktokGoDiscount: rawPrintedDiscount,
-        printedDiscount: rawPrintedDiscount,
-        totalOmset: rawPrintedOmset,
-        printedOmset: rawPrintedOmset,
-      });
-    }
+  const exactItemsBalanceOmset =
+    parsedItemsOmset > 0 &&
+    rawPrintedOmset > 0 &&
+    parsedItemsOmset === rawPrintedOmset + rawPrintedDiscount;
+  if (exactItemsBalanceOmset) {
+    detectedPayments = finalizeDetectedPayments({
+      ...detectedPayments,
+      grossSales: parsedItemsOmset,
+      tiktokGoDiscount: rawPrintedDiscount,
+      printedDiscount: rawPrintedDiscount,
+      totalOmset: rawPrintedOmset,
+      printedOmset: rawPrintedOmset,
+    });
   }
+
+  // Validasi silang Total Qty Item Penjualan: hanya koreksi bila seluruh baris item non-bundling
+  // sudah cocok tepat ke ITEM SALES = OMSET + DISCOUNT DAN perbedaan qty tepat 1 digit confusable
+  // (mis. 26 terbaca 28 akibat tinta termal). Tidak pernah menyembunyikan item yang benar-benar hilang.
+  const parsedMenuQty = subItems.reduce((sum, it) => sum + Math.max(0, it.qty), 0);
+  const hasBundlingItem = subItems.some((it) => it.category === 'bundling');
+  const totalItemSoldReceipt =
+    rawTotalItemSoldReceipt !== null &&
+    exactItemsBalanceOmset &&
+    !hasBundlingItem &&
+    parsedMenuQty > 0 &&
+    rawTotalItemSoldReceipt !== parsedMenuQty &&
+    isSingleDigitConfusableInt(rawTotalItemSoldReceipt, parsedMenuQty)
+      ? parsedMenuQty
+      : rawTotalItemSoldReceipt;
 
   const hasDretailData =
     subItems.length > 0 || hasAnyDetectedPayment(detectedPayments);

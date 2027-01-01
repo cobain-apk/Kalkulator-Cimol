@@ -2,7 +2,11 @@ import type Tesseract from 'tesseract.js';
 import {
   OCR_PSM,
   acquireReusableTesseractWorker,
+  encodeGrayAsPgmBytes,
   releaseReusableTesseractWorker,
+  setWorkerParametersCached,
+  type OcrPsmMode,
+  type TesseractImageInput,
 } from './tesseractWorker';
 import {
   estimateSalesOcrDataUrlBytes,
@@ -34,8 +38,10 @@ import {
   isValidUnitPriceForCategory,
   normalizeModifierLineNoise,
   parseTsvLinesAtScale,
+  pickConsensusTotalQtyFromPasses,
   prepareCleanSingleFrameGray,
   reconcileCategoryAwarePriceQtyTotal,
+  reconcileSummaryTotalQtyText,
   reconstructMozzaAndTotalFragments,
   releaseCanvasMemory,
   resolveCategoryCandidateLimit,
@@ -45,7 +51,10 @@ import {
   shouldPreferSingleFrameCandidate,
   shouldSkipBinarizationFallback,
   shouldSplitWideInterval,
+  applyGentleStrokePolish,
+  suppressHorizontalDashDividers,
   whitenDarkOuterBezelEdges,
+  whitenThinOuterMargin,
 } from './PendukungOCRoffline';
 import {
   assembleMappedStripSections,
@@ -107,7 +116,7 @@ export function classifyReceiptPaperMask(
     const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
     const sat = maxC - minC;
     const redExcess = r - Math.max(g, b);
-    const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+    const lum = (19595 * r + 38470 * g + 7471 * b + 32768) >> 16;
     gray[p] = lum;
 
     // Kertas termal & layar tablet putih/netral/dingin/redup, tolak meja/silau merah, kayu, & granit gelap
@@ -916,49 +925,51 @@ export function detectReceiptStripComponents(
     const ch = Math.max(1, y1 - y0 + 1);
     const ownerMask = new Uint8Array(cw * ch);
 
-    const hasOtherCompNear = (gx: number, gy: number): boolean => {
-      const cdx = Math.min(dw - 1, Math.floor(gx / scale));
-      const cdy = Math.min(dh - 1, Math.floor(gy / scale));
-      for (let oy = -2; oy <= 2; oy++) {
-        const ny = cdy + oy;
-        if (ny < 0 || ny >= dh) continue;
-        const r = ny * dw;
-        for (let ox = -3; ox <= 3; ox++) {
-          const nx = cdx + ox;
-          if (nx < 0 || nx >= dw) continue;
-          const lbl = dilatedLabels[r + nx];
-          if (lbl !== 0 && lbl !== comp.id) return true;
+    // Prekomputasi peta jarak komponen lain (dilasi 3x2 pada grid dw*dh) agar cek tetangga O(1)
+    const otherNearMask = new Uint8Array(dTotal);
+    for (let cy = 0; cy < dh; cy++) {
+      const r = cy * dw;
+      for (let cx = 0; cx < dw; cx++) {
+        const lbl = dilatedLabels[r + cx];
+        if (lbl !== 0 && lbl !== comp.id) {
+          const yA = cy > 2 ? cy - 2 : 0;
+          const yB = cy + 2 < dh ? cy + 2 : dh - 1;
+          const xA = cx > 3 ? cx - 3 : 0;
+          const xB = cx + 3 < dw ? cx + 3 : dw - 1;
+          for (let ny = yA; ny <= yB; ny++) {
+            const nr = ny * dw;
+            for (let nx = xA; nx <= xB; nx++) {
+              otherNearMask[nr + nx] = 1;
+            }
+          }
         }
       }
-      return false;
-    };
+    }
 
-    const findNeighborBoundsForRow = (dy: number, curLdx: number, curRdx: number) => {
-      let leftOtherMaxDx = -1;
-      let rightOtherMinDx = dw;
-      for (let oy = -2; oy <= 2; oy++) {
-        const ny = dy + oy;
-        if (ny < 0 || ny >= dh) continue;
+    const rowBoundsL = new Int32Array(dh).fill(-1);
+    const rowBoundsR = new Int32Array(dh).fill(dw);
+    for (let dy = 0; dy < dh; dy++) {
+      let lMax = -1;
+      let rMin = dw;
+      const yA = dy > 2 ? dy - 2 : 0;
+      const yB = dy + 2 < dh ? dy + 2 : dh - 1;
+      for (let ny = yA; ny <= yB; ny++) {
         const r = ny * dw;
-        for (let x = curLdx - 1; x >= Math.max(0, curLdx - 24); x--) {
+        for (let x = 0; x < dw; x++) {
           const lbl = dilatedLabels[r + x];
           if (lbl !== 0 && lbl !== comp.id) {
-            if (x > leftOtherMaxDx) leftOtherMaxDx = x;
-            break;
-          }
-        }
-        for (let x = curRdx + 1; x <= Math.min(dw - 1, curRdx + 24); x++) {
-          const lbl = dilatedLabels[r + x];
-          if (lbl !== 0 && lbl !== comp.id) {
-            if (x < rightOtherMinDx) rightOtherMinDx = x;
-            break;
+            if (x < minDx && x > lMax) lMax = x;
+            if (x > maxDx && x < rMin) rMin = x;
           }
         }
       }
-      return {leftOtherMaxDx, rightOtherMinDx};
-    };
+      rowBoundsL[dy] = lMax;
+      rowBoundsR[dy] = rMin;
+    }
 
     let ownedPixels = 0;
+    let tightMinX = cw;
+    let tightMaxX = -1;
     const maxGapPx = 12;
     const maxWalkPx = expandMargin;
     for (let y = 0; y < ch; y++) {
@@ -969,8 +980,6 @@ export function detectReceiptStripComponents(
       const oRow = y * cw;
       let firstOwned = -1;
       let lastOwned = -1;
-      let curLdx = dw;
-      let curRdx = -1;
       for (let x = 0; x < cw; x++) {
         const dx = Math.min(dw - 1, Math.floor((x0 + x) / scale));
         if (dilatedLabels[dRow + dx] === comp.id) {
@@ -978,13 +987,12 @@ export function detectReceiptStripComponents(
           ownedPixels++;
           if (firstOwned < 0) firstOwned = x;
           lastOwned = x;
-          if (dx < curLdx) curLdx = dx;
-          if (dx > curRdx) curRdx = dx;
         }
       }
       if (firstOwned < 0) continue;
 
-      const {leftOtherMaxDx, rightOtherMinDx} = findNeighborBoundsForRow(dy, curLdx, curRdx);
+      const leftOtherMaxDx = rowBoundsL[dy];
+      const rightOtherMinDx = rowBoundsR[dy];
       const minWalkGxL =
         leftOtherMaxDx >= 0
           ? Math.min(
@@ -1000,14 +1008,14 @@ export function detectReceiptStripComponents(
             )
           : w - 1;
 
-      // Jalan ke KIRI melintasi huruf tepi (gap <= maxGapPx), berhenti ketat sebelum titik tengah tetangga
-      let curL = firstOwned;
+      const curL = firstOwned;
       let gap = 0;
       const limitL = Math.min(curL, maxWalkPx, Math.max(0, x0 + curL - minWalkGxL));
       for (let d = 1; d <= limitL; d++) {
         const tx = curL - d;
         const gx = x0 + tx;
-        if (hasOtherCompNear(gx, gy)) break;
+        const cdx = Math.min(dw - 1, Math.floor(gx / scale));
+        if (otherNearMask[dRow + cdx]) break;
         if (isPaper[pRow + gx]) {
           for (let k = tx; k < firstOwned; k++) {
             if (!ownerMask[oRow + k]) {
@@ -1023,14 +1031,14 @@ export function detectReceiptStripComponents(
         }
       }
 
-      // Jalan ke KANAN melintasi huruf tepi (gap <= maxGapPx), berhenti ketat sebelum titik tengah tetangga
       const curR = lastOwned;
       gap = 0;
       const limitR = Math.min(cw - 1 - curR, maxWalkPx, Math.max(0, maxWalkGxR - (x0 + curR)));
       for (let d = 1; d <= limitR; d++) {
         const tx = curR + d;
         const gx = x0 + tx;
-        if (hasOtherCompNear(gx, gy)) break;
+        const cdx = Math.min(dw - 1, Math.floor(gx / scale));
+        if (otherNearMask[dRow + cdx]) break;
         if (isPaper[pRow + gx]) {
           for (let k = lastOwned + 1; k <= tx; k++) {
             if (!ownerMask[oRow + k]) {
@@ -1045,19 +1053,10 @@ export function detectReceiptStripComponents(
           if (gap > maxGapPx) break;
         }
       }
+      if (firstOwned < tightMinX) tightMinX = firstOwned;
+      if (lastOwned > tightMaxX) tightMaxX = lastOwned;
     }
 
-    let tightMinX = cw;
-    let tightMaxX = -1;
-    for (let y = 0; y < ch; y++) {
-      const oRow = y * cw;
-      for (let x = 0; x < cw; x++) {
-        if (ownerMask[oRow + x]) {
-          if (x < tightMinX) tightMinX = x;
-          if (x > tightMaxX) tightMaxX = x;
-        }
-      }
-    }
     if (tightMaxX >= tightMinX && (tightMinX > 6 || cw - 1 - tightMaxX > 6)) {
       const tx0 = Math.max(0, x0 + tightMinX - 4);
       const tx1 = Math.min(w - 1, x0 + tightMaxX + 4);
@@ -1333,11 +1332,12 @@ export function binarizePaperStrip(
     }
   }
 
-  // Bangun rentang kertas [left..right] per baris secara KETAT di dalam komponen milik strip ini.
-  // Dengan ownerMask, celah/bintik di luar strip sudah 0 sehingga tidak menimbulkan garis zebra hitam.
   const rE = options?.edgeErode ?? Math.max(1, Math.min(3, Math.round(cw / 260)));
-  const insideRow = new Uint8Array(total);
-  for (let y = 0; y < ch; y++) {
+  const eroded = new Uint8Array(total);
+  const yStartAll = Math.min(ch - 1, rE);
+  const yEndAll = Math.max(yStartAll, ch - 1 - rE);
+  const minValidSpan = hasOwnerMask ? cw * 0.12 : cw * 0.25;
+  for (let y = yStartAll; y <= yEndAll; y++) {
     const ro = y * cw;
     let firstX = -1;
     let lastX = -1;
@@ -1349,29 +1349,241 @@ export function binarizePaperStrip(
         lastX = x;
       }
     }
-    if (firstX >= 0 && lastX - firstX > (hasOwnerMask ? cw * 0.12 : cw * 0.25)) {
+    if (firstX >= 0 && lastX - firstX > minValidSpan) {
       const xStart = Math.min(lastX, firstX + rE);
       const xEnd = Math.max(xStart, lastX - rE);
       for (let x = xStart; x <= xEnd; x++) {
         const idx = ro + x;
         if (!hasOwnerMask || ownerMask![idx] === 1) {
-          insideRow[idx] = 1;
+          eroded[idx] = 1;
         }
       }
     }
   }
-  const eroded = new Uint8Array(total);
-  const yStartAll = Math.min(ch - 1, rE);
-  const yEndAll = Math.max(yStartAll, ch - 1 - rE);
-  for (let y = yStartAll; y <= yEndAll; y++) {
-    const ro = y * cw;
-    for (let x = 0; x < cw; x++) {
-      eroded[ro + x] = insideRow[ro + x];
+
+  const rad = options?.radius ?? Math.max(14, Math.min(22, Math.round(cw / 28)));
+  const kOffset = options?.kOffset ?? 14;
+  const loRatio = options?.loRatio ?? 0.30;
+  const hiRatio = options?.hiRatio ?? 0.95;
+  const ratioSpan = Math.max(0.1, hiRatio - loRatio);
+  const invRatioSpan255 = 255 / ratioSpan;
+  const bin = new Uint8Array(total);
+  const flatGray = new Uint8Array(total);
+  bin.fill(255);
+  flatGray.fill(255);
+
+  // Hitung box sum 1D terpisah (horizontal + vertical sliding window) dalam Uint16/Uint32
+  // agar cache-friendly & nol Float64Array ketika ukuran aman (<= 8M piksel, rad <= 60).
+  if (rad <= 60 && cw > rad * 2 + 2 && ch > rad * 2 + 2) {
+    const hSum = new Uint16Array(total);
+    const hCnt = new Uint8Array(total);
+    const sumBox = new Uint32Array(total);
+    const cntBox = new Uint16Array(total);
+    const wSpan = cw - rad;
+
+    for (let y = 0; y < ch; y++) {
+      const ro = y * cw;
+      let rs = 0;
+      let rc = 0;
+      for (let x = 0; x <= rad; x++) {
+        const i = ro + x;
+        if (subPaper[i]) {
+          rs += subGray[i];
+          rc++;
+        }
+      }
+      hSum[ro] = rs;
+      hCnt[ro] = rc;
+      for (let x = 1; x <= rad; x++) {
+        const addI = ro + x + rad;
+        if (subPaper[addI]) {
+          rs += subGray[addI];
+          rc++;
+        }
+        hSum[ro + x] = rs;
+        hCnt[ro + x] = rc;
+      }
+      for (let x = rad + 1; x < wSpan; x++) {
+        const addI = ro + x + rad;
+        const remI = ro + x - rad - 1;
+        if (subPaper[addI]) {
+          rs += subGray[addI];
+          rc++;
+        }
+        if (subPaper[remI]) {
+          rs -= subGray[remI];
+          rc--;
+        }
+        hSum[ro + x] = rs;
+        hCnt[ro + x] = rc;
+      }
+      for (let x = wSpan; x < cw; x++) {
+        const remI = ro + x - rad - 1;
+        if (subPaper[remI]) {
+          rs -= subGray[remI];
+          rc--;
+        }
+        hSum[ro + x] = rs;
+        hCnt[ro + x] = rc;
+      }
     }
+
+    const colS = new Uint32Array(cw);
+    const colC = new Uint16Array(cw);
+    for (let y = 0; y <= rad; y++) {
+      const ro = y * cw;
+      for (let x = 0; x < cw; x++) {
+        colS[x] += hSum[ro + x];
+        colC[x] += hCnt[ro + x];
+      }
+    }
+    const isBrightBg = new Uint8Array(total);
+    const chSpan = ch - rad;
+    const processPass1Row = (y: number) => {
+      const ro = y * cw;
+      for (let x = 0; x < cw; x++) {
+        const idx = ro + x;
+        const s = colS[x];
+        const c = colC[x];
+        sumBox[idx] = s;
+        cntBox[idx] = c;
+        if (subPaper[idx] && c >= 8 && subGray[idx] * c >= s * 0.85) {
+          isBrightBg[idx] = 1;
+        }
+      }
+    };
+    processPass1Row(0);
+    for (let y = 1; y <= rad; y++) {
+      const addOff = (y + rad) * cw;
+      for (let x = 0; x < cw; x++) {
+        colS[x] += hSum[addOff + x];
+        colC[x] += hCnt[addOff + x];
+      }
+      processPass1Row(y);
+    }
+    for (let y = rad + 1; y < chSpan; y++) {
+      const addOff = (y + rad) * cw;
+      const remOff = (y - rad - 1) * cw;
+      for (let x = 0; x < cw; x++) {
+        colS[x] += hSum[addOff + x] - hSum[remOff + x];
+        colC[x] += hCnt[addOff + x] - hCnt[remOff + x];
+      }
+      processPass1Row(y);
+    }
+    for (let y = chSpan; y < ch; y++) {
+      const remOff = (y - rad - 1) * cw;
+      for (let x = 0; x < cw; x++) {
+        colS[x] -= hSum[remOff + x];
+        colC[x] -= hCnt[remOff + x];
+      }
+      processPass1Row(y);
+    }
+
+    // Reuse hSum & hCnt for Pass 2 bright-background sum
+    for (let y = 0; y < ch; y++) {
+      const ro = y * cw;
+      let rs = 0;
+      let rc = 0;
+      for (let x = 0; x <= rad; x++) {
+        const i = ro + x;
+        if (isBrightBg[i]) {
+          rs += subGray[i];
+          rc++;
+        }
+      }
+      hSum[ro] = rs;
+      hCnt[ro] = rc;
+      for (let x = 1; x <= rad; x++) {
+        const addI = ro + x + rad;
+        if (isBrightBg[addI]) {
+          rs += subGray[addI];
+          rc++;
+        }
+        hSum[ro + x] = rs;
+        hCnt[ro + x] = rc;
+      }
+      for (let x = rad + 1; x < wSpan; x++) {
+        const addI = ro + x + rad;
+        const remI = ro + x - rad - 1;
+        if (isBrightBg[addI]) {
+          rs += subGray[addI];
+          rc++;
+        }
+        if (isBrightBg[remI]) {
+          rs -= subGray[remI];
+          rc--;
+        }
+        hSum[ro + x] = rs;
+        hCnt[ro + x] = rc;
+      }
+      for (let x = wSpan; x < cw; x++) {
+        const remI = ro + x - rad - 1;
+        if (isBrightBg[remI]) {
+          rs -= subGray[remI];
+          rc--;
+        }
+        hSum[ro + x] = rs;
+        hCnt[ro + x] = rc;
+      }
+    }
+
+    colS.fill(0);
+    colC.fill(0);
+    for (let y = 0; y <= rad; y++) {
+      const ro = y * cw;
+      for (let x = 0; x < cw; x++) {
+        colS[x] += hSum[ro + x];
+        colC[x] += hCnt[ro + x];
+      }
+    }
+    const finalizePass2Row = (y: number) => {
+      const ro = y * cw;
+      for (let x = 0; x < cw; x++) {
+        const idx = ro + x;
+        if (!eroded[idx]) continue;
+        const pCnt = cntBox[idx];
+        if (pCnt < 8) continue;
+        const bgCnt = colC[x];
+        const paperWhite = bgCnt >= 12 ? colS[x] / bgCnt : sumBox[idx] / pCnt;
+        const v = subGray[idx];
+        bin[idx] = v < paperWhite - kOffset && paperWhite > 52 ? 0 : 255;
+        if (paperWhite > 35) {
+          const gOut = (((v / paperWhite - loRatio) * invRatioSpan255) + 0.5) | 0;
+          flatGray[idx] = gOut < 0 ? 0 : gOut > 255 ? 255 : gOut;
+        }
+      }
+    };
+    finalizePass2Row(0);
+    for (let y = 1; y <= rad; y++) {
+      const addOff = (y + rad) * cw;
+      for (let x = 0; x < cw; x++) {
+        colS[x] += hSum[addOff + x];
+        colC[x] += hCnt[addOff + x];
+      }
+      finalizePass2Row(y);
+    }
+    for (let y = rad + 1; y < chSpan; y++) {
+      const addOff = (y + rad) * cw;
+      const remOff = (y - rad - 1) * cw;
+      for (let x = 0; x < cw; x++) {
+        colS[x] += hSum[addOff + x] - hSum[remOff + x];
+        colC[x] += hCnt[addOff + x] - hCnt[remOff + x];
+      }
+      finalizePass2Row(y);
+    }
+    for (let y = chSpan; y < ch; y++) {
+      const remOff = (y - rad - 1) * cw;
+      for (let x = 0; x < cw; x++) {
+        colS[x] -= hSum[remOff + x];
+        colC[x] -= hCnt[remOff + x];
+      }
+      finalizePass2Row(y);
+    }
+    return {w: cw, h: ch, bin, flatGray};
   }
 
-  // Pass 1: Integral image piksel kertas untuk estimasi rata-rata lokal awal
-  const integral = new Float64Array(total);
+  // Fallback integral-image path untuk strip sangat kecil (< 2*rad+2)
+  const integral = new Uint32Array(total);
   const pInt = new Uint32Array(total);
   for (let y = 0; y < ch; y++) {
     let rs = 0;
@@ -1386,22 +1598,7 @@ export function binarizePaperStrip(
       pInt[idx] = (y > 0 ? pInt[idx - cw] : 0) + rp;
     }
   }
-
-  // Radius rapat (14..22px) mencegah batas silau/bayangan tajam (seperti 26-0285) meninggalkan pita abu-abu gelap
-  const rad = options?.radius ?? Math.max(14, Math.min(22, Math.round(cw / 28)));
-  const kOffset = options?.kOffset ?? 14;
-  // Ramp lembut-presisi hasil sweep 3 struk nyata: lubang angka 6/8/9/0 tetap terbuka & anti-aliased
-  const loRatio = options?.loRatio ?? 0.30;
-  const hiRatio = options?.hiRatio ?? 0.95;
-  const ratioSpan = Math.max(0.1, hiRatio - loRatio);
-  const bin = new Uint8Array(total);
-  const flatGray = new Uint8Array(total);
-  bin.fill(255);
-  flatGray.fill(255);
-
-  // Pass 2: Integral image KHUSUS piksel kertas terang (buang tinta gelap) agar normalisasi kertas
-  // tidak turun di area teks padat & stroke angka tetap tajam natural.
-  const bgIntegral = new Float64Array(total);
+  const bgIntegral = new Uint32Array(total);
   const bgInt = new Uint32Array(total);
   for (let y = 0; y < ch; y++) {
     const y1 = Math.max(0, y - rad);
@@ -1442,7 +1639,6 @@ export function binarizePaperStrip(
       bgInt[idx] = (y > 0 ? bgInt[prevRow + x] : 0) + rp;
     }
   }
-
   for (let y = 0; y < ch; y++) {
     const y1 = Math.max(0, y - rad);
     const y2 = Math.min(ch - 1, y + rad);
@@ -1479,13 +1675,9 @@ export function binarizePaperStrip(
       if (pCnt < 8) continue;
       const paperWhite = bgCnt >= 12 ? bgSum / bgCnt : sum / pCnt;
       const v = subGray[idx];
-
-      // `bin` dipakai khusus untuk estimasi sudut miring (deskew)
       bin[idx] = v < paperWhite - kOffset && paperWhite > 52 ? 0 : 255;
-      // `flatGray` dipakai Tesseract LSTM agar tepi kurva huruf/angka tajam & tetap anti-aliased
       if (paperWhite > 35) {
-        const ratio = v / paperWhite;
-        const gOut = Math.round(((ratio - loRatio) / ratioSpan) * 255);
+        const gOut = (((v / paperWhite - loRatio) * invRatioSpan255) + 0.5) | 0;
         flatGray[idx] = gOut < 0 ? 0 : gOut > 255 ? 255 : gOut;
       }
     }
@@ -1496,7 +1688,7 @@ export function binarizePaperStrip(
 
 /**
  * Mencari sudut kemiringan (deskew) tiap lembar struk menggunakan varians proyeksi
- * horizontal piksel tinta. Mengembalikan derajat rotasi koreksi (-maxDeg..+maxDeg).
+ * horizontal piksel tinta (pencarian coarse-to-fine 2 tahap). Mengembalikan derajat rotasi koreksi.
  */
 export function findStripSkewAngle(
   w: number,
@@ -1513,8 +1705,9 @@ export function findStripSkewAngle(
   const pts: number[] = [];
   for (let y = 0; y < sh; y++) {
     const sy = y * scale;
+    const ro = sy * w;
     for (let x = 0; x < sw; x++) {
-      if (bin[sy * w + x * scale] < 128) {
+      if (bin[ro + x * scale] < 128) {
         pts.push(x - sw / 2, y - sh / 2);
       }
     }
@@ -1524,15 +1717,14 @@ export function findStripSkewAngle(
   const maxDim = Math.ceil(Math.hypot(sw, sh));
   const hist = new Uint32Array(maxDim + 4);
   const offset = Math.floor(maxDim / 2);
-  let bestAngle = 0;
-  let bestVar = -1;
+  const nPts = pts.length;
 
-  for (let deg = -maxDeg; deg <= maxDeg; deg += stepDeg) {
+  const evalAngle = (deg: number): number => {
     const rad = (deg * Math.PI) / 180;
     const sinA = Math.sin(rad);
     const cosA = Math.cos(rad);
     hist.fill(0);
-    for (let i = 0; i < pts.length; i += 2) {
+    for (let i = 0; i < nPts; i += 2) {
       const ny = Math.round(pts[i] * sinA + pts[i + 1] * cosA) + offset;
       if (ny >= 0 && ny < hist.length) hist[ny]++;
     }
@@ -1541,9 +1733,49 @@ export function findStripSkewAngle(
       const v = hist[y];
       sumSq += v * v;
     }
-    if (sumSq > bestVar) {
-      bestVar = sumSq;
+    return sumSq;
+  };
+
+  let bestAngle = 0;
+  let bestVar = -1;
+  const totalSteps = Math.floor((maxDeg * 2) / Math.max(0.05, stepDeg)) + 1;
+  if (totalSteps <= 15) {
+    for (let deg = -maxDeg; deg <= maxDeg + 1e-6; deg += stepDeg) {
+      const s = evalAngle(deg);
+      if (s > bestVar) {
+        bestVar = s;
+        bestAngle = deg;
+      }
+    }
+    return Number(bestAngle.toFixed(1));
+  }
+
+  const coarseMult = Math.max(3, Math.round(1.0 / Math.max(0.05, stepDeg)));
+  const coarseStep = stepDeg * coarseMult;
+  const coarseScored: Array<{deg: number; score: number}> = [];
+  for (let deg = -maxDeg; deg <= maxDeg + 1e-6; deg += coarseStep) {
+    const s = evalAngle(deg);
+    coarseScored.push({deg, score: s});
+    if (s > bestVar) {
+      bestVar = s;
       bestAngle = deg;
+    }
+  }
+  coarseScored.sort((a, b) => b.score - a.score);
+  const tested = new Set<number>(coarseScored.map((c) => Math.round(c.deg * 1000)));
+  for (let c = 0; c < Math.min(2, coarseScored.length); c++) {
+    const center = coarseScored[c].deg;
+    const minFine = Math.max(-maxDeg, center - coarseStep + stepDeg);
+    const maxFine = Math.min(maxDeg, center + coarseStep - stepDeg);
+    for (let deg = minFine; deg <= maxFine + 1e-6; deg += stepDeg) {
+      const k = Math.round(deg * 1000);
+      if (tested.has(k)) continue;
+      tested.add(k);
+      const s = evalAngle(deg);
+      if (s > bestVar) {
+        bestVar = s;
+        bestAngle = deg;
+      }
     }
   }
 
@@ -1625,33 +1857,29 @@ export function rotateAndCropGrayBilinear(
     for (let y = 0; y < rh; y++) {
       const dy = y - ncy;
       const dstRow = y * rw;
-      const baseFx = dy * sin + cx;
-      const baseFy = dy * cos + cy;
+      const baseFx = dy * sin + cx - ncx * cos;
+      const baseFy = dy * cos + cy + ncx * sin;
       for (let x = 0; x < rw; x++) {
-        const dx = x - ncx;
-        const fx = dx * cos + baseFx;
-        const fy = -dx * sin + baseFy;
+        const fx = x * cos + baseFx;
+        const fy = -x * sin + baseFy;
         if (fx >= 0 && fx < wMax && fy >= 0 && fy < hMax) {
           const x0 = fx | 0;
           const y0 = fy | 0;
           const tx = fx - x0;
           const ty = fy - y0;
-          const w00 = (1 - tx) * (1 - ty);
-          const w01 = tx * (1 - ty);
-          const w10 = (1 - tx) * ty;
-          const w11 = tx * ty;
           const r0 = y0 * w + x0;
           const r1 = r0 + w;
-          dst[dstRow + x] = Math.round(
-            buf[r0] * w00 + buf[r0 + 1] * w01 + buf[r1] * w10 + buf[r1 + 1] * w11,
-          );
+          const p00 = buf[r0];
+          const p10 = buf[r1];
+          const top = p00 + tx * (buf[r0 + 1] - p00);
+          const bot = p10 + tx * (buf[r1 + 1] - p10);
+          dst[dstRow + x] = (top + ty * (bot - top) + 0.5) | 0;
           if (dstBin && optBin) {
-            const vb =
-              optBin[r0] * w00 +
-              optBin[r0 + 1] * w01 +
-              optBin[r1] * w10 +
-              optBin[r1 + 1] * w11;
-            dstBin[dstRow + x] = vb < 176 ? 0 : 255;
+            const b00 = optBin[r0];
+            const b10 = optBin[r1];
+            const bTop = b00 + tx * (optBin[r0 + 1] - b00);
+            const bBot = b10 + tx * (optBin[r1 + 1] - b10);
+            dstBin[dstRow + x] = bTop + ty * (bBot - bTop) < 176 ? 0 : 255;
           }
         }
       }
@@ -1666,9 +1894,6 @@ export function rotateAndCropGrayBilinear(
   let rotData = rotated.data;
   let rotBinData = rotated.bin;
 
-  // Deskew halus per-pita (5 pita horizontal tumpang-tindih) untuk struk termal yang melengkung
-  // (mis. 26-0287 melengkung 0°..3°, 26-0286 -4.5°..-0.5°) agar nominal di kolom kanan
-  // tidak pernah turun menimpa baris berikutnya.
   if (applyPiecewise && rotBinData && rotH >= 240) {
     let inkTop = rotH;
     let inkBot = 0;
@@ -1720,21 +1945,20 @@ export function rotateAndCropGrayBilinear(
         sheared.fill(255);
         const shearedBin = new Uint8Array(rotW * rotH);
         shearedBin.fill(255);
+        const rotHMinus1 = rotH - 1;
         for (let y = 0; y < rotH; y++) {
           const s = slopeAtY(y);
           const dstRow = y * rotW;
           for (let x = 0; x < rotW; x++) {
             const fy = y - (x - cx) * s;
-            if (fy >= 0 && fy < rotH - 1) {
+            if (fy >= 0 && fy < rotHMinus1) {
               const y0 = fy | 0;
               const ty = fy - y0;
               const idx0 = y0 * rotW + x;
-              const idx1 = idx0 + rotW;
-              sheared[dstRow + x] = Math.round(
-                rotData[idx0] * (1 - ty) + rotData[idx1] * ty,
-              );
-              const vb = rotBinData[idx0] * (1 - ty) + rotBinData[idx1] * ty;
-              shearedBin[dstRow + x] = vb < 176 ? 0 : 255;
+              const v0 = rotData[idx0];
+              sheared[dstRow + x] = (v0 + ty * (rotData[idx0 + rotW] - v0) + 0.5) | 0;
+              const b0 = rotBinData[idx0];
+              shearedBin[dstRow + x] = b0 + ty * (rotBinData[idx0 + rotW] - b0) < 176 ? 0 : 255;
             }
           }
         }
@@ -1806,7 +2030,7 @@ export function cropGraySubRect(
 }
 
 /**
- * Estimasi sudut lokal berbasis proyeksi Radon terhalus bilinear pada sub-blok kecil.
+ * Estimasi sudut lokal berbasis proyeksi Radon terhalus bilinear coarse-to-fine pada sub-blok kecil.
  */
 export function findLocalBlockSkew(
   w: number,
@@ -1831,14 +2055,15 @@ export function findLocalBlockSkew(
   const maxDim = Math.ceil(Math.hypot(sw, sh)) + 6;
   const hist = new Float64Array(maxDim);
   const offset = Math.floor(maxDim / 2) + 1;
-  let bestAngle = 0;
-  let bestVar = -1;
-  for (let deg = -maxDeg; deg <= maxDeg + 1e-6; deg += stepDeg) {
+  const nPts = pts.length;
+  const maxD2 = maxDim - 2;
+
+  const evalAngle = (deg: number): number => {
     const rad = (deg * Math.PI) / 180;
     const sinA = Math.sin(rad);
     const cosA = Math.cos(rad);
     hist.fill(0);
-    for (let i = 0; i < pts.length; i += 2) {
+    for (let i = 0; i < nPts; i += 2) {
       const f = pts[i] * sinA + pts[i + 1] * cosA + offset;
       const y0 = Math.floor(f);
       const t = f - y0;
@@ -1848,13 +2073,53 @@ export function findLocalBlockSkew(
       }
     }
     let sumSq = 0;
-    for (let y = 2; y < maxDim - 2; y++) {
-      const v = (hist[y - 2] + 4 * hist[y - 1] + 6 * hist[y] + 4 * hist[y + 1] + hist[y + 2]) / 16;
+    for (let y = 2; y < maxD2; y++) {
+      const v = (hist[y - 2] + 4 * hist[y - 1] + 6 * hist[y] + 4 * hist[y + 1] + hist[y + 2]) * 0.0625;
       sumSq += v * v;
     }
-    if (sumSq > bestVar) {
-      bestVar = sumSq;
+    return sumSq;
+  };
+
+  let bestAngle = 0;
+  let bestVar = -1;
+  const totalSteps = Math.floor((maxDeg * 2) / Math.max(0.05, stepDeg)) + 1;
+  if (totalSteps <= 15) {
+    for (let deg = -maxDeg; deg <= maxDeg + 1e-6; deg += stepDeg) {
+      const s = evalAngle(deg);
+      if (s > bestVar) {
+        bestVar = s;
+        bestAngle = deg;
+      }
+    }
+    return Number(bestAngle.toFixed(2));
+  }
+
+  const coarseMult = Math.max(3, Math.round(1.0 / Math.max(0.05, stepDeg)));
+  const coarseStep = stepDeg * coarseMult;
+  const coarseScored: Array<{deg: number; score: number}> = [];
+  for (let deg = -maxDeg; deg <= maxDeg + 1e-6; deg += coarseStep) {
+    const s = evalAngle(deg);
+    coarseScored.push({deg, score: s});
+    if (s > bestVar) {
+      bestVar = s;
       bestAngle = deg;
+    }
+  }
+  coarseScored.sort((a, b) => b.score - a.score);
+  const tested = new Set<number>(coarseScored.map((c) => Math.round(c.deg * 1000)));
+  for (let c = 0; c < Math.min(2, coarseScored.length); c++) {
+    const center = coarseScored[c].deg;
+    const minFine = Math.max(-maxDeg, center - coarseStep + stepDeg);
+    const maxFine = Math.min(maxDeg, center + coarseStep - stepDeg);
+    for (let deg = minFine; deg <= maxFine + 1e-6; deg += stepDeg) {
+      const k = Math.round(deg * 1000);
+      if (tested.has(k)) continue;
+      tested.add(k);
+      const s = evalAngle(deg);
+      if (s > bestVar) {
+        bestVar = s;
+        bestAngle = deg;
+      }
     }
   }
   return Number(bestAngle.toFixed(2));
@@ -2885,33 +3150,12 @@ export function evaluateCategoryBlock(
   };
 }
 
-function binaryToCanvas(w: number, h: number, bin: Uint8Array): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    releaseCanvasMemory(canvas);
-    throw new Error('Browser tidak mendukung pemrosesan kanvas untuk OCR offline.');
-  }
-  const imgData = ctx.createImageData(w, h);
-  const data = imgData.data;
-  for (let p = 0, i = 0; p < w * h; p++, i += 4) {
-    const v = bin[p];
-    data[i] = v;
-    data[i + 1] = v;
-    data[i + 2] = v;
-    data[i + 3] = 255;
-  }
-  ctx.putImageData(imgData, 0, 0);
-  return canvas;
-}
-
-function makePreviewDataUrl(canvas: HTMLCanvasElement, maxH = 260): string {
+function makePreviewDataUrl(srcCanvas: HTMLCanvasElement, maxH = 260): string {
   try {
-    const scale = canvas.height > maxH ? maxH / canvas.height : 1;
-    const pw = Math.max(1, Math.round(canvas.width * scale));
-    const ph = Math.max(1, Math.round(canvas.height * scale));
+    if (typeof document === 'undefined' || srcCanvas.width < 1 || srcCanvas.height < 1) return '';
+    const scale = srcCanvas.height > maxH ? maxH / srcCanvas.height : 1;
+    const pw = Math.max(1, Math.round(srcCanvas.width * scale));
+    const ph = Math.max(1, Math.round(srcCanvas.height * scale));
     const pCanvas = document.createElement('canvas');
     pCanvas.width = pw;
     pCanvas.height = ph;
@@ -2919,7 +3163,7 @@ function makePreviewDataUrl(canvas: HTMLCanvasElement, maxH = 260): string {
     if (!pCtx) return '';
     pCtx.fillStyle = '#FFFFFF';
     pCtx.fillRect(0, 0, pw, ph);
-    pCtx.drawImage(canvas, 0, 0, pw, ph);
+    pCtx.drawImage(srcCanvas, 0, 0, pw, ph);
     const url = pCanvas.toDataURL('image/jpeg', 0.72);
     releaseCanvasMemory(pCanvas);
     return url;
@@ -2928,35 +3172,39 @@ function makePreviewDataUrl(canvas: HTMLCanvasElement, maxH = 260): string {
   }
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
-  if (typeof canvas.toBlob !== 'function') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    try {
-      canvas.toBlob((b) => resolve(b), 'image/png');
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-/**
- * Menjalankan `worker.recognize` via PNG Blob + ObjectURL sementara,
- * lalu langsung mencabut ObjectURL dan (opsional) membebaskan RAM kanvas di blok `finally`.
- */
-async function recognizeCanvasViaBlob(
-  worker: Tesseract.Worker,
-  canvas: HTMLCanvasElement,
-  output: {text?: boolean; tsv?: boolean},
-  releaseCanvas = true,
-) {
-  let blobUrl: string | null = null;
+function makePreviewDataUrlFromGray(w: number, h: number, gray: Uint8Array, maxH = 260): string {
   try {
-    const blob = await canvasToBlob(canvas);
-    if (blob) blobUrl = URL.createObjectURL(blob);
-    return await worker.recognize(blobUrl ?? canvas, {}, output);
-  } finally {
-    if (blobUrl) URL.revokeObjectURL(blobUrl);
-    if (releaseCanvas) releaseCanvasMemory(canvas);
+    if (typeof document === 'undefined' || w < 1 || h < 1) return '';
+    const scale = h > maxH ? maxH / h : 1;
+    const pw = Math.max(1, Math.round(w * scale));
+    const ph = Math.max(1, Math.round(h * scale));
+    const pCanvas = document.createElement('canvas');
+    pCanvas.width = pw;
+    pCanvas.height = ph;
+    const pCtx = pCanvas.getContext('2d');
+    if (!pCtx) return '';
+    const imgData = pCtx.createImageData(pw, ph);
+    const dst = imgData.data;
+    const invX = w / pw;
+    const invY = h / ph;
+    for (let y = 0; y < ph; y++) {
+      const sy = Math.min(h - 1, Math.floor(y * invY)) * w;
+      const dRow = y * pw * 4;
+      for (let x = 0; x < pw; x++) {
+        const v = gray[sy + Math.min(w - 1, Math.floor(x * invX))];
+        const di = dRow + x * 4;
+        dst[di] = v;
+        dst[di + 1] = v;
+        dst[di + 2] = v;
+        dst[di + 3] = 255;
+      }
+    }
+    pCtx.putImageData(imgData, 0, 0);
+    const url = pCanvas.toDataURL('image/jpeg', 0.72);
+    releaseCanvasMemory(pCanvas);
+    return url;
+  } catch {
+    return '';
   }
 }
 
@@ -2972,22 +3220,32 @@ export function upscaleGrayBilinear(
   const out = new Uint8Array(nw * nh);
   const invX = (w - 1) / (nw - 1);
   const invY = (h - 1) / (nh - 1);
+  const wMinus1 = w - 1;
+  const hMinus1 = h - 1;
+  const x0Arr = new Int32Array(nw);
+  const txArr = new Float32Array(nw);
+  for (let x = 0; x < nw; x++) {
+    const fx = x * invX;
+    const x0 = fx | 0;
+    x0Arr[x] = x0 < wMinus1 ? x0 : wMinus1 - 1;
+    txArr[x] = fx - x0Arr[x];
+  }
   for (let y = 0; y < nh; y++) {
     const fy = y * invY;
-    const y0 = Math.floor(fy);
-    const y1 = Math.min(h - 1, y0 + 1);
+    const y0 = fy | 0;
+    const y1 = y0 < hMinus1 ? y0 + 1 : hMinus1;
     const ty = fy - y0;
     const r0 = y0 * w;
     const r1 = y1 * w;
     const dstRow = y * nw;
     for (let x = 0; x < nw; x++) {
-      const fx = x * invX;
-      const x0 = Math.floor(fx);
-      const x1 = Math.min(w - 1, x0 + 1);
-      const tx = fx - x0;
-      const top = src[r0 + x0] * (1 - tx) + src[r0 + x1] * tx;
-      const bot = src[r1 + x0] * (1 - tx) + src[r1 + x1] * tx;
-      out[dstRow + x] = Math.round(top * (1 - ty) + bot * ty);
+      const x0 = x0Arr[x];
+      const tx = txArr[x];
+      const p00 = src[r0 + x0];
+      const p10 = src[r1 + x0];
+      const top = p00 + tx * (src[r0 + x0 + 1] - p00);
+      const bot = p10 + tx * (src[r1 + x0 + 1] - p10);
+      out[dstRow + x] = (top + ty * (bot - top) + 0.5) | 0;
     }
   }
   return {w: nw, h: nh, data: out};
@@ -3111,43 +3369,44 @@ export function scoreSummaryOcrPass(text: string, conf: number): number {
     /\btotal\s*omset\s*[:=-]?\s*\d{1,3}(?:[.,]\d{3})+/i,
     /\btotal\s*settlement\s*cash\s*[:=-]?\s*\d{1,3}(?:[.,]\d{3})+/i,
   ];
+  const normText = text.replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3');
   let kwHits = 0;
   for (const re of kwPatterns) {
-    if (re.test(text)) kwHits++;
+    if (re.test(normText)) kwHits++;
   }
   let inlineHits = 0;
   for (const re of inlineAmountPatterns) {
-    if (re.test(text)) inlineHits++;
+    if (re.test(normText)) inlineHits++;
   }
-  const rupiahCount = (text.match(/\b\d{1,3}(?:[.,]\d{3})+\b/g) ?? []).length;
+  const rupiahCount = (normText.match(/\b\d{1,3}(?:[.,]\d{3})+\b/g) ?? []).length;
 
   // Real arithmetic balance check (strictly selects between actual OCR passes; never alters digits)
-  const itemSales = extractSummaryMoney(text, /\bitem\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
-  const discM = /\bdiscount\s*bill\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i.exec(text);
+  const itemSales = extractSummaryMoney(normText, /\bitem\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+  const discM = /\bdiscount\s*(?:b[il1]{1,3}|ari)\s*,?\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i.exec(normText);
   const discount = discM ? parseInt(discM[1].replace(/[.,]/g, ''), 10) || 0 : 0;
   const totalOmset = extractSummaryMoney(
-    text,
-    /\btotal\s+om[sz]et\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    normText,
+    /\btotal\s+(?:om[sz]et|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
   const methodTotal = extractSummaryMoney(
-    text,
-    /(?:method\s+of\s+payment[\s\S]{0,160}?\btotal\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i,
+    normText,
+    /(?:[mw]ethod\s+of\s+payment[\s\S]{0,160}?\btotal\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i,
   );
   const omsetCandidates = [
-    extractSummaryMoney(text, /(?<!total\s)\bom[sz]et\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
+    extractSummaryMoney(normText, /(?<!total\s)\b(?:om[sz]et|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
     totalOmset,
-    extractSummaryMoney(text, /\bgross\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
+    extractSummaryMoney(normText, /\bg(?:ross|oss)\s*s[a-z]{2,5}\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
     methodTotal,
   ].filter((v) => v > 0);
-  const cash = extractSummaryMoney(text, /(?<!settlement\s)(?<!total\s)\bcash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
-  const qrBca = extractSummaryMoney(text, /(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
-  const tiktokGo = extractSummaryMoney(text, /\btiktok\s*g[o0]\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+  const cash = extractSummaryMoney(normText, /(?<!settlement\s)(?<!total\s)\bcash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+  const qrBca = extractSummaryMoney(normText, /(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+  const tiktokGo = extractSummaryMoney(normText, /\btiktok\s*g[o0]\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
   const settlementCash = extractSummaryMoney(
-    text,
+    normText,
     /\btotal\s+settlement\s+cash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
   const jumlahUang = extractSummaryMoney(
-    text,
+    normText,
     /\bjumlah\s+uang\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
 
@@ -3170,8 +3429,17 @@ export function scoreSummaryOcrPass(text: string, conf: number): number {
   if (itemSales > 0) {
     balanceBonus += 8;
   }
+  if (/\btotal\s+qty\s+item\s+penjualan\s*[:=-]?\s*\d{1,4}\b/i.test(normText)) {
+    balanceBonus += 8;
+  }
+  if (/\bselisih\s+uang\b[^\n\d]{0,12}[~<\-]?\s*0(?:\b|$)/i.test(normText)) {
+    balanceBonus += 6;
+  }
+  if (/\bvoid\s+item\s+\d+\b/i.test(normText)) {
+    balanceBonus += 4;
+  }
 
-  const noisePenalty = countMoireNoiseLines(text) * 8;
+  const noisePenalty = countMoireNoiseLines(normText) * 8;
   return kwHits * 5 + inlineHits * 4 + Math.min(12, rupiahCount) * 2 + balanceBonus + conf * 0.35 - noisePenalty;
 }
 
@@ -3238,6 +3506,9 @@ export function scoreItemsStripAgainstTargets(
 export function fixThermalFragmentText(text: string): string {
   if (!text) return '';
   return text
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3')
+    .replace(/^[ \t]*[-—*•!|.,~“”'"]+\s*(?=(?:report\s*n[o0]|op\s*:|sales\s*receipt|total\s*(?:customer|omset|qty|settlement)|selisih\s*uang|jumlah\s*uang|jl\.)\b)/gim, '')
+    .replace(/\bR1\.(\d{3})\s*\/\s*RW\s*\.?\s*(\d{2,3})\b/gi, 'RT.$1/RW.$2')
     .replace(/\b(?:cihol|ctmol|c1mol|cimol|cimal|cinol|c[i1]kol|clol)\s+bo\s*\n+\s*jot\s+p[o0]r[s5][t1l\]]?\s*bes[a4]r\b/gi, 'CIMOL BOJOT PORSI BESAR')
     .replace(/\b(?:cihol|ctmol|c1mol|cimol|cimal|cinol|c[i1]kol|clol)\s+bo\s*\n+\s*jot\s+p[o0]r[s5][t1l\]]?\s*(?:kecil|kectl|yecil|aectl)\b/gi, 'CIMOL BOJOT PORSI KECIL')
     .replace(/\b(?:cihol|ctmol|c1mol|cimol|cimal|cinol|c[i1]kol|clol)\s+ay\s*\n+\s*am\s+p[o0]r[s5][t1l\]]?\s*bes[a4]r\b/gi, 'CIMOL AYAM PORSI BESAR')
@@ -3247,6 +3518,9 @@ export function fixThermalFragmentText(text: string): string {
     .replace(/\b(?:mol\s+md|cimol\s+mo)\s*\n+\s*(?:ia|za|zza)\s+p[o0]r[s5][t1l\]]?\s*bes[a4]r\b/gi, 'CIMOL MOZZA PORSI BESAR')
     .replace(/\b(?:mol\s+md|cimol\s+mo)\s*\n+\s*(?:ia|za|zza)\s+p[o0]r[s5][t1l\]]?\s*(?:kecil|kectl|yecil|aectl)\b/gi, 'CIMOL MOZZA PORSI KECIL')
     .replace(/\b(?:cc?imol|cihol|ctmol|c1mol|cinol|cimal|c[i1]kol|clol|ciml)\b/gi, 'CIMOL')
+    .replace(/\bbojut\b/gi, 'BOJOT')
+    .replace(/\b(?:wset|0mset)(?=\s*[:=-]?\s*\d{1,3}[.,]\d{3})/gi, 'OMSET')
+    .replace(/\bwethod\s+of\s+payment\b/gi, 'METHOD OF PAYMENT')
     .replace(/(?<![A-Za-z])(?:cenbl|cimbl|jimul|c[i1]n[gq]l|s[i1]n[gq]l)(?=\s+(?:8[23]|be|bo|go|ho|mo|ay)\b)/gi, 'CIMOL')
     .replace(/\b(CIMOL)\s+(?:8[23]|b[23])(?=\s|\d|$)/gi, '$1 BE')
     .replace(/\b(CIMOL)\s+[gh]o(?=[^\n]*\r?\n\s*(?:jot|j0t)\b)/gi, '$1 BO')
@@ -3259,8 +3533,12 @@ export function fixThermalFragmentText(text: string): string {
     .replace(/\b(?:be5ar|8esar|bes4r|5e[s5][ao]r|se[s5][ao]r)\b/gi, 'BESAR')
     .replace(/\b(?:kectl|kbcil|kec\]l|yec[i1]l|aectl)\b/gi, 'KECIL')
     .replace(
-      /^([ \t]*)(?:["“”'`(\[]*\s*)?(?:[17Il|!]z[a4]|[17Il|!]{2,4}[A4]?|I[A4])\s+(?=p[o0]r[s5][it1l\]]\s+(?:bes[a4]r|kecil)\b(?![^\n]*\d{1,3}[.,]\d{3}))/gim,
+      /^([ \t]*)(?:["“”'`(\[]*\s*)?(?:[17Il|!]z[a4]|[17Il|!]{2,4}[A4]?|[17Il|!]{1,3}h|I[A4])\s+(?=p[o0]r[s5][it1l\]]\s+(?:bes[a4]r|kecil)\b(?![^\n]*\d{1,3}[.,]\d{3}))/gim,
       '$1ZZA ',
+    )
+    .replace(
+      /^([ \t]*)[“”"'`]+\s*(?=(?:am|ef|jot|zza)\s+p[o0]r[s5][it1l\]]\s+(?:bes[a4]r|kecil)\b)/gim,
+      '$1',
     )
     .replace(
       /^([ \t]*)(?:["“”'`(\[]+\s*1|ttt|et)\s+(?=kecil\b(?![^\n]*\d{1,3}[.,]\d{3}))/gim,
@@ -3268,13 +3546,13 @@ export function fixThermalFragmentText(text: string): string {
     )
     .replace(/(\breport\s*n[o0]\s*[:;=-]?\s*\d{2}-\d{3})[!|Il\]](?=$|[\s,;|])/gi, '$11')
     .replace(/\b(End\s*:\s*\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+C[oa]\b/gi, '$1')
-    .replace(/\bjas[i1l]r[i1l!]?4\b/gi, 'Jasir14')
+    .replace(/\bjas[i1l]r[t1il!]?4\b/gi, 'Jasir14')
     .replace(/\bsettlesent\b/gi, 'Settlement')
     .replace(/\btotal\s*settlement\b/gi, 'Total Settlement')
     .replace(/\b(?:[tT]{1,3}\s+)?[wv]odif[i1l]er\b/gi, 'MODIFIER')
     .replace(/\b(?:bumby|bumbv|bumb0|burnbu)\b/gi, 'Bumbu')
     .replace(/\bl[ae]vel\s*pedas\b/gi, 'Level Pedas')
-    .replace(/\b(?:eo)?v[o0][i1l]d\s+(b[i1l]{2,3}|[i1]?te[mnrs])\b/gi, (_, k) =>
+    .replace(/\b(?:eo)?v[o0][i1l]d\s+(b[i1l]{2,3}|[i1]?t[ae][mnrs])\b/gi, (_, k) =>
       /b/i.test(k) ? 'Void Bill' : 'Void Item',
     )
     .replace(/\bmix\s+(?:bqo|bjo|b0[0o]|bo0)\b/gi, 'MIX BOJO')
@@ -3459,7 +3737,7 @@ export function fixThermalFragmentText(text: string): string {
       '$1Total $2 $3.$4',
     )
     .replace(/\b(?:mix\s+mozz?a?)\s+(?:mef|b[i1l]ef|b[e3]ep)\b/gi, 'MIX MOZZA BEEF')
-    .replace(/\btota[l1\]\)!]\s+qty\s+[i1l|]?te[mnrs]\b/gi, 'Total Qty Item')
+    .replace(/\btota[l1\]\)!]\s+[oq]ty\s+[i1l|]?te[mnrsw]\b/gi, 'Total Qty Item')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:kuah|kuch|xuah|kush|kuzh)\b/gi, 'Category:Cimol Kuah')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:bojot|bojo[t!])\b/gi, 'Category:Cimol Bojot')
     .replace(/\bcategory\s*:\s*cim[o0][l1\]!I|]\s+(?:beef|bee|b[e3]mf|tee!|be[e3]t)\b/gi, 'Category:Cimol Beef')
@@ -3479,7 +3757,7 @@ export function fixThermalFragmentText(text: string): string {
     .replace(/\b(?:jumlah|juslah|junlah)\s+(?:u?ang|lang)\b/gi, 'Jumlah Uang')
     .replace(/\btota[l1\]\)!]\s+(?:[o0][mn][sz]s?[e3s]{1,2}[t!]|met|set)\b/gi, 'Total Omset')
     .replace(/\btota[l1\]\)!]\s*settlement\s+c(?:ash|oon|ozi)\b/gi, 'Total Settlement Cash')
-    .replace(/\btota[l1\]\)!]\s+qty\b/gi, 'Total Qty')
+    .replace(/\btota[l1\]\)!]\s+[oq]ty\b/gi, 'Total Qty')
     .replace(/^\s*[|'"`]?\s*tota[l1\]\)!]\s+(?=\d{1,3}\s+\d{1,3}[.,]\d{3})/gim, 'Total ')
     .replace(/^[^\w\n]{0,8}sh[i1l]t\s+[pr]eport\b[^\n]*$/gim, '---Shift Report Settlement---')
     .replace(/\b[cl1i][i1l]m[ou0]l\s*b[ou0]j[ou0]t\s+aa\b/gi, 'CIMOL BOJOT AA')
@@ -3529,6 +3807,302 @@ export function neatOfflineSalesOcrText(rawText: string): string {
  * cari satu-satunya kombinasi nilai NYATA yang pernah terbaca OCR untuk tiap field yang jumlahnya tepat sama dengan OMSET terverifikasi.
  * Tidak mengarang angka baru — hanya konsensus lintas pass OCR yang sudah berjalan.
  */
+function reconcileModifierStripFromPasses(bestText: string, allPasses: string[]): string {
+  if (!bestText) return bestText;
+  const headerKeyOf = (line: string): string | null => {
+    const low = line.toLowerCase();
+    if (/\bbumbu\s+porsi\s+besar\b|\bbesar\s+\d+\s*$/.test(low) && !/\b(?:level|topping|toping)\b/.test(low)) {
+      return 'bumbu_besar';
+    }
+    if (/\bbumbu\s+porsi\s+kecil\b/.test(low)) return 'bumbu_kecil';
+    if (/\blevel\s+pedas\s+porsi\s+besar\b/.test(low)) return 'level_besar';
+    if (/\blevel\s+pedas\s+porsi\s+kecil\b/.test(low)) return 'level_kecil';
+    if (/\btopp?ing\s+untuk\s+porsi\s+besar\b/.test(low)) return 'topping_besar';
+    if (/\btopp?ing\s+untuk\s+porsi\s+kecil\b/.test(low)) return 'topping_kecil';
+    return null;
+  };
+  const headerLabelOf = (key: string): string => {
+    switch (key) {
+      case 'bumbu_besar': return 'Bumbu Porsi Besar';
+      case 'bumbu_kecil': return 'Bumbu Porsi Kecil';
+      case 'level_besar': return 'Level Pedas Porsi Besar';
+      case 'level_kecil': return 'Level Pedas Porsi Kecil';
+      case 'topping_besar': return 'Topping Untuk Porsi Besar';
+      case 'topping_kecil': return 'Topping Untuk Porsi Kecil';
+      default: return '';
+    }
+  };
+  const childKeyOf = (line: string): string | null => {
+    const low = line.toLowerCase();
+    if (/jagung\s+bakar/.test(low)) return 'jagung_bakar';
+    if (/balado/.test(low)) return 'balado';
+    if (/barbe[qg]ue|bbq/.test(low)) return 'barbeque';
+    if (/asin\s+pedas/.test(low)) return 'asin_pedas';
+    if (/ayam\s+bawang/.test(low)) return 'ayam_bawang';
+    if (/daun\s+jeruk/.test(low)) return 'daun_jeruk';
+    if (/extra\s+pedas/.test(low)) return 'extra_pedas';
+    if (/\blv\s*1\b/.test(low)) return 'lv1';
+    if (/\blv\s*2\b/.test(low)) return 'lv2';
+    if (/\blv\s*3\b/.test(low)) return 'lv3';
+    if (/bawang\s+putih\s+goreng/.test(low)) return 'bawang_putih_goreng';
+    if (/tidak\s+pakai/.test(low)) return 'tidak_pakai';
+    return null;
+  };
+  const trailingCountOf = (line: string): number | null => {
+    const m = /\s(\d{1,3})\s*$/.exec(line.trim());
+    if (!m) return null;
+    const v = parseInt(m[1], 10);
+    return Number.isFinite(v) && v >= 0 && v <= 200 ? v : null;
+  };
+  const isSingleDigitConfusableCount = (a: number, b: number): boolean => {
+    if (a === b || a < 0 || b < 0) return false;
+    const sa = String(a);
+    const sb = String(b);
+    if (sa.length !== sb.length) return false;
+    const pairs = ['17', '71', '14', '41', '38', '83', '39', '93', '56', '65', '58', '85', '68', '86', '08', '80', '06', '60', '27', '72', '49', '94'];
+    let diffs = 0;
+    for (let k = 0; k < sa.length; k++) {
+      if (sa[k] === sb[k]) continue;
+      if (!pairs.includes(sa[k] + sb[k])) return false;
+      diffs++;
+    }
+    return diffs === 1;
+  };
+
+  // Collect observed header counts & child counts per block across all OCR passes
+  const altHeaderCounts = new Map<string, Set<number>>();
+  const altChildCounts = new Map<string, Map<string, Set<number>>>();
+  for (const pass of [bestText, ...allPasses]) {
+    let curKey: string | null = null;
+    for (const raw of pass.split(/\r?\n/)) {
+      const ln = raw.trim();
+      if (!ln) continue;
+      const hk = headerKeyOf(ln);
+      if (hk) {
+        curKey = hk;
+        const hc = trailingCountOf(ln);
+        if (hc !== null && hc > 0) {
+          if (!altHeaderCounts.has(hk)) altHeaderCounts.set(hk, new Set());
+          altHeaderCounts.get(hk)!.add(hc);
+        }
+        continue;
+      }
+      if (!curKey) continue;
+      const ck = childKeyOf(ln);
+      const cc = trailingCountOf(ln);
+      if (ck && cc !== null && cc > 0) {
+        if (!altChildCounts.has(curKey)) altChildCounts.set(curKey, new Map());
+        const m = altChildCounts.get(curKey)!;
+        if (!m.has(ck)) m.set(ck, new Set());
+        m.get(ck)!.add(cc);
+      }
+    }
+  }
+
+  // Parse blocks from bestText and reconcile purely via arithmetic + cross-pass observations
+  const lines = bestText.split(/\r?\n/);
+  interface ModBlock {
+    headerIdx: number;
+    key: string;
+    headerCount: number | null;
+    children: Array<{idx: number; key: string | null; count: number | null; raw: string}>;
+  }
+  const blocks: ModBlock[] = [];
+  let cur: ModBlock | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i].trim();
+    if (!ln) continue;
+    const hk = headerKeyOf(ln);
+    if (hk) {
+      cur = {headerIdx: i, key: hk, headerCount: trailingCountOf(ln), children: []};
+      blocks.push(cur);
+      continue;
+    }
+    if (cur) {
+      cur.children.push({idx: i, key: childKeyOf(ln), count: trailingCountOf(ln), raw: ln});
+    }
+  }
+
+  for (const blk of blocks) {
+    const validChildren = blk.children.filter((c) => c.key !== null);
+    if (validChildren.length === 0) continue;
+
+    // Single-child topping block: header count must match child count when header is garbled (e.g. "1(" vs child "17")
+    if (blk.key.startsWith('topping_') && validChildren.length === 1 && validChildren[0].count !== null && validChildren[0].count > 0) {
+      const childVal = validChildren[0].count;
+      const rawHdr = lines[blk.headerIdx].trim();
+      const hasGarbledTail = /\s+\d*\([^\d]*$|\s+[^\d\s]+$/.test(rawHdr);
+      if (
+        blk.headerCount === null ||
+        hasGarbledTail ||
+        (blk.headerCount !== childVal &&
+          (String(childVal).endsWith(String(blk.headerCount)) ||
+            String(childVal).startsWith(String(blk.headerCount)) ||
+            isSingleDigitConfusableCount(blk.headerCount, childVal)))
+      ) {
+        lines[blk.headerIdx] = `${headerLabelOf(blk.key)} ${childVal}`;
+        blk.headerCount = childVal;
+      }
+      continue;
+    }
+
+    // Reconcile header count from alternate passes if current header count is missing/truncated (e.g. 7 vs 17)
+    const knownSum = validChildren.reduce((a, c) => a + (c.count ?? 0), 0);
+    const missingChildren = validChildren.filter((c) => c.count === null);
+    const hdrOpts = Array.from(altHeaderCounts.get(blk.key) ?? []);
+    if (hdrOpts.length > 0) {
+      if (blk.headerCount === null) {
+        const bestAlt = hdrOpts.find((h) => h >= knownSum);
+        if (bestAlt !== undefined) {
+          lines[blk.headerIdx] = `${headerLabelOf(blk.key)} ${bestAlt}`;
+          blk.headerCount = bestAlt;
+        }
+      } else {
+        const truncatedAlt = hdrOpts.find(
+          (h) =>
+            h > blk.headerCount! &&
+            String(h).endsWith(String(blk.headerCount!)) &&
+            h >= knownSum - 4 &&
+            h <= knownSum + 4,
+        );
+        if (truncatedAlt !== undefined) {
+          lines[blk.headerIdx] = `${headerLabelOf(blk.key)} ${truncatedAlt}`;
+          blk.headerCount = truncatedAlt;
+        }
+      }
+    }
+
+    const H = blk.headerCount;
+    if (H === null || H <= 0) continue;
+
+    // Insert any missing child flavor observed in alternate passes (e.g. "-Ayam Bawang 1" read in PSM 6)
+    const childLabelOf = (ck: string): string => {
+      switch (ck) {
+        case 'jagung_bakar': return 'Jagung Bakar';
+        case 'balado': return 'Balado';
+        case 'barbeque': return 'Barbeque';
+        case 'asin_pedas': return 'Asin Pedas';
+        case 'ayam_bawang': return 'Ayam Bawang';
+        case 'daun_jeruk': return 'Daun Jeruk';
+        case 'extra_pedas': return 'Extra Pedas';
+        case 'lv1': return 'Lv 1';
+        case 'lv2': return 'Lv 2';
+        case 'lv3': return 'Lv 3';
+        case 'bawang_putih_goreng': return 'Bawang Putih Goreng';
+        case 'tidak_pakai': return 'Tidak Pakai';
+        default: return '';
+      }
+    };
+    const altMap = altChildCounts.get(blk.key);
+    let curSumWithMissing = validChildren.reduce((a, c) => a + (c.count ?? 0), 0);
+    if (altMap && curSumWithMissing >= H && missingChildren.length > 0) {
+      const preFixes: Array<{child: typeof validChildren[number]; val: number}> = [];
+      for (const c of validChildren) {
+        if (!c.key || c.count === null) continue;
+        const altVals = Array.from(altMap.get(c.key) ?? []);
+        for (const av of altVals) {
+          if (av < c.count && isSingleDigitConfusableCount(c.count, av)) {
+            preFixes.push({child: c, val: av});
+          }
+        }
+      }
+      if (preFixes.length === 1) {
+        const pf = preFixes[0];
+        if (pf.child.idx >= 0) {
+          lines[pf.child.idx] = lines[pf.child.idx].replace(/\s+\d{1,3}\s*$/, ` ${pf.val}`);
+          pf.child.raw = lines[pf.child.idx].trim();
+        }
+        curSumWithMissing -= pf.child.count! - pf.val;
+        pf.child.count = pf.val;
+      }
+    }
+    if (altMap && (curSumWithMissing < H || missingChildren.length > 0)) {
+      const presentKeys = new Set(validChildren.map((c) => c.key).filter(Boolean));
+      const insertedLines: string[] = [];
+      let addedSum = 0;
+      for (const [ck, vals] of altMap.entries()) {
+        if (presentKeys.has(ck) || vals.size !== 1) continue;
+        const val = Array.from(vals)[0];
+        if (val > 0 && curSumWithMissing + addedSum + val <= H) {
+          const lbl = childLabelOf(ck);
+          if (lbl) {
+            insertedLines.push(`-${lbl} ${val}`);
+            addedSum += val;
+            validChildren.push({idx: -1, key: ck, count: val, raw: `-${lbl} ${val}`});
+          }
+        }
+      }
+      if (insertedLines.length > 0) {
+        const lastIdx = blk.children[blk.children.length - 1]?.idx ?? blk.headerIdx;
+        lines[lastIdx] = `${lines[lastIdx]}\n${insertedLines.join('\n')}`;
+      }
+    }
+
+    const updatedSum = validChildren.reduce((a, c) => a + (c.count ?? 0), 0);
+
+    // Normalize single-digit OCR confusion on 1 child if an alternate pass read the exact balancing value
+    if (missingChildren.length === 0 && updatedSum !== H) {
+      const fixes: Array<{child: typeof validChildren[number]; val: number}> = [];
+      for (const c of validChildren) {
+        if (!c.key || c.count === null) continue;
+        const needed = c.count + (H - updatedSum);
+        if (needed <= 0) continue;
+        const altSet = altChildCounts.get(blk.key)?.get(c.key);
+        const confirmedByAlt = Boolean(altSet?.has(needed));
+        if (confirmedByAlt) {
+          fixes.push({child: c, val: needed});
+        }
+      }
+      if (fixes.length === 1) {
+        const f = fixes[0];
+        lines[f.child.idx] = f.child.raw.replace(/\s+\d{1,3}\s*$/, ` ${f.val}`);
+        f.child.count = f.val;
+      }
+    }
+
+    // If exactly 1 child has a garbled/missing trailing qty (e.g. "-Jagung Bakar ar"), solve H - updatedSum
+    if (missingChildren.length === 1) {
+      const rem = H - updatedSum;
+      if (rem >= 1 && rem <= 40) {
+        const mc = missingChildren[0];
+        const cleanedLabel = mc.raw
+          .replace(/\s+[A-Za-z]{1,3}\s*$/, '')
+          .replace(/^(?!-)(?=[A-Za-z])/, '-');
+        lines[mc.idx] = `${cleanedLabel} ${rem}`;
+        mc.count = rem;
+      } else {
+        // Check if 1 sibling also differs from an alternate pass such that rem becomes positive
+        const mc = missingChildren[0];
+        const siblingFixes: Array<{sib: typeof validChildren[number]; val: number; mcVal: number}> = [];
+        for (const sib of validChildren) {
+          if (sib === mc || !sib.key || sib.count === null) continue;
+          const altVals = Array.from(altChildCounts.get(blk.key)?.get(sib.key) ?? []);
+          for (const av of altVals) {
+            if (av === sib.count) continue;
+            const newRem = H - (updatedSum - sib.count + av);
+            if (newRem >= 1 && newRem <= 40 && isSingleDigitConfusableCount(sib.count, av)) {
+              siblingFixes.push({sib, val: av, mcVal: newRem});
+            }
+          }
+        }
+        if (siblingFixes.length === 1) {
+          const sf = siblingFixes[0];
+          if (sf.sib.idx >= 0) {
+            lines[sf.sib.idx] = sf.sib.raw.replace(/\s+\d{1,3}\s*$/, ` ${sf.val}`);
+          }
+          sf.sib.count = sf.val;
+          const cleanedLabel = mc.raw
+            .replace(/\s+[A-Za-z]{1,3}\s*$/, '')
+            .replace(/^(?!-)(?=[A-Za-z])/, '-');
+          lines[mc.idx] = `${cleanedLabel} ${sf.mcVal}`;
+          mc.count = sf.mcVal;
+        }
+      }
+    }
+  }
+  return lines.join('\n');
+}
+
 export function synthesizeBalancedSummaryFromPasses(
   bestText: string,
   candidateTexts: string[],
@@ -3720,6 +4294,41 @@ export function synthesizeBalancedSummaryFromPasses(
         }
       }
     }
+    // Recover non-Rp-100 tail-zero OCR smears on one or more channels (e.g. QR 258.001 + TIK 76.572 -> 258.000 + 76.500)
+    // strictly when rounding/truncating malformed (% 100 !== 0) tail digits matches targetOmset EXACTLY.
+    if (confusableSolutions.length === 0 && targetOmset % 100 === 0) {
+      const candHundred = (v: number): number[] => {
+        if (v <= 0) return [0];
+        if (v % 100 === 0) return [v];
+        const fl = Math.floor(v / 100) * 100;
+        const rd = Math.round(v / 100) * 100;
+        return rd !== fl ? [fl, rd] : [fl];
+      };
+      for (const c of cashVals) {
+        if (c <= 0) continue;
+        for (const rc of candHundred(c)) {
+          if (rc <= 0 || Math.abs(rc - c) > 100) continue;
+          for (const q of qrVals) {
+            if (q <= 0) continue;
+            for (const rq of candHundred(q)) {
+              if (rq <= 0 || Math.abs(rq - q) > 100) continue;
+              for (const tk of tikVals) {
+                for (const rtk of candHundred(tk)) {
+                  if (rtk < 0 || Math.abs(rtk - tk) > 100) continue;
+                  if (
+                    rc + rq + rtk === targetOmset &&
+                    (rc !== c || rq !== q || rtk !== tk) &&
+                    !confusableSolutions.some((s) => s.cash === rc && s.qr === rq && s.tik === rtk)
+                  ) {
+                    confusableSolutions.push({cash: rc, qr: rq, tik: rtk});
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
     if (confusableSolutions.length === 1) {
       solutions.push(confusableSolutions[0]);
     } else if (confusableSolutions.length > 1) {
@@ -3824,6 +4433,22 @@ export function synthesizeBalancedSummaryFromPasses(
       out = out.replace(totalOmsetRe, `$1${fmt(targetOmset)}`);
     }
   }
+  const grossSalesRe = /(\bg(?:ross|oss)\s*s[a-z]{2,5}\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
+  const curGross = grossSalesRe.exec(out);
+  if (curGross) {
+    const gVal = parseInt(curGross[2].replace(/[.,]/g, ''), 10) || 0;
+    if (gVal > 0 && gVal !== targetOmset && isSingleDigitConfusableMoney(gVal, targetOmset)) {
+      out = out.replace(grossSalesRe, `$1${fmt(targetOmset)}`);
+    }
+  }
+  const omsetLineRe = /((?<!total\s)\b(?:om[sz]et|wset|0mset)\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
+  const curOmLine = omsetLineRe.exec(out);
+  if (curOmLine) {
+    const oVal = parseInt(curOmLine[2].replace(/[.,]/g, ''), 10) || 0;
+    if (oVal > 0 && oVal !== targetOmset && isSingleDigitConfusableMoney(oVal, targetOmset)) {
+      out = out.replace(omsetLineRe, `OMSET ${fmt(targetOmset)}`);
+    }
+  }
   const takeAwayTotRe = /(\btake\s*away\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)\s*(?:\r?\n\s*)+total\s+)(\d{1,3}(?:[.,]\d{3})+)/i;
   const curTakeTot = takeAwayTotRe.exec(out);
   if (curTakeTot) {
@@ -3884,17 +4509,47 @@ export function synthesizeBalancedSummaryFromPasses(
       `$1${fmt(win.cash)}`,
     );
   }
+  const selisihZeroStrict =
+    selisihZero ||
+    /\bsel[i1l]s[i1l]h\s+(?:u?ang|lang)\b[^\n\d]{0,12}[+~<\-]?\s*0{1,3}(?:\b|$)/i.test(out);
   // Only repair Total Settlement Cash OCR misread when receipt itself printed Selisih Uang 0
   // and CASH + QR + TikTok === OMSET without Cash In/Out (never masks real shortages).
   if (
     !hasCashMovement &&
-    selisihZero &&
+    selisihZeroStrict &&
     (jumlahUangVals.includes(win.cash) || jumlahUangVals.length === 0 || settlementVals.length > 0)
   ) {
     out = out.replace(
       /(\btotal\s+settlement\s+cash\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
       `$1${fmt(win.cash)}`,
     );
+  }
+  // Repair clearly garbled clipped tail on Total Settlement Cash (e.g. "x8 000" when verified CASH is 258.000)
+  if (!hasCashMovement && win.cash > 0) {
+    out = out.replace(
+      /(\btotal\s+settlement\s+cash\s*[:=-]?\s*)([A-Za-z]{1,2}\d{1,2})\s+(000|500)\b/i,
+      (full, prefix: string, leadFrag: string, tail: string) => {
+        const digits = leadFrag.replace(/\D/g, '');
+        if (!digits) return full;
+        const winStr = String(Math.round(win.cash));
+        const suffix = digits + tail;
+        return winStr.length > suffix.length && winStr.endsWith(suffix)
+          ? `${prefix}${fmt(win.cash)}`
+          : full;
+      },
+    );
+    // Also repair malformed non-Rp-100 tail-zero smear on Total Settlement Cash (e.g. "258,004" -> "258.000")
+    if (win.cash % 100 === 0) {
+      out = out.replace(
+        /(\btotal\s+settlement\s+cash\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i,
+        (full, prefix: string, rawNum: string) => {
+          const sv = parseInt(rawNum.replace(/[.,]/g, ''), 10) || 0;
+          return sv > 0 && sv % 100 !== 0 && Math.floor(sv / 100) * 100 === win.cash
+            ? `${prefix}${fmt(win.cash)}`
+            : full;
+        },
+      );
+    }
   }
   if (itemSales > targetOmset) {
     const impliedDisc = itemSales - targetOmset;
@@ -3910,6 +4565,7 @@ export function synthesizeBalancedSummaryFromPasses(
       );
     }
   }
+  out = pickConsensusTotalQtyFromPasses(out, allTexts);
   return out;
 }
 
@@ -3986,7 +4642,6 @@ export function detectOrientedReceiptStrips(
   const rotW = h;
   const rotH = w;
   const rotPaper90 = rotateMask90CW(isPaper, w, h);
-  const rotGray90 = rotateMask90CW(gray, w, h);
   const hBoxes90 = detectReceiptStripBoxes(rotPaper90, rotW, rotH);
 
   const allRotatedStripsAreTall = hBoxes90.every(
@@ -4005,6 +4660,7 @@ export function detectOrientedReceiptStrips(
     !looksLikeSplitLandscapeScreen &&
     shouldAutoSplitMultiReceiptStrips(hBoxes90, rotW, paperRatio)
   ) {
+    const rotGray90 = rotateMask90CW(gray, w, h);
     const {leftInk, rightInk} = measureStripLeftRightInkBalance(rotGray90, rotPaper90, rotW, hBoxes90);
     if (leftInk >= rightInk) {
       return {
@@ -4053,34 +4709,55 @@ export function detectOrientedReceiptStrips(
 export async function runHighResOfflineReceiptOcr(
   file: File,
 ): Promise<OfflineReceiptOcrOutput> {
-  const loaded = await loadDrawableSafe(file);
-  const {width: rawW, height: rawH} = getDrawableSize(loaded.drawable);
-  const srcW = Math.max(1, rawW);
-  const srcH = Math.max(1, rawH);
+  // Mulai inisialisasi/pengambilan worker paralel sejak awal agar tumpang-tindih dengan decode & segmentasi
+  const workerPromise = acquireReusableTesseractWorker('eng+ind+msa+sun+jav', {
+    disableEnglishDict: true,
+  });
+  // Cegah unhandled rejection jika loadDrawableSafe melempar error sebelum await workerPromise
+  workerPromise.catch(() => undefined);
 
-  const budget = getOfflineReceiptCanvasBudget();
-  const {maxDim} = budget;
-  const {width: targetW, height: targetH} = fitDimensionsToBudget(srcW, srcH, budget);
-
-  const baseCanvas = document.createElement('canvas');
-  baseCanvas.width = targetW;
-  baseCanvas.height = targetH;
-  const baseCtx = baseCanvas.getContext('2d');
-  if (!baseCtx) {
-    loaded.cleanup();
-    releaseCanvasMemory(baseCanvas);
-    throw new Error('Browser tidak mendukung pemrosesan kanvas untuk OCR offline.');
-  }
-  baseCtx.fillStyle = '#FFFFFF';
-  baseCtx.fillRect(0, 0, targetW, targetH);
-  baseCtx.drawImage(loaded.drawable, 0, 0, targetW, targetH);
-
+  let loaded: Awaited<ReturnType<typeof loadDrawableSafe>>;
+  let targetW = 1;
+  let targetH = 1;
+  let maxDim = 2200;
   let rgba: Uint8ClampedArray;
   try {
-    rgba = baseCtx.getImageData(0, 0, targetW, targetH).data;
-  } finally {
-    loaded.cleanup();
-    releaseCanvasMemory(baseCanvas);
+    loaded = await loadDrawableSafe(file);
+    const {width: rawW, height: rawH} = getDrawableSize(loaded.drawable);
+    const srcW = Math.max(1, rawW);
+    const srcH = Math.max(1, rawH);
+
+    const budget = getOfflineReceiptCanvasBudget();
+    maxDim = budget.maxDim;
+    const fitted = fitDimensionsToBudget(srcW, srcH, budget);
+    targetW = fitted.width;
+    targetH = fitted.height;
+
+    const baseCanvas = document.createElement('canvas');
+    baseCanvas.width = targetW;
+    baseCanvas.height = targetH;
+    const baseCtx = baseCanvas.getContext('2d');
+    if (!baseCtx) {
+      loaded.cleanup();
+      releaseCanvasMemory(baseCanvas);
+      throw new Error('Browser tidak mendukung pemrosesan kanvas untuk OCR offline.');
+    }
+    baseCtx.fillStyle = '#FFFFFF';
+    baseCtx.fillRect(0, 0, targetW, targetH);
+    baseCtx.drawImage(loaded.drawable, 0, 0, targetW, targetH);
+
+    try {
+      rgba = baseCtx.getImageData(0, 0, targetW, targetH).data;
+    } finally {
+      loaded.cleanup();
+      releaseCanvasMemory(baseCanvas);
+    }
+  } catch (prepErr) {
+    void workerPromise.then(
+      ({worker: w, isCached: ic}) => releaseReusableTesseractWorker(w, ic, false),
+      () => undefined,
+    );
+    throw prepErr;
   }
 
   const {isPaper, gray, paperRatio, neutralFloor} = classifyReceiptPaperMask(rgba, targetW, targetH);
@@ -4117,8 +4794,6 @@ export async function runHighResOfflineReceiptOcr(
           };
         });
 
-  // Jika 2+ komponen sebenarnya adalah SATU layar tablet/modal POS yang terbelah
-  // oleh header gelap/pembatas horizontal, satukan kembali menjadi 1 frame utuh.
   if (
     components.length >= 2 &&
     shouldMergeSingleScreenComponents(
@@ -4146,9 +4821,7 @@ export async function runHighResOfflineReceiptOcr(
     ];
   }
 
-  const {worker, isCached: isCachedWorker} = await acquireReusableTesseractWorker('eng', {
-    disableEnglishDict: true,
-  });
+  const {worker, isCached: isCachedWorker} = await workerPromise;
   let workerHadError = false;
 
   const stripPreviews: string[] = [];
@@ -4175,17 +4848,17 @@ export async function runHighResOfflineReceiptOcr(
 
   let cleanSingleCandidate: {text: string; conf: number; preview: string; angle: number} | null = null;
 
+  const setPsm = async (next: OcrPsmMode): Promise<void> => {
+    await setWorkerParametersCached(worker, {tessedit_pageseg_mode: next});
+  };
+
   try {
-    await worker.setParameters({
+    await setWorkerParametersCached(worker, {
       tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK,
       preserve_interword_spaces: '1',
       user_defined_dpi: '300',
     });
 
-    // Jalur cepat citra grayscale bersih (TANPA binarisasi termal / piecewise shear)
-    // khusus foto tunggal (mis. foto layar tablet POS, modal Pratinjau Settlement, screenshot
-    // light/dark mode, atau struk bersih).
-    // Mencegah moiré layar LCD berubah menjadi artefak zebra seperti "i B oo Co So oo N".
     if (components.length === 1) {
       const cleanPrepNoPad = prepareCleanSingleFrameGray(
         stripGray,
@@ -4216,7 +4889,6 @@ export async function runHighResOfflineReceiptOcr(
         return {...cleanPrepNoPad, w: nw, h: nh, data: padded};
       })();
       if (cleanPrep.invertedDarkMode) {
-        // Balik stripGray sekali agar jika tetap lanjut ke fallback biner, teks tetap hitam di atas putih
         for (let p = 0; p < stripGray.length; p++) {
           stripGray[p] = 255 - stripGray[p];
         }
@@ -4232,211 +4904,382 @@ export async function runHighResOfflineReceiptOcr(
             ? downscaleGrayBilinear(cleanPrep.w, cleanPrep.h, cleanPrep.data, cleanScale)
             : {w: cleanPrep.w, h: cleanPrep.h, data: cleanPrep.data};
 
-      const cleanCanvas = binaryToCanvas(cleanScaled.w, cleanScaled.h, cleanScaled.data);
-      const cleanPreview = makePreviewDataUrl(cleanCanvas);
-      let cleanBlobUrl: string | null = null;
-      try {
-        const cleanBlob = await canvasToBlob(cleanCanvas);
-        if (cleanBlob) cleanBlobUrl = URL.createObjectURL(cleanBlob);
-        const cleanSource = cleanBlobUrl ?? cleanCanvas;
+      const cleanPreview = makePreviewDataUrlFromGray(cleanScaled.w, cleanScaled.h, cleanScaled.data);
+      let cleanPgmCache: TesseractImageInput | null = null;
+      const getCleanPgm = () => {
+        if (!cleanPgmCache) {
+          cleanPgmCache = encodeGrayAsPgmBytes(cleanScaled.w, cleanScaled.h, cleanScaled.data);
+        }
+        return cleanPgmCache;
+      };
 
-        const cleanRec = await worker.recognize(cleanSource, {}, {text: true});
-        let bestRawClean = (cleanRec?.data?.text ?? '').trim();
-        let bestCleanText = fixThermalFragmentText(fixTabletAndModifierTypos(bestRawClean));
-        let bestCleanConf =
+      let bestRawClean = '';
+      let bestCleanText = '';
+      let bestCleanConf = 0;
+      let bestCleanAngle = 0;
+      const cleanCandidates: string[] = [];
+
+      const boxWQuick = Math.max(1, components[0].box.x1 - components[0].box.x0 + 1);
+      const boxHQuick = Math.max(1, components[0].box.y1 - components[0].box.y0 + 1);
+      const preferRedFlatFirst =
+        !cleanPrepNoPad.invertedDarkMode &&
+        stripGridW === targetW &&
+        stripGridH === targetH &&
+        paperRatio >= 0.28 &&
+        boxHQuick / boxWQuick <= 1.25;
+
+      const runCleanGrayPass = async (): Promise<void> => {
+        const cleanRec = await worker.recognize(getCleanPgm(), {}, {text: true});
+        const rawC = (cleanRec?.data?.text ?? '').trim();
+        const cText = fixThermalFragmentText(fixTabletAndModifierTypos(rawC));
+        const cConf =
           typeof cleanRec?.data?.confidence === 'number' ? cleanRec.data.confidence : 0;
-        let bestCleanAngle = 0;
-        const cleanCandidates: string[] = bestCleanText ? [bestCleanText] : [];
+        if (cText) cleanCandidates.push(cText);
+        if (
+          rawC &&
+          (!bestRawClean ||
+            shouldPreferSingleFrameCandidate(rawC, cConf, bestRawClean, bestCleanConf) ||
+            (cConf > bestCleanConf + 4 &&
+              !shouldPreferSingleFrameCandidate(bestRawClean, bestCleanConf, rawC, cConf)))
+        ) {
+          bestRawClean = rawC;
+          bestCleanText = cText;
+          bestCleanConf = cConf;
+          bestCleanAngle = 0;
+        }
+      };
 
+      let cachedRedFull: Uint8Array | null = null;
+      let cachedFullMask: Uint8Array | null = null;
+      const getRedFull = (): Uint8Array => {
+        if (!cachedRedFull) {
+          const rf = new Uint8Array(targetW * targetH);
+          for (let p = 0; p < rf.length; p++) {
+            rf[p] = rgba[p * 4];
+          }
+          cachedRedFull = rf;
+        }
+        return cachedRedFull;
+      };
+      const getFullMask = (): Uint8Array => {
+        if (!cachedFullMask) {
+          const fm = new Uint8Array(targetW * targetH);
+          fm.fill(1);
+          cachedFullMask = fm;
+        }
+        return cachedFullMask;
+      };
+
+      const runRedFlatPolishCandidate = async (allowPsm3Boost = false): Promise<boolean> => {
+        if (cleanPrepNoPad.invertedDarkMode || stripGridW !== targetW || stripGridH !== targetH) {
+          return false;
+        }
+        const redFull = getRedFull();
+        const fullMask = getFullMask();
+        const rFlat = binarizePaperStrip(redFull, fullMask, targetW, components[0].box, {
+          loRatio: 0.42,
+          hiRatio: 0.90,
+          radius: 22,
+        });
+        whitenDarkOuterBezelEdges(rFlat.w, rFlat.h, rFlat.flatGray, 160);
+        const rSkew = findStripSkewAngle(rFlat.w, rFlat.h, rFlat.bin, 8, 0.25);
+        const rRot =
+          Math.abs(rSkew) >= 0.4 && Math.abs(rSkew) <= 8.5
+            ? rotateAndCropGrayBilinear(rFlat.w, rFlat.h, rFlat.flatGray, rSkew, 20, undefined, false)
+            : {w: rFlat.w, h: rFlat.h, data: rFlat.flatGray};
+        const rMargin = whitenThinOuterMargin(rRot.w, rRot.h, rRot.data, 0.012, 0.012);
+        const rPolished = applyGentleStrokePolish(rRot.w, rRot.h, rMargin, {
+          smoothBlend: 0.55,
+          gamma: 1.6,
+        });
+        const rNoDash = suppressHorizontalDashDividers(rRot.w, rRot.h, rPolished, {
+          inkThresh: 215,
+          minClusterDashes: 4,
+          minClusterSpanRatio: 0.1,
+        }).data;
+        const rScale = computeCleanSingleFrameScale(rRot.w, rRot.h, isLowRamSingle);
+        const rScaled =
+          rScale > 1.01
+            ? upscaleGrayBilinear(rRot.w, rRot.h, rNoDash, rScale)
+            : rScale < 0.99
+              ? downscaleGrayBilinear(rRot.w, rRot.h, rNoDash, rScale)
+              : {w: rRot.w, h: rRot.h, data: rNoDash};
+        const rPgm = encodeGrayAsPgmBytes(rScaled.w, rScaled.h, rScaled.data);
+        let improved = false;
+        const rRec = await worker.recognize(rPgm, {}, {text: true});
+        const rawR = (rRec?.data?.text ?? '').trim();
+        const rText = fixThermalFragmentText(fixTabletAndModifierTypos(rawR));
+        const rConf = typeof rRec?.data?.confidence === 'number' ? rRec.data.confidence : 0;
+        if (rText) cleanCandidates.push(rText);
+        if (
+          rawR &&
+          (!bestRawClean ||
+            shouldPreferSingleFrameCandidate(rawR, rConf, bestRawClean, bestCleanConf) ||
+            (rConf > bestCleanConf + 4 &&
+              !shouldPreferSingleFrameCandidate(bestRawClean, bestCleanConf, rawR, rConf)))
+        ) {
+          bestRawClean = rawR;
+          bestCleanText = rText;
+          bestCleanConf = rConf;
+          bestCleanAngle = Math.abs(rSkew) >= 0.4 && Math.abs(rSkew) <= 8.5 ? rSkew : bestCleanAngle;
+          improved = true;
+        }
+        if (
+          allowPsm3Boost &&
+          bestCleanConf >= 80 &&
+          bestCleanConf < 90 &&
+          !/\b(?:modifier|bumbu|topping|level\s*pedas|summary\s*sales|method\s*of\s*payment|item\s*sales)\b/i.test(
+            bestRawClean,
+          )
+        ) {
+          await setPsm(OCR_PSM.AUTO);
+          try {
+            const rRecAuto = await worker.recognize(rPgm, {}, {text: true});
+            const rawA = (rRecAuto?.data?.text ?? '').trim();
+            const aText = fixThermalFragmentText(fixTabletAndModifierTypos(rawA));
+            const aConf =
+              typeof rRecAuto?.data?.confidence === 'number' ? rRecAuto.data.confidence : 0;
+            if (aText) cleanCandidates.push(aText);
+            if (
+              rawA &&
+              aConf > bestCleanConf &&
+              !shouldPreferSingleFrameCandidate(bestRawClean, bestCleanConf, rawA, aConf)
+            ) {
+              bestRawClean = rawA;
+              bestCleanText = aText;
+              bestCleanConf = aConf;
+              bestCleanAngle =
+                Math.abs(rSkew) >= 0.4 && Math.abs(rSkew) <= 8.5 ? rSkew : bestCleanAngle;
+              improved = true;
+            }
+          } finally {
+            await setPsm(OCR_PSM.SINGLE_BLOCK);
+          }
+        }
+        return improved;
+      };
+
+      let triedRedFlatPolish = false;
+      if (preferRedFlatFirst) {
+        triedRedFlatPolish = true;
+        await runRedFlatPolishCandidate(true);
+        if (
+          (isSummaryOcrBalanced(bestCleanText) || bestCleanConf >= 75) &&
+          shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)
+        ) {
+          return {
+            rawText: bestCleanText,
+            engine: 'offline',
+            detectedStripCount: 1,
+            stripPreviews: [cleanPreview],
+            skewAngles: [bestCleanAngle],
+            averageConfidence: Math.round(bestCleanConf),
+          };
+        }
+      }
+
+      await runCleanGrayPass();
+
+      const quickRupiahCount = (bestRawClean.match(/\b\d{1,3}[.,]\d{3}\b/g) ?? []).length;
+      const looksLikeTallThermal =
+        boxHQuick / boxWQuick >= 1.9 &&
+        paperRatio < 0.72 &&
+        quickRupiahCount < 2 &&
+        !/\b(?:cimol|bojot|mozza|pratinjau|settlement|summary|modifier|report\s*no)\b/i.test(
+          bestRawClean,
+        );
+
+      if (shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)) {
+        if (!triedRedFlatPolish && bestCleanConf < 80 && !looksLikeTallThermal) {
+          triedRedFlatPolish = true;
+          await runRedFlatPolishCandidate(true);
+        }
+        return {
+          rawText: bestCleanText,
+          engine: 'offline',
+          detectedStripCount: 1,
+          stripPreviews: [cleanPreview],
+          skewAngles: [bestCleanAngle],
+          averageConfidence: Math.round(bestCleanConf),
+        };
+      }
+
+      if (!triedRedFlatPolish && !looksLikeTallThermal && bestCleanConf < 80) {
+        triedRedFlatPolish = true;
+        await runRedFlatPolishCandidate(true);
+        if (
+          (isSummaryOcrBalanced(bestCleanText) || bestCleanConf >= 78) &&
+          shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)
+        ) {
+          return {
+            rawText: bestCleanText,
+            engine: 'offline',
+            detectedStripCount: 1,
+            stripPreviews: [cleanPreview],
+            skewAngles: [bestCleanAngle],
+            averageConfidence: Math.round(bestCleanConf),
+          };
+        }
+      }
+
+      if (!looksLikeTallThermal) {
+        const cleanSkewAngle = estimateCleanFrameSkewAngle(
+          cleanScaled.w,
+          cleanScaled.h,
+          cleanScaled.data,
+        );
+        if (Math.abs(cleanSkewAngle) >= 1.0 && Math.abs(cleanSkewAngle) <= 8.5) {
+          const deskewed = rotateAndCropGrayBilinear(
+            cleanScaled.w,
+            cleanScaled.h,
+            cleanScaled.data,
+            cleanSkewAngle,
+            20,
+            undefined,
+            false,
+          );
+          const deskewRec = await worker.recognize(
+            encodeGrayAsPgmBytes(deskewed.w, deskewed.h, deskewed.data),
+            {},
+            {text: true},
+          );
+          const rawDeskew = (deskewRec?.data?.text ?? '').trim();
+          const deskewText = fixThermalFragmentText(fixTabletAndModifierTypos(rawDeskew));
+          const deskewConf =
+            typeof deskewRec?.data?.confidence === 'number' ? deskewRec.data.confidence : 0;
+          if (deskewText) cleanCandidates.push(deskewText);
+          if (
+            rawDeskew &&
+            shouldPreferSingleFrameCandidate(rawDeskew, deskewConf, bestRawClean, bestCleanConf)
+          ) {
+            bestRawClean = rawDeskew;
+            bestCleanText = deskewText;
+            bestCleanConf = deskewConf;
+            bestCleanAngle = cleanSkewAngle;
+            if (shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)) {
+              return {
+                rawText: bestCleanText,
+                engine: 'offline',
+                detectedStripCount: 1,
+                stripPreviews: [cleanPreview],
+                skewAngles: [bestCleanAngle],
+                averageConfidence: Math.round(bestCleanConf),
+              };
+            }
+          }
+        }
+
+        await setPsm(OCR_PSM.AUTO);
+        try {
+          const autoRec = await worker.recognize(getCleanPgm(), {}, {text: true});
+          const rawAuto = (autoRec?.data?.text ?? '').trim();
+          const autoText = fixThermalFragmentText(fixTabletAndModifierTypos(rawAuto));
+          const autoConf =
+            typeof autoRec?.data?.confidence === 'number' ? autoRec.data.confidence : 0;
+          if (autoText) cleanCandidates.push(autoText);
+          if (
+            rawAuto &&
+            shouldPreferSingleFrameCandidate(rawAuto, autoConf, bestRawClean, bestCleanConf)
+          ) {
+            bestRawClean = rawAuto;
+            bestCleanText = autoText;
+            bestCleanConf = autoConf;
+          }
+        } finally {
+          await setPsm(OCR_PSM.SINGLE_BLOCK);
+        }
+
+        if (
+          !cleanPrepNoPad.invertedDarkMode &&
+          stripGridW === targetW &&
+          stripGridH === targetH &&
+          !shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)
+        ) {
+          const redFull = getRedFull();
+          const redWidths = [1350, 1550];
+          for (let rwIdx = 0; rwIdx < redWidths.length; rwIdx++) {
+            const redTargetW = redWidths[rwIdx];
+            const redScaleRaw = targetW > 0 ? redTargetW / targetW : 1.0;
+            const redScale = Math.min(redScaleRaw, 1900 / Math.max(1, targetW, targetH));
+            const redScaled =
+              redScale > 1.01
+                ? upscaleGrayBilinear(targetW, targetH, redFull, redScale)
+                : redScale < 0.99
+                  ? downscaleGrayBilinear(targetW, targetH, redFull, redScale)
+                  : {w: targetW, h: targetH, data: redFull};
+            const redRec = await worker.recognize(
+              encodeGrayAsPgmBytes(redScaled.w, redScaled.h, redScaled.data),
+              {},
+              {text: true},
+            );
+            const rawRed = (redRec?.data?.text ?? '').trim();
+            const redText = fixThermalFragmentText(fixTabletAndModifierTypos(rawRed));
+            const redConf =
+              typeof redRec?.data?.confidence === 'number' ? redRec.data.confidence : 0;
+            if (redText) cleanCandidates.push(redText);
+            if (
+              rawRed &&
+              shouldPreferSingleFrameCandidate(rawRed, redConf, bestRawClean, bestCleanConf)
+            ) {
+              bestRawClean = rawRed;
+              bestCleanText = redText;
+              bestCleanConf = redConf;
+            }
+            const needHighRed =
+              !shouldSkipBinarizationFallback(bestRawClean, bestCleanConf) &&
+              /\b(?:item\s*sales|gross\s*sales|omset|method\s*of\s*payment)\b/i.test(bestCleanText) &&
+              !isSummaryOcrBalanced(bestCleanText);
+            if (!needHighRed) break;
+          }
+        }
+
+        if (
+          /\b(?:item\s*sales|gross\s*sales|omset|method\s*of\s*payment)\b/i.test(bestCleanText) &&
+          !isSummaryOcrBalanced(bestCleanText)
+        ) {
+          const synthBases = [
+            bestCleanText,
+            ...cleanCandidates.filter((t) => t && t !== bestCleanText),
+          ];
+          for (const baseCand of synthBases) {
+            const synthClean = synthesizeBalancedSummaryFromPasses(baseCand, cleanCandidates);
+            if (isSummaryOcrBalanced(synthClean)) {
+              bestCleanText = synthClean;
+              bestRawClean = synthClean;
+              break;
+            }
+          }
+        }
+      }
+
+      if (
+        !triedRedFlatPolish &&
+        !cleanPrepNoPad.invertedDarkMode &&
+        stripGridW === targetW &&
+        stripGridH === targetH &&
+        !looksLikeTallThermal &&
+        (bestCleanConf < 80 || !shouldSkipBinarizationFallback(bestRawClean, bestCleanConf))
+      ) {
+        await runRedFlatPolishCandidate();
+      }
+
+      if (bestCleanText) {
+        cleanSingleCandidate = {
+          text: bestCleanText,
+          conf: bestCleanConf,
+          preview: cleanPreview,
+          angle: bestCleanAngle,
+        };
         if (shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)) {
           return {
             rawText: bestCleanText,
             engine: 'offline',
             detectedStripCount: 1,
             stripPreviews: [cleanPreview],
-            skewAngles: [0],
+            skewAngles: [bestCleanAngle],
             averageConfidence: Math.round(bestCleanConf),
           };
         }
-
-        // Skip extra LCD clean deskew / PSM.AUTO passes when this crop is clearly a tall narrow
-        // thermal paper strip on dark table whose raw grayscale Pass 1 produced no readable receipt tokens.
-        const boxW = Math.max(1, components[0].box.x1 - components[0].box.x0 + 1);
-        const boxH = Math.max(1, components[0].box.y1 - components[0].box.y0 + 1);
-        const cleanRupiahCount = (bestRawClean.match(/\b\d{1,3}[.,]\d{3}\b/g) ?? []).length;
-        const isTallUnclearThermalStrip =
-          boxH / boxW >= 1.9 &&
-          paperRatio < 0.72 &&
-          cleanRupiahCount < 2 &&
-          !/\b(?:cimol|bojot|mozza|pratinjau|settlement|summary|modifier|report\s*no)\b/i.test(
-            bestRawClean,
-          );
-
-        // Jika foto layar tablet/struk tunggal ternyata miring ringan (1°-8°), luruskan secara linear
-        // (tanpa binarisasi / piecewise shear) dan uji sekali lagi sebelum jatuh ke PSM.AUTO atau biner.
-        if (!isTallUnclearThermalStrip) {
-          const cleanSkewAngle = estimateCleanFrameSkewAngle(
-            cleanScaled.w,
-            cleanScaled.h,
-            cleanScaled.data,
-          );
-          if (Math.abs(cleanSkewAngle) >= 1.0 && Math.abs(cleanSkewAngle) <= 8.5) {
-            const deskewed = rotateAndCropGrayBilinear(
-              cleanScaled.w,
-              cleanScaled.h,
-              cleanScaled.data,
-              cleanSkewAngle,
-              20,
-              undefined,
-              false,
-            );
-            const deskewCanvas = binaryToCanvas(deskewed.w, deskewed.h, deskewed.data);
-            try {
-              const deskewRec = await recognizeCanvasViaBlob(worker, deskewCanvas, {text: true}, false);
-              const rawDeskew = (deskewRec?.data?.text ?? '').trim();
-              const deskewText = fixThermalFragmentText(fixTabletAndModifierTypos(rawDeskew));
-              const deskewConf =
-                typeof deskewRec?.data?.confidence === 'number' ? deskewRec.data.confidence : 0;
-              if (deskewText) cleanCandidates.push(deskewText);
-              if (
-                rawDeskew &&
-                shouldPreferSingleFrameCandidate(rawDeskew, deskewConf, bestRawClean, bestCleanConf)
-              ) {
-                bestRawClean = rawDeskew;
-                bestCleanText = deskewText;
-                bestCleanConf = deskewConf;
-                bestCleanAngle = cleanSkewAngle;
-                if (shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)) {
-                  return {
-                    rawText: bestCleanText,
-                    engine: 'offline',
-                    detectedStripCount: 1,
-                    stripPreviews: [cleanPreview],
-                    skewAngles: [bestCleanAngle],
-                    averageConfidence: Math.round(bestCleanConf),
-                  };
-                }
-              }
-            } finally {
-              releaseCanvasMemory(deskewCanvas);
-            }
-          }
-
-          // Uji PSM.AUTO pada citra bersih yang sama untuk tata letak modal tablet/kolom lebar
-          // sebelum jatuh ke binarisasi termal yang rentan merusak layar LCD.
-          await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.AUTO});
-          try {
-            const autoRec = await worker.recognize(cleanSource, {}, {text: true});
-            const rawAuto = (autoRec?.data?.text ?? '').trim();
-            const autoText = fixThermalFragmentText(fixTabletAndModifierTypos(rawAuto));
-            const autoConf =
-              typeof autoRec?.data?.confidence === 'number' ? autoRec.data.confidence : 0;
-            if (autoText) cleanCandidates.push(autoText);
-            if (
-              rawAuto &&
-              shouldPreferSingleFrameCandidate(rawAuto, autoConf, bestRawClean, bestCleanConf)
-            ) {
-              bestRawClean = rawAuto;
-              bestCleanText = autoText;
-              bestCleanConf = autoConf;
-            }
-          } finally {
-            await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
-          }
-
-          // Uji kanal merah (Red channel) PENUH tanpa contrast-stretch / bezel-whiten pada lebar ~1350px
-          // (dan ~1550px bila foto summary masih belum seimbang di resolusi tinggi) untuk layar tablet LCD
-          // terkena pantulan lampu kuning (kuning = R+G tinggi, B rendah).
-          if (
-            !cleanPrepNoPad.invertedDarkMode &&
-            stripGridW === targetW &&
-            stripGridH === targetH &&
-            !shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)
-          ) {
-            const redFull = new Uint8Array(targetW * targetH);
-            for (let p = 0; p < redFull.length; p++) {
-              redFull[p] = rgba[p * 4];
-            }
-            const redWidths = [1350, 1550];
-            for (let rwIdx = 0; rwIdx < redWidths.length; rwIdx++) {
-              const redTargetW = redWidths[rwIdx];
-              const redScaleRaw = targetW > 0 ? redTargetW / targetW : 1.0;
-              const redScale = Math.min(redScaleRaw, 1900 / Math.max(1, targetW, targetH));
-              const redScaled =
-                redScale > 1.01
-                  ? upscaleGrayBilinear(targetW, targetH, redFull, redScale)
-                  : redScale < 0.99
-                    ? downscaleGrayBilinear(targetW, targetH, redFull, redScale)
-                    : {w: targetW, h: targetH, data: redFull};
-              const redCanvas = binaryToCanvas(redScaled.w, redScaled.h, redScaled.data);
-              try {
-                const redRec = await recognizeCanvasViaBlob(worker, redCanvas, {text: true}, false);
-                const rawRed = (redRec?.data?.text ?? '').trim();
-                const redText = fixThermalFragmentText(fixTabletAndModifierTypos(rawRed));
-                const redConf =
-                  typeof redRec?.data?.confidence === 'number' ? redRec.data.confidence : 0;
-                if (redText) cleanCandidates.push(redText);
-                if (
-                  rawRed &&
-                  shouldPreferSingleFrameCandidate(rawRed, redConf, bestRawClean, bestCleanConf)
-                ) {
-                  bestRawClean = rawRed;
-                  bestCleanText = redText;
-                  bestCleanConf = redConf;
-                }
-              } finally {
-                releaseCanvasMemory(redCanvas);
-              }
-              const needHighRed =
-                !shouldSkipBinarizationFallback(bestRawClean, bestCleanConf) &&
-                /\b(?:item\s*sales|gross\s*sales|omset|method\s*of\s*payment)\b/i.test(bestCleanText) &&
-                !isSummaryOcrBalanced(bestCleanText);
-              if (!needHighRed) break;
-            }
-          }
-
-          // Jika ini foto SUMMARY SALES tablet yang belum seimbang (mis. 235.006 akibat moiré / pantulan kuning),
-          // jalankan konsensus lintas-pass untuk memperbaiki digit 1-bit yang membingungkan (tanpa mengarang angka).
-          if (
-            /\b(?:item\s*sales|gross\s*sales|omset|method\s*of\s*payment)\b/i.test(bestCleanText) &&
-            !isSummaryOcrBalanced(bestCleanText)
-          ) {
-            const synthBases = [
-              bestCleanText,
-              ...cleanCandidates.filter((t) => t && t !== bestCleanText),
-            ];
-            for (const baseCand of synthBases) {
-              const synthClean = synthesizeBalancedSummaryFromPasses(baseCand, cleanCandidates);
-              if (isSummaryOcrBalanced(synthClean)) {
-                bestCleanText = synthClean;
-                bestRawClean = synthClean;
-                break;
-              }
-            }
-          }
-        }
-
-        if (bestCleanText) {
-          cleanSingleCandidate = {
-            text: bestCleanText,
-            conf: bestCleanConf,
-            preview: cleanPreview,
-            angle: bestCleanAngle,
-          };
-          if (shouldSkipBinarizationFallback(bestRawClean, bestCleanConf)) {
-            return {
-              rawText: bestCleanText,
-              engine: 'offline',
-              detectedStripCount: 1,
-              stripPreviews: [cleanPreview],
-              skewAngles: [bestCleanAngle],
-              averageConfidence: Math.round(bestCleanConf),
-            };
-          }
-        }
-      } finally {
-        if (cleanBlobUrl) URL.revokeObjectURL(cleanBlobUrl);
-        releaseCanvasMemory(cleanCanvas);
       }
     }
 
@@ -4445,24 +5288,18 @@ export async function runHighResOfflineReceiptOcr(
       const {box, ownerMask, paper} = components[i];
       const {w: sw, h: sh, bin, flatGray} = binarizePaperStrip(stripGray, paper, stripGridW, box, {
         ownerMask,
-        loRatio: 0.30,
-        hiRatio: 0.95,
-        radius: 10,
+        loRatio: 0.42,
+        hiRatio: 0.90,
+        radius: 18,
       });
       const angle = findStripSkewAngle(sw, sh, bin, 10, 0.5);
       skewAngles.push(angle);
-      // Strip 0 (items) memakai Pass-1 terutama untuk ekstraksi jangkar Category TSV lalu di-OCR ulang per blok;
-      // gunakan rotasi linear murni tanpa 5-pita piecewise shear agar unarch per kategori tidak mengalami double-shear
-      // sekaligus koordinat TSV selaras 0px dengan potongan per kategori.
       const isExpectedSummaryStrip = components.length >= 2 && i === components.length - 1;
       const isExpectedItemsStrip = i === 0 && components.length >= 2;
       const isExpectedModifierStrip = components.length === 3 && i === 1;
-      // Piecewise 5-band shear hanya aman untuk strip struk termal melengkung bila diperlukan;
-      // strip items (jangkar TSV) dan modifier (kolom angka kanan rapat) memakai rotasi linear murni.
       const applyPiecewiseShear =
         components.length >= 2 && !isExpectedItemsStrip && !isExpectedModifierStrip;
       const straightenedLinear = rotateAndCropGrayBilinear(sw, sh, flatGray, angle, 32, bin, applyPiecewiseShear);
-      // Khusus strip MODIFIER: luruskan lengkungan baris (un-arch) agar angka kanan sejajar dengan nama rasa.
       const straightened = isExpectedModifierStrip
         ? (() => {
             const ua = unarchCategoryBlock(
@@ -4476,182 +5313,256 @@ export async function runHighResOfflineReceiptOcr(
           })()
         : straightenedLinear;
       pass1Cache.set(i, {sw, sh, bin, flatGray, straightened: straightenedLinear});
-      const upscaleFactor = computeSafeUpscaleFactor(
+      const baseUpscaleFactor = computeSafeUpscaleFactor(
         straightened.w,
         straightened.h,
         isLowRamDevice,
         isExpectedItemsStrip || isExpectedModifierStrip,
       );
-      const prepared = upscaleFactor > 1.01
-        ? upscaleGrayBilinear(straightened.w, straightened.h, straightened.data, upscaleFactor)
-        : straightened;
-      const stripCanvas = binaryToCanvas(prepared.w, prepared.h, prepared.data);
-      stripPreviews.push(makePreviewDataUrl(stripCanvas));
-
-      let objectUrl: string | null = null;
-      try {
-        const blob = await canvasToBlob(stripCanvas);
-        if (blob) {
-          objectUrl = URL.createObjectURL(blob);
+      const effectiveUpscaleFactor =
+        baseUpscaleFactor > 1.01
+          ? baseUpscaleFactor
+          : straightened.w < 960 &&
+              straightened.w * straightened.h * 1.96 <= (isLowRamDevice ? 7_000_000 : 8_000_000)
+            ? 1.4
+            : 1.0;
+      const polishThermalStrip = (w: number, h: number, data: Uint8Array, scale: number) => {
+        const polished1 = applyGentleStrokePolish(w, h, data, {
+          smoothBlend: 0.25,
+          gamma: 1.48,
+        });
+        const noDash = suppressHorizontalDashDividers(w, h, polished1, {
+          inkThresh: 215,
+          minClusterDashes: 4,
+          minClusterSpanRatio: 0.1,
+        }).data;
+        if (scale <= 1.01) {
+          return {w, h, data: noDash};
         }
-        const source = objectUrl ?? stripCanvas;
-        const needTsvPass1 = i === 0 || components.length === 1;
-        if (isExpectedSummaryStrip) {
-          await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_COLUMN});
-        } else if (isExpectedModifierStrip) {
-          // Pass-1 PSM 6 (SINGLE_BLOCK) menjaga kolom angka kanan tetap sebaris pada cetakan jelas (2x lebih banyak angka);
-          // bila belum rinci (cetakan pudar/berkerut), retry otomatis memakai PSM 4 (SINGLE_COLUMN) + boost.
-          await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
-        }
-        const rec = await worker.recognize(source, {}, {text: true, tsv: needTsvPass1});
-        let rawPart = fixThermalFragmentText((rec?.data?.text ?? '').trim());
-        let rawTsv = typeof rec?.data?.tsv === 'string' ? rec.data.tsv : '';
-        let conf = typeof rec?.data?.confidence === 'number' ? rec.data.confidence : 0;
-        const section = classifyStripSection(rawPart, i, components.length);
+        const up = upscaleGrayBilinear(w, h, noDash, scale);
+        return {
+          w: up.w,
+          h: up.h,
+          data: applyGentleStrokePolish(up.w, up.h, up.data, {
+            smoothBlend: 0.65,
+            gamma: 1.0,
+          }),
+        };
+      };
+      const prepared = polishThermalStrip(
+        straightened.w,
+        straightened.h,
+        straightened.data,
+        effectiveUpscaleFactor,
+      );
+      stripPreviews.push(makePreviewDataUrlFromGray(prepared.w, prepared.h, prepared.data));
 
-        if (isExpectedSummaryStrip && section !== 'summary') {
-          await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
-          const recBlk = await worker.recognize(source, {}, {text: true, tsv: section === 'items'});
-          rawPart = fixThermalFragmentText((recBlk?.data?.text ?? '').trim());
-          if (section === 'items' && typeof recBlk?.data?.tsv === 'string') {
-            rawTsv = recBlk.data.tsv;
-          }
-          conf = typeof recBlk?.data?.confidence === 'number' ? recBlk.data.confidence : 0;
-        } else if (section === 'items' && !rawTsv) {
-          const recTsv = await worker.recognize(source, {}, {text: false, tsv: true});
-          rawTsv = typeof recTsv?.data?.tsv === 'string' ? recTsv.data.tsv : '';
-        }
+      const sourcePgm = encodeGrayAsPgmBytes(prepared.w, prepared.h, prepared.data);
+      const needTsvPass1 = i === 0 || components.length === 1;
+      if (isExpectedSummaryStrip) {
+        await setPsm(OCR_PSM.AUTO);
+      } else {
+        await setPsm(OCR_PSM.SINGLE_BLOCK);
+      }
+      const rec = await worker.recognize(sourcePgm, {}, {text: true, tsv: needTsvPass1});
+      let rawPart = fixThermalFragmentText((rec?.data?.text ?? '').trim());
+      let rawTsv = typeof rec?.data?.tsv === 'string' ? rec.data.tsv : '';
+      let conf = typeof rec?.data?.confidence === 'number' ? rec.data.confidence : 0;
+      const section = classifyStripSection(rawPart, i, components.length);
 
-        // Khusus strip MODIFIER: normalisasi typo modifier & bila belum rinci jalankan 1 pass boost+un-arch.
-        if (section === 'modifier') {
-          rawPart = normalizeModifierLineNoise(rawPart);
-          const modPass1Eval = scoreModifierStripPass(rawPart, conf);
-          if (!modPass1Eval.isDetailed) {
-            try {
-              await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_COLUMN});
-              const modBoostBin = binarizePaperStrip(stripGray, paper, stripGridW, box, {
-                ownerMask,
-                loRatio: 0.45,
-                hiRatio: 0.92,
-                radius: 18,
-              });
-              const modBoostRot = rotateAndCropGrayBilinear(
-                modBoostBin.w,
-                modBoostBin.h,
-                modBoostBin.flatGray,
-                angle,
-                32,
-                modBoostBin.bin,
-                false,
-              );
-              const modBoostUa = unarchCategoryBlock(
-                modBoostRot.w,
-                modBoostRot.h,
-                modBoostRot.data,
-                modBoostRot.bin ?? modBoostBin.bin,
-                24,
-              );
-              const modBoostPrep =
-                upscaleFactor > 1.01
-                  ? upscaleGrayBilinear(modBoostUa.w, modBoostUa.h, modBoostUa.data, upscaleFactor)
-                  : modBoostUa;
-              const modBoostCanvas = binaryToCanvas(modBoostPrep.w, modBoostPrep.h, modBoostPrep.data);
-              const recModBoost = await recognizeCanvasViaBlob(worker, modBoostCanvas, {text: true}, true);
-              const boostModText = normalizeModifierLineNoise(
-                fixThermalFragmentText((recModBoost?.data?.text ?? '').trim()),
-              );
-              const boostModConf =
-                typeof recModBoost?.data?.confidence === 'number' ? recModBoost.data.confidence : 0;
-              if (boostModText && scoreModifierStripPass(boostModText, boostModConf).score > modPass1Eval.score) {
-                rawPart = boostModText;
-                conf = boostModConf;
-              }
-            } finally {
-              await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
-            }
-          } else if (isExpectedModifierStrip) {
-            await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
-          }
+      if (isExpectedSummaryStrip && section !== 'summary') {
+        await setPsm(OCR_PSM.SINGLE_BLOCK);
+        const recBlk = await worker.recognize(sourcePgm, {}, {text: true, tsv: section === 'items'});
+        rawPart = fixThermalFragmentText((recBlk?.data?.text ?? '').trim());
+        if (section === 'items' && typeof recBlk?.data?.tsv === 'string') {
+          rawTsv = recBlk.data.tsv;
         }
+        conf = typeof recBlk?.data?.confidence === 'number' ? recBlk.data.confidence : 0;
+      } else if (section === 'items' && !rawTsv) {
+        const recTsv = await worker.recognize(sourcePgm, {}, {text: false, tsv: true});
+        rawTsv = typeof recTsv?.data?.tsv === 'string' ? recTsv.data.tsv : '';
+      }
 
-        // Khusus strip SUMMARY SALES: prioritaskan PSM.SINGLE_COLUMN (PSM 4). Cek konsensus aritmetika
-        // segera sejak Pass-1 agar koreksi 1-digit (mis. TIKTOK GO 80.100 -> 50.100) menghemat 2-3 call ulang.
-        let sectionAltTexts: string[] | undefined;
-        const runFullSummaryRetries =
-          section === 'summary' && shouldRunFullSummaryRetryLoop(rawPart, components.length);
-        if (runFullSummaryRetries) {
-          const summaryCandidates: string[] = [rawPart];
-          if (cleanSingleCandidate?.text && cleanSingleCandidate.text !== rawPart) {
-            summaryCandidates.push(cleanSingleCandidate.text);
-          }
-          sectionAltTexts = summaryCandidates;
-          const tryConsensusStop = (): boolean => {
-            if (isSummaryOcrBalanced(rawPart)) return true;
-            const synth = synthesizeBalancedSummaryFromPasses(rawPart, summaryCandidates);
-            if (isSummaryOcrBalanced(synth)) {
-              rawPart = synth;
-              return true;
-            }
-            return false;
-          };
-          const sumRetryScale = upscaleFactor;
-          const runSumPass = async (
-            loRatio: number,
-            hiRatio: number,
-            radius: number,
-            useHardBin: boolean,
-          ) => {
-            const bRes = binarizePaperStrip(stripGray, paper, stripGridW, box, {
+      if (section === 'modifier') {
+        rawPart = normalizeModifierLineNoise(rawPart);
+        const modCandidates: string[] = [rawPart];
+        const modPass1Eval = scoreModifierStripPass(rawPart, conf);
+        if (!modPass1Eval.isDetailed) {
+          try {
+            await setPsm(OCR_PSM.SINGLE_COLUMN);
+            const modBoostBin = binarizePaperStrip(stripGray, paper, stripGridW, box, {
               ownerMask,
-              loRatio,
-              hiRatio,
-              radius,
+              loRatio: 0.45,
+              hiRatio: 0.92,
+              radius: 18,
             });
-            const bStraight = rotateAndCropGrayBilinear(
-              bRes.w,
-              bRes.h,
-              useHardBin ? bRes.bin : bRes.flatGray,
+            const modBoostRot = rotateAndCropGrayBilinear(
+              modBoostBin.w,
+              modBoostBin.h,
+              modBoostBin.flatGray,
               angle,
               32,
-              useHardBin ? undefined : bRes.bin,
+              modBoostBin.bin,
+              false,
             );
-            const bPrep =
-              sumRetryScale > 1.01
-                ? upscaleGrayBilinear(bStraight.w, bStraight.h, bStraight.data, sumRetryScale)
-                : bStraight;
-            const bCanvas = binaryToCanvas(bPrep.w, bPrep.h, bPrep.data);
-            const recAlt = await recognizeCanvasViaBlob(worker, bCanvas, {text: true}, true);
-            const altPart = fixThermalFragmentText((recAlt?.data?.text ?? '').trim());
-            const altConf =
-              typeof recAlt?.data?.confidence === 'number' ? recAlt.data.confidence : 0;
-            if (altPart) summaryCandidates.push(altPart);
-            if (altPart && scoreSummaryOcrPass(altPart, altConf) > scoreSummaryOcrPass(rawPart, conf)) {
-              rawPart = altPart;
-              conf = altConf;
+            const modBoostUa = unarchCategoryBlock(
+              modBoostRot.w,
+              modBoostRot.h,
+              modBoostRot.data,
+              modBoostRot.bin ?? modBoostBin.bin,
+              24,
+            );
+            const modBoostPrep = polishThermalStrip(
+              modBoostUa.w,
+              modBoostUa.h,
+              modBoostUa.data,
+              effectiveUpscaleFactor,
+            );
+            const recModBoost = await worker.recognize(
+              encodeGrayAsPgmBytes(modBoostPrep.w, modBoostPrep.h, modBoostPrep.data),
+              {},
+              {text: true},
+            );
+            const boostModText = normalizeModifierLineNoise(
+              fixThermalFragmentText((recModBoost?.data?.text ?? '').trim()),
+            );
+            const boostModConf =
+              typeof recModBoost?.data?.confidence === 'number' ? recModBoost.data.confidence : 0;
+            if (boostModText) {
+              modCandidates.push(boostModText);
             }
+            if (boostModText && scoreModifierStripPass(boostModText, boostModConf).score > modPass1Eval.score) {
+              rawPart = boostModText;
+              conf = boostModConf;
+            }
+          } finally {
+            await setPsm(OCR_PSM.SINGLE_BLOCK);
+          }
+        } else if (isExpectedModifierStrip) {
+          await setPsm(OCR_PSM.SINGLE_BLOCK);
+        }
+        rawPart = reconcileModifierStripFromPasses(rawPart, modCandidates);
+      }
+
+      let sectionAltTexts: string[] | undefined;
+      const runFullSummaryRetries =
+        section === 'summary' && shouldRunFullSummaryRetryLoop(rawPart, components.length);
+      if (runFullSummaryRetries) {
+        const summaryCandidates: string[] = [rawPart];
+        if (cleanSingleCandidate?.text && cleanSingleCandidate.text !== rawPart) {
+          summaryCandidates.push(cleanSingleCandidate.text);
+        }
+        sectionAltTexts = summaryCandidates;
+        const polishBalancedSummaryLabels = (txt: string): string => {
+          const snap = inspectSummaryBalance(txt);
+          if (!snap.isBalanced) return txt;
+          const target = snap.omsetCandidates.find(
+            (o) =>
+              snap.cash > 0 &&
+              snap.qrBca > 0 &&
+              snap.cash + snap.qrBca + snap.tiktokGo === o &&
+              snap.itemSales > 0 &&
+              snap.itemSales - snap.discount === o,
+          );
+          if (!target) return txt;
+          const fmtT = String(Math.round(target)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+          const isConfusable = (a: number, b: number): boolean => {
+            const sa = String(Math.round(a));
+            const sb = String(Math.round(b));
+            if (sa.length !== sb.length || sa === sb) return false;
+            const pairs = ['17', '71', '38', '83', '56', '65', '68', '86', '08', '80', '49', '94'];
+            let diffs = 0;
+            for (let k = 0; k < sa.length; k++) {
+              if (sa[k] === sb[k]) continue;
+              if (!pairs.includes(sa[k] + sb[k])) return false;
+              diffs++;
+            }
+            return diffs === 1;
           };
-          try {
+          let res = txt.replace(
+            /(\bg(?:ross|oss)\s*s[a-z]{2,5}\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i,
+            (full, pfx: string, num: string) => {
+              const v = parseInt(num.replace(/[.,]/g, ''), 10) || 0;
+              return isConfusable(v, target) ? `${pfx}${fmtT}` : full;
+            },
+          );
+          res = res.replace(
+            /(\btiktok\s*g[o0]\s*[:=-]?\s*\d{1,3}(?:[.,]\d{3})+\s*(?:\r?\n\s*)+[_\-~|.,\s]*total\s+)(\d{1,3}(?:[.,]\d{3})+)/i,
+            (full, pfx: string, num: string) => {
+              const v = parseInt(num.replace(/[.,]/g, ''), 10) || 0;
+              return isConfusable(v, target) ? `${pfx}${fmtT}` : full;
+            },
+          );
+          return res;
+        };
+        const tryConsensusStop = (): boolean => {
+          if (isSummaryOcrBalanced(rawPart)) {
+            rawPart = polishBalancedSummaryLabels(rawPart);
+            return true;
+          }
+          const synth = synthesizeBalancedSummaryFromPasses(rawPart, summaryCandidates);
+          if (isSummaryOcrBalanced(synth)) {
+            rawPart = polishBalancedSummaryLabels(synth);
+            return true;
+          }
+          return false;
+        };
+        const sumRetryScale = effectiveUpscaleFactor;
+        const runSumPass = async (
+          loRatio: number,
+          hiRatio: number,
+          radius: number,
+          useHardBin: boolean,
+        ) => {
+          const bRes = binarizePaperStrip(stripGray, paper, stripGridW, box, {
+            ownerMask,
+            loRatio,
+            hiRatio,
+            radius,
+          });
+          const bStraight = rotateAndCropGrayBilinear(
+            bRes.w,
+            bRes.h,
+            useHardBin ? bRes.bin : bRes.flatGray,
+            angle,
+            32,
+            useHardBin ? undefined : bRes.bin,
+          );
+          const bPrep = polishThermalStrip(
+            bStraight.w,
+            bStraight.h,
+            bStraight.data,
+            sumRetryScale,
+          );
+          const recAlt = await worker.recognize(
+            encodeGrayAsPgmBytes(bPrep.w, bPrep.h, bPrep.data),
+            {},
+            {text: true},
+          );
+          const altPart = fixThermalFragmentText((recAlt?.data?.text ?? '').trim());
+          const altConf =
+            typeof recAlt?.data?.confidence === 'number' ? recAlt.data.confidence : 0;
+          if (altPart) summaryCandidates.push(altPart);
+          if (altPart && scoreSummaryOcrPass(altPart, altConf) > scoreSummaryOcrPass(rawPart, conf)) {
+            rawPart = altPart;
+            conf = altConf;
+          }
+        };
+        try {
+          if (!tryConsensusStop()) {
             if (!isExpectedSummaryStrip) {
-              await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_COLUMN});
-              if (!tryConsensusStop()) {
-                const recCol = await worker.recognize(source, {}, {text: true});
-                const colPart = fixThermalFragmentText((recCol?.data?.text ?? '').trim());
-                const colConf = typeof recCol?.data?.confidence === 'number' ? recCol.data.confidence : 0;
-                if (colPart) summaryCandidates.push(colPart);
-                if (colPart && scoreSummaryOcrPass(colPart, colConf) >= scoreSummaryOcrPass(rawPart, conf)) {
-                  rawPart = colPart;
-                  conf = colConf;
-                }
+              await setPsm(OCR_PSM.SINGLE_COLUMN);
+              const recCol = await worker.recognize(sourcePgm, {}, {text: true});
+              const colPart = fixThermalFragmentText((recCol?.data?.text ?? '').trim());
+              const colConf = typeof recCol?.data?.confidence === 'number' ? recCol.data.confidence : 0;
+              if (colPart) summaryCandidates.push(colPart);
+              if (colPart && scoreSummaryOcrPass(colPart, colConf) >= scoreSummaryOcrPass(rawPart, conf)) {
+                rawPart = colPart;
+                conf = colConf;
               }
             } else {
-              await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_COLUMN});
-            }
-            if (!tryConsensusStop()) {
-              await runSumPass(0.30, 0.95, 10, true);
-            }
-            if (!tryConsensusStop() && isExpectedSummaryStrip) {
-              await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
-              const recBlk2 = await worker.recognize(source, {}, {text: true});
+              await setPsm(OCR_PSM.SINGLE_BLOCK);
+              const recBlk2 = await worker.recognize(sourcePgm, {}, {text: true});
               const blkPart = fixThermalFragmentText((recBlk2?.data?.text ?? '').trim());
               const blkConf = typeof recBlk2?.data?.confidence === 'number' ? recBlk2.data.confidence : 0;
               if (blkPart) summaryCandidates.push(blkPart);
@@ -4659,53 +5570,54 @@ export async function runHighResOfflineReceiptOcr(
                 rawPart = blkPart;
                 conf = blkConf;
               }
-              await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_COLUMN});
             }
-            if (!tryConsensusStop()) {
-              await runSumPass(0.48, 0.92, 14, true);
-            }
-            if (!tryConsensusStop()) {
-              await runSumPass(0.40, 0.92, 12, false);
-            }
-            if (!isSummaryOcrBalanced(rawPart)) {
-              rawPart = synthesizeBalancedSummaryFromPasses(rawPart, summaryCandidates);
-            }
-          } finally {
-            await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
           }
-        } else if (isExpectedSummaryStrip || isExpectedModifierStrip) {
-          await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
+          if (!tryConsensusStop()) {
+            await setPsm(OCR_PSM.SINGLE_COLUMN);
+            await runSumPass(0.30, 0.95, 10, true);
+          }
+          if (!tryConsensusStop()) {
+            await setPsm(OCR_PSM.SINGLE_COLUMN);
+            await runSumPass(0.48, 0.92, 14, true);
+          }
+          if (!tryConsensusStop()) {
+            await setPsm(OCR_PSM.SINGLE_COLUMN);
+            await runSumPass(0.40, 0.92, 12, false);
+          }
+          if (!isSummaryOcrBalanced(rawPart)) {
+            rawPart = synthesizeBalancedSummaryFromPasses(rawPart, summaryCandidates);
+          }
+        } finally {
+          await setPsm(OCR_PSM.SINGLE_BLOCK);
         }
+      } else if (isExpectedSummaryStrip || isExpectedModifierStrip) {
+        await setPsm(OCR_PSM.SINGLE_BLOCK);
+      }
 
-        if (rawPart) {
-          stripResults.push({
-            text: rawPart,
-            tsv: rawTsv,
-            conf,
-            section,
-            boxIndex: i,
-            angle,
-            upscaleFactor,
-            altTexts: sectionAltTexts,
-          });
-        }
-      } finally {
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        releaseCanvasMemory(stripCanvas);
+      if (rawPart) {
+        stripResults.push({
+          text: rawPart,
+          tsv: rawTsv,
+          conf,
+          section,
+          boxIndex: i,
+          angle,
+          upscaleFactor: effectiveUpscaleFactor,
+          altTexts: sectionAltTexts,
+        });
       }
       if (isLowRamDevice && i < components.length - 1) {
         await yieldToMainThread();
       }
     }
 
-    // Jika strip items belum seimbang terhadap ITEM SALES / Total Qty tercetak di strip SUMMARY,
-    // jalankan retry cepat (angle - 0.5° / angle + 0.5°), lalu bila masih belum cocok jalankan
-    // pemotongan & un-arch per kategori (berdasarkan jangkar TSV Pass-1) dan verifikasi Total per blok.
     const summaryTextCombined = stripResults
       .filter((s) => s.section === 'summary')
       .map((s) => s.text)
       .join('\n');
-    const {targetItemSales, targetTotalQty} = extractItemsSummaryTargets(summaryTextCombined);
+    const extractedTargets = extractItemsSummaryTargets(summaryTextCombined);
+    const {targetItemSales} = extractedTargets;
+    let {targetTotalQty} = extractedTargets;
     const itemsEntry = stripResults.find((s) => s.section === 'items');
     if (itemsEntry && (targetItemSales > 0 || targetTotalQty > 0)) {
       let bestEval = scoreItemsStripAgainstTargets(
@@ -4714,6 +5626,32 @@ export async function runHighResOfflineReceiptOcr(
         targetItemSales,
         targetTotalQty,
       );
+      if (!bestEval.matched && targetItemSales > 0 && bestEval.sumAmt === targetItemSales && bestEval.sumQty > 0) {
+        const sumEntryPre = stripResults.find((s) => s.section === 'summary');
+        if (sumEntryPre) {
+          const snapPre = inspectSummaryBalance(sumEntryPre.text);
+          const verifiedOmsetPre = snapPre.omsetCandidates.find(
+            (o) => bestEval.sumAmt - snapPre.discount === o,
+          );
+          if (snapPre.payOk && verifiedOmsetPre) {
+            const preQtyFix = reconcileSummaryTotalQtyText(
+              sumEntryPre.text,
+              bestEval.sumQty,
+              sumEntryPre.altTexts,
+            );
+            if (preQtyFix.replaced) {
+              sumEntryPre.text = preQtyFix.text;
+              targetTotalQty = bestEval.sumQty;
+              bestEval = scoreItemsStripAgainstTargets(
+                itemsEntry.text,
+                itemsEntry.conf,
+                targetItemSales,
+                targetTotalQty,
+              );
+            }
+          }
+        }
+      }
       if (!bestEval.matched) {
         const comp = components[itemsEntry.boxIndex];
         const cached = pass1Cache.get(itemsEntry.boxIndex);
@@ -4725,8 +5663,7 @@ export async function runHighResOfflineReceiptOcr(
         const pass1Anchors = itemsEntry.tsv
           ? parseCategoryAnchorsFromTsv(itemsEntry.tsv, itemsEntry.upscaleFactor)
           : [];
-        await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
-        // Skip slow full-strip ±0.5° angle nudges when Pass-1 TSV already has category anchors
+        await setPsm(OCR_PSM.SINGLE_BLOCK);
         if (pass1Anchors.length < 2) {
           for (const delta of [-0.5, 0.5]) {
             if (bestEval.matched) break;
@@ -4736,12 +5673,10 @@ export async function runHighResOfflineReceiptOcr(
               itemsEntry.upscaleFactor > 1.01
                 ? upscaleGrayBilinear(nudged.w, nudged.h, nudged.data, itemsEntry.upscaleFactor)
                 : nudged;
-            const nudgeCanvas = binaryToCanvas(nudgedPrep.w, nudgedPrep.h, nudgedPrep.data);
-            const recNudge = await recognizeCanvasViaBlob(
-              worker,
-              nudgeCanvas,
+            const recNudge = await worker.recognize(
+              encodeGrayAsPgmBytes(nudgedPrep.w, nudgedPrep.h, nudgedPrep.data),
+              {},
               {text: true, tsv: true},
-              true,
             );
             const nudgeText = fixThermalFragmentText((recNudge?.data?.text ?? '').trim());
             const nudgeTsv = typeof recNudge?.data?.tsv === 'string' ? recNudge.data.tsv : '';
@@ -4766,7 +5701,6 @@ export async function runHighResOfflineReceiptOcr(
           }
         }
 
-        // Tahap lanjut: blok & luruskan lengkungan (un-arch) per kategori memakai jangkar TSV
         if (!bestEval.matched && itemsEntry.tsv) {
           const catAnchors =
             pass1Anchors.length >= 2
@@ -4788,7 +5722,6 @@ export async function runHighResOfflineReceiptOcr(
               .map((ln) => fixThermalFragmentText(ln.text))
               .filter(Boolean);
 
-            // Gunakan straightened persis dari Pass-1 (0px vertical/coordinate drift terhadap jangkar TSV!)
             const stBase = {w: activeStraightened.w, h: activeStraightened.h, data: activeStraightened.data};
             const stBaseBin = activeStraightened.bin
               ? {w: activeStraightened.w, h: activeStraightened.h, data: activeStraightened.bin}
@@ -4800,7 +5733,6 @@ export async function runHighResOfflineReceiptOcr(
                   return {w: stBase.w, h: stBase.h, data: bFallback};
                 })();
 
-            // Lazy rotated boost buffer: hanya dihitung bila stBase belum cukup pada suatu kategori
             let boostCache: {g: {w: number; h: number; data: Uint8Array}; b: {w: number; h: number; data: Uint8Array}} | null = null;
             const getBoost = () => {
               if (!boostCache) {
@@ -4819,7 +5751,6 @@ export async function runHighResOfflineReceiptOcr(
                   boostBinRes.bin,
                   false,
                 );
-                // Pastikan dimensi sama dengan stBase atau skala terjaga
                 boostCache = {
                   g: {w: rotG.w, h: rotG.h, data: rotG.data},
                   b: rotG.bin
@@ -4835,20 +5766,30 @@ export async function runHighResOfflineReceiptOcr(
               gh: number,
               gData: Uint8Array,
             ): Promise<{text: string; conf: number}> => {
+              // Sesuaikan perbesaran blok dengan tinggi huruf nyata (target ~34px LSTM optimal):
+              // blok kecil (<=17px) tetap 2.0x penuh, blok yang sudah besar tidak dibengkakkan 2x.
+              const desiredScale =
+                medLineH > 0 ? Math.max(1.25, Math.min(2.0, 34 / medLineH)) : 2.0;
+              const maxScaleW = gw > 0 ? 2400 / gw : 1.0;
+              const maxScaleH = gh > 0 ? 1600 / gh : 1.0;
+              const maxCapScale = Math.min(desiredScale, maxScaleW, maxScaleH);
               const blockScale =
-                gw * 2 <= 2400 && gh * 2 <= 1600
-                  ? 2.0
+                maxCapScale > 1.05
+                  ? Number(maxCapScale.toFixed(2))
                   : isLowRamDevice
                     ? 1.0
-                    : gw * 1.5 <= 2400
-                      ? 1.5
+                    : gw * 1.35 <= 2400
+                      ? 1.35
                       : 1.0;
               const prep =
                 blockScale > 1.01
                   ? upscaleGrayBilinear(gw, gh, gData, blockScale)
                   : {w: gw, h: gh, data: gData};
-              const c = binaryToCanvas(prep.w, prep.h, prep.data);
-              const r = await recognizeCanvasViaBlob(worker, c, {text: true}, true);
+              const r = await worker.recognize(
+                encodeGrayAsPgmBytes(prep.w, prep.h, prep.data),
+                {},
+                {text: true},
+              );
               return {
                 text: (r?.data?.text ?? '').trim(),
                 conf: typeof r?.data?.confidence === 'number' ? r.data.confidence : 0,
@@ -4857,12 +5798,11 @@ export async function runHighResOfflineReceiptOcr(
 
             // Poles header: cek kelengkapan outlet, ReportNo, OP, Sales Receipt, Start & End time.
             // Gabungkan field yang hilang antar pass tanpa membuang field Pass-1 yang sudah valid.
-            await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
+            await setPsm(OCR_PSM.SINGLE_BLOCK);
             let bestHeaderText = headerLines.join('\n').trim();
             let bestHdrConf = itemsEntry.conf;
             let bestHeaderScore = scoreHeaderOcrPass(bestHeaderText, bestHdrConf);
             const hasCompleteHeaderCore = (txt: string) =>
-              /\bcimol\s*bojot\s+aa\b.*\balun[\s-]+alun\b/i.test(txt) &&
               /\breport\s*n[o0]\s*[:;=-]?\s*\d{2}-\d{4}\b/i.test(txt) &&
               /\b(?:op|operator|kasir)\s*[:;=-]\s*[A-Za-z0-9_.-]{2,}/i.test(txt) &&
               /\bsales\s+receipt\s*[:;=-]?\s*\d{2,4}\b/i.test(txt) &&
@@ -4979,7 +5919,7 @@ export async function runHighResOfflineReceiptOcr(
               }
               if (!/\breport\s*n[o0]\s*[:;=-]?\s*\d{2}-\d{4}\b/i.test(bestHeaderText)) {
                 try {
-                  await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_COLUMN});
+                  await setPsm(OCR_PSM.SINGLE_COLUMN);
                   const b = getBoost();
                   const sgCol = cropGraySubRect(b.g.w, b.g.h, b.g.data, 0, 0, b.g.w - 1, Math.min(b.g.h - 1, hdrY1));
                   const sbCol = cropGraySubRect(b.b.w, b.b.h, b.b.data, 0, 0, b.b.w - 1, Math.min(b.b.h - 1, hdrY1));
@@ -4998,7 +5938,7 @@ export async function runHighResOfflineReceiptOcr(
                     if (colRawStrong > bestReportNoRawStrong) bestReportNoRawStrong = colRawStrong;
                   }
                 } finally {
-                  await worker.setParameters({tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK});
+                  await setPsm(OCR_PSM.SINGLE_BLOCK);
                 }
               }
             }
@@ -5181,34 +6121,26 @@ export async function runHighResOfflineReceiptOcr(
                   ? bestEval.sumQty
                   : 0;
             if (sumEntry && catAnchors.length > 0 && verifiedQtyCandidate > 0) {
-              const qtyRe = /(\btota[l1\]\)!]\s+qty\s+(?:[i1l|]?te[mnrs]\s+)?(?:penj\w+|sales)?\s*[:=-]?\s*)(\d{1,4})\b/i;
-              const curMatch = qtyRe.exec(sumEntry.text);
-              const curQty = curMatch ? parseInt(curMatch[2], 10) : 0;
-              if (curQty !== verifiedQtyCandidate && curMatch) {
-                const seenInAlt = Boolean(
-                  sumEntry.altTexts?.some((alt) => {
-                    const am = qtyRe.exec(alt);
-                    return am && parseInt(am[2], 10) === verifiedQtyCandidate;
-                  }),
-                );
-                const sCur = String(curQty);
-                const sExp = String(verifiedQtyCandidate);
-                const digitConfusable = (() => {
-                  if (targetItemSales <= 0 || bestEval.sumAmt !== targetItemSales || bestEval.sumQty !== verifiedQtyCandidate) {
-                    return false;
-                  }
-                  if (sCur.length !== sExp.length) return false;
-                  const pairs = ['17', '71', '38', '83', '56', '65', '68', '86', '08', '80', '49', '94'];
-                  let diffs = 0;
-                  for (let k = 0; k < sCur.length; k++) {
-                    if (sCur[k] === sExp[k]) continue;
-                    if (!pairs.includes(sCur[k] + sExp[k])) return false;
-                    diffs++;
-                  }
-                  return diffs === 1;
-                })();
-                if (seenInAlt || digitConfusable) {
-                  sumEntry.text = sumEntry.text.replace(qtyRe, `$1${verifiedQtyCandidate}`);
+              const strictQtyProof =
+                targetItemSales > 0 &&
+                bestEval.sumAmt === targetItemSales &&
+                bestEval.sumQty === verifiedQtyCandidate;
+              const recRes = reconcileSummaryTotalQtyText(
+                sumEntry.text,
+                verifiedQtyCandidate,
+                sumEntry.altTexts,
+              );
+              if (recRes.replaced) {
+                const seenInAltOnly =
+                  !strictQtyProof &&
+                  Boolean(
+                    sumEntry.altTexts?.some((alt) =>
+                      reconcileSummaryTotalQtyText(alt, verifiedQtyCandidate).replaced === false &&
+                      extractSummaryTargets(alt).targetTotalQty === verifiedQtyCandidate,
+                    ),
+                  );
+                if (strictQtyProof || seenInAltOnly) {
+                  sumEntry.text = recRes.text;
                 }
               }
             }
@@ -5261,6 +6193,17 @@ export async function runHighResOfflineReceiptOcr(
             isConfusable1(parseInt(taM[3].replace(/[.,]/g, ''), 10) || 0, verifiedOmset)
           ) {
             sumEntryRec.text = sumEntryRec.text.replace(taRe, `$1${fmtDot(verifiedOmset)}`);
+          }
+          // Cross-strip Total Qty Item Penjualan single-digit OCR repair (e.g. 26 -> 28):
+          // Runs unconditionally even when category anchors < 2 or retries were skipped,
+          // strictly guarded by verified payment balance + exact ITEM SALES match + 1-digit confusion (or alt pass match).
+          const qtyFixRes = reconcileSummaryTotalQtyText(
+            sumEntryRec.text,
+            bestEval.sumQty,
+            sumEntryRec.altTexts,
+          );
+          if (qtyFixRes.replaced) {
+            sumEntryRec.text = qtyFixRes.text;
           }
         }
       }

@@ -591,7 +591,12 @@ export function SalesPhotoOcrPanel({
   const syncReceiptText = (
     rawText: string,
     options?: {allowResetOnEmpty?: boolean},
-  ): {foundItemsCount: number; hasPayments: boolean; syncSuccess: boolean} => {
+  ): {
+    foundItemsCount: number;
+    hasPayments: boolean;
+    syncSuccess: boolean;
+    parsed: ReturnType<typeof parseSanitizedReceipt>;
+  } => {
     const allowResetOnEmpty = Boolean(options?.allowResetOnEmpty);
 
     // 1. Parse rawText dari nol (pra-pemrosesan, potong modifier, split titik, deduplikasi, keuangan, SO)
@@ -641,7 +646,7 @@ export function SalesPhotoOcrPanel({
     if (!syncSuccess && !allowResetOnEmpty) {
       setNoItemsWarning(rawText.trim().length > 0);
       setLastScanFailed(rawText.trim().length > 0);
-      return {foundItemsCount: 0, hasPayments: false, syncSuccess: false};
+      return {foundItemsCount: 0, hasPayments: false, syncSuccess: false, parsed};
     }
 
     // 2. Reset tampilan sinkronisasi sebelumnya lalu terapkan hasil baru (atau reset eksplisit)
@@ -692,7 +697,7 @@ export function SalesPhotoOcrPanel({
       allowResetOnEmpty,
     });
 
-    return {foundItemsCount, hasPayments, syncSuccess};
+    return {foundItemsCount, hasPayments, syncSuccess, parsed};
   };
 
   /**
@@ -1803,8 +1808,7 @@ export function SalesPhotoOcrPanel({
             0,
           );
           const stripLabel = usedOffline && totalStrips > 1 ? ` · ${totalStrips} potongan` : '';
-          const {foundItemsCount, syncSuccess} = syncReceiptText(combinedText);
-          const parsedCheck = parseSanitizedReceipt(combinedText);
+          const {foundItemsCount, syncSuccess, parsed: parsedCheck} = syncReceiptText(combinedText);
           const hasReliableOmset =
             (parsedCheck.detectedPayments.totalOmset ?? 0) > 0 ||
             (parsedCheck.detectedPayments.itemSalesAmount ?? 0) > 0 ||
@@ -3275,18 +3279,31 @@ export function SalesPhotoOcrPanel({
             liveSummary && liveSummary.itemSalesReceipt > 0
               ? liveSummary.itemSalesReceipt
               : syncedItemSalesReceipt;
+          const liveParsedOmset = liveSummary?.parsedItemsOmset ?? 0;
+          const liveCalcOmset = liveSummary?.calculatedOmset ?? 0;
           const effectiveCheckOmset = liveSummary
-            ? liveSummary.parsedItemsOmset > 0
-              ? liveSummary.parsedItemsOmset
-              : liveSummary.calculatedOmset
+            ? liveParsedOmset > 0 &&
+              !(
+                itemSalesReceipt > 0 &&
+                liveParsedOmset === itemSalesReceipt &&
+                liveCalcOmset > 0 &&
+                liveCalcOmset !== itemSalesReceipt
+              )
+              ? liveParsedOmset
+              : liveCalcOmset > 0
+                ? liveCalcOmset
+                : effectiveItemsOmset
             : effectiveItemsOmset;
-          const itemSubtotalDiff =
-            itemSalesReceipt > 0 ? Math.abs(itemSalesReceipt - effectiveCheckOmset) : 0;
+          const omsetSignedDiff =
+            itemSalesReceipt > 0 ? effectiveCheckOmset - itemSalesReceipt : 0;
+          const itemSubtotalDiff = Math.abs(omsetSignedDiff);
           const effectiveReceiptQty =
             liveSummary?.receiptQty !== undefined ? liveSummary.receiptQty : syncedReceiptTotal;
           const effectivePortions = liveSummary
             ? liveSummary.totalAllPortions
             : syncedSubItemsQty;
+          const effectiveQtyDiff =
+            effectiveReceiptQty !== null ? effectivePortions - effectiveReceiptQty : 0;
           const hasQtyMismatch = liveSummary
             ? liveSummary.qtyMismatch
             : hasReceiptTotal && qtyDiff !== 0;
@@ -3297,6 +3314,12 @@ export function SalesPhotoOcrPanel({
           const hasInternalStockDiff = Boolean(
             liveSummary && liveSummary.internalStockDiff !== 0,
           );
+          const showDivergedCalcOmset =
+            Boolean(liveSummary) &&
+            liveParsedOmset > 0 &&
+            liveCalcOmset > 0 &&
+            liveParsedOmset !== liveCalcOmset &&
+            effectiveCheckOmset === liveParsedOmset;
 
           // Gabungkan info pembayaran (utamakan liveSummary agar selalu sinkron)
           const dp = syncedDetectedPayments;
@@ -3421,35 +3444,39 @@ export function SalesPhotoOcrPanel({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
-                      {hasReceiptTotal ? (
-                        qtyDiff === 0 ? (
+                      {effectiveReceiptQty !== null ? (
+                        !hasQtyMismatch ? (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold font-mono-num whitespace-nowrap">
                             <Check className="w-3 h-3 shrink-0" />
-                            <span>Qty Cocok ({syncedSubItemsQty})</span>
+                            <span>QTY Cocok ({effectivePortions})</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 text-[10px] font-bold font-mono-num whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300 text-[10px] font-bold font-mono-num whitespace-nowrap">
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
                             <span>
-                              Selisih {qtyDiff > 0 ? `+${qtyDiff}` : qtyDiff} ({syncedSubItemsQty} vs{' '}
-                              {syncedReceiptTotal})
+                              QTY Selisih {effectiveQtyDiff > 0 ? `+${effectiveQtyDiff}` : effectiveQtyDiff} ({effectivePortions} vs{' '}
+                              {effectiveReceiptQty})
                             </span>
                           </span>
                         )
                       ) : (
                         <span className="text-[11px] font-mono-num text-slate-600 dark:text-slate-300 font-semibold whitespace-nowrap">
-                          {syncedSubItemsQty} porsi
+                          {effectivePortions} porsi
                         </span>
                       )}
                       {itemSalesReceipt > 0 &&
-                        (effectiveCheckOmset === itemSalesReceipt ? (
-                          <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold font-mono-num whitespace-nowrap">
+                        (!hasItemSalesMismatch ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold font-mono-num whitespace-nowrap">
                             <Check className="w-3 h-3 shrink-0" />
-                            <span>{formatRupiah(itemSalesReceipt)}</span>
+                            <span>Omset Cocok ({formatRupiah(itemSalesReceipt)})</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 text-[10px] font-bold font-mono-num whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300 text-[10px] font-bold font-mono-num whitespace-nowrap">
                             <AlertTriangle className="w-3 h-3 shrink-0" />
-                            <span>Δ {formatRupiah(itemSubtotalDiff)}</span>
+                            <span>
+                              Omset Selisih {omsetSignedDiff > 0 ? '+' : omsetSignedDiff < 0 ? '-' : ''}
+                              {formatRupiah(itemSubtotalDiff)}
+                            </span>
                           </span>
                         ))}
                       {isItemImpactsOpen ? (
@@ -3499,7 +3526,8 @@ export function SalesPhotoOcrPanel({
                   hasInternalStockDiff ||
                   hasQtyMismatch ||
                   hasBagManualMismatch;
-                const hasItemBlock = itemSalesReceipt > 0;
+                const hasQtyRow = effectiveReceiptQty !== null || effectivePortions > 0;
+                const hasOmsetRow = itemSalesReceipt > 0 || effectiveCheckOmset > 0;
                 const hasPaymentRow =
                   paymentParts.length > 0 ||
                   payDiscountBill > 0 ||
@@ -3509,26 +3537,34 @@ export function SalesPhotoOcrPanel({
                   itemSalesReceipt > 0 && payTargetOmset > 0
                     ? itemSalesReceipt - payTargetOmset
                     : 0;
+                const joinLabels = (parts: string[]) =>
+                  parts.length <= 1
+                    ? (parts[0] ?? '')
+                    : `${parts.slice(0, -1).join(', ')} & ${parts[parts.length - 1]}`;
                 const headerParts = [
-                  hasItemBlock ? 'Item' : null,
+                  effectiveReceiptQty !== null ? 'Total QTY' : null,
+                  itemSalesReceipt > 0 ? 'Total Omset' : null,
                   paymentParts.length > 0 ? 'Pembayaran' : null,
                   hasStockPackagingBlock ? 'Stok & Kemasan' : null,
+                ].filter(Boolean) as string[];
+                const mismatchParts = [
+                  hasQtyMismatch ? 'Total QTY' : null,
+                  hasItemSalesMismatch ? 'Total Omset' : null,
+                  paymentMatchStatus === false ? 'Pembayaran' : null,
+                  hasInternalStockDiff ? 'Stok' : null,
+                  hasBagManualMismatch ? 'Paper Bag' : null,
                 ].filter(Boolean) as string[];
                 const isSoBackupOnly = Boolean(liveSummary?.isFromSoRoughEstimate);
                 const showWarningStyle = hasAnyWarning || isSoBackupOnly;
                 const headerLabel = isSoBackupOnly
                   ? 'Perlu Cek — Hanya Backup Stock Opname'
                   : hasAnyWarning
-                    ? 'Perlu Cek'
-                    : headerParts.length >= 2
-                      ? `SEMUA COCOK — ${
-                          headerParts.length === 3
-                            ? `${headerParts[0]}, ${headerParts[1]} & ${headerParts[2]}`
-                            : headerParts.join(' & ')
-                        }`
-                      : headerParts.length === 1
-                        ? `SEMUA COCOK — ${headerParts[0]}`
-                        : `Cocok — ${effectivePortions} porsi`;
+                    ? mismatchParts.length > 0
+                      ? `Perlu Cek — ${joinLabels(mismatchParts)} Selisih`
+                      : 'Perlu Cek'
+                    : headerParts.length > 0
+                      ? `SEMUA COCOK — ${joinLabels(headerParts)}`
+                      : `Cocok — ${effectivePortions} porsi`;
 
                 return (
                   <div
@@ -3564,69 +3600,137 @@ export function SalesPhotoOcrPanel({
                           {headerLabel}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono-num">
-                        {hasDraftState && (
+                      {hasDraftState && (
+                        <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono-num">
                           <span className="font-sans font-bold text-amber-800 dark:text-amber-300 uppercase">
                             Draft
                           </span>
-                        )}
-                        {effectiveReceiptQty !== null && (
-                          <span
-                            className={`font-bold ${
-                              hasQtyMismatch
-                                ? 'text-red-700 dark:text-red-400'
-                                : 'text-emerald-800 dark:text-emerald-300'
-                            }`}
-                          >
-                            {hasQtyMismatch
-                              ? `Qty ${effectivePortions} vs ${effectiveReceiptQty}`
-                              : `${effectivePortions} porsi`}
-                          </span>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
 
-                    {/* 2. Checklist terstruktur 3 baris (Item, Pembayaran, Stok & Kemasan) */}
+                    {/* 2. Checklist terstruktur (Total QTY, Total Omset, Pembayaran, Stok & Kemasan) */}
                     <div className="divide-y divide-black/6 dark:divide-white/10">
-                      {hasItemBlock && (
+                      {hasQtyRow && (
                         <div className="py-2 first:pt-0 last:pb-0 space-y-0.5">
                           <div className="flex items-center justify-between gap-2">
                             <span
                               className={`inline-flex items-center gap-1.5 font-bold ${
-                                hasItemSalesMismatch || hasQtyMismatch
-                                  ? 'text-red-700 dark:text-red-400'
-                                  : 'text-emerald-800 dark:text-emerald-300'
+                                effectiveReceiptQty === null
+                                  ? 'text-slate-700 dark:text-slate-200'
+                                  : hasQtyMismatch
+                                    ? 'text-red-700 dark:text-red-400'
+                                    : 'text-emerald-800 dark:text-emerald-300'
                               }`}
                             >
-                              {hasItemSalesMismatch || hasQtyMismatch ? (
+                              {effectiveReceiptQty === null ? null : hasQtyMismatch ? (
                                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                               ) : (
                                 <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
                               )}
                               <span>
-                                {hasItemSalesMismatch || hasQtyMismatch
-                                  ? 'Item Selisih'
-                                  : 'Item Cocok'}
+                                {effectiveReceiptQty === null
+                                  ? 'Total QTY'
+                                  : hasQtyMismatch
+                                    ? 'Total QTY Selisih'
+                                    : 'Total QTY Cocok'}
                               </span>
                             </span>
-                            <span className="font-mono-num font-extrabold text-slate-900 dark:text-slate-100">
-                              {formatRupiah(itemSalesReceipt)}
+                            <span
+                              className={`font-mono-num font-extrabold ${
+                                hasQtyMismatch
+                                  ? 'text-red-700 dark:text-red-400'
+                                  : 'text-slate-900 dark:text-slate-100'
+                              }`}
+                            >
+                              {effectiveReceiptQty === null
+                                ? `${effectivePortions} porsi`
+                                : hasQtyMismatch
+                                  ? `${effectivePortions} / ${effectiveReceiptQty} porsi`
+                                  : `${effectiveReceiptQty} porsi`}
                             </span>
                           </div>
                           <p
-                            className={`text-[11px] font-mono-num pl-5 leading-snug ${
-                              hasItemSalesMismatch || hasQtyMismatch
+                            className={`text-[11px] font-mono-num leading-snug ${
+                              effectiveReceiptQty === null ? '' : 'pl-5'
+                            } ${
+                              hasQtyMismatch
                                 ? 'text-red-700 dark:text-red-400 font-semibold'
                                 : 'text-slate-600 dark:text-slate-400'
                             }`}
                           >
-                            Subtotal {formatRupiah(effectiveCheckOmset)}{' '}
-                            {hasItemSalesMismatch ? '≠' : '=='} ITEM SALES{' '}
-                            {formatRupiah(itemSalesReceipt)}
-                            {itemSubtotalDiff > 0 ? ` (selisih ${formatRupiah(itemSubtotalDiff)})` : ''}
-                            {effectiveReceiptQty !== null && !hasQtyMismatch
-                              ? ` · ${effectivePortions} porsi`
-                              : ''}
+                            {effectiveReceiptQty === null
+                              ? `Hitung manual ${effectivePortions} porsi · Qty struk belum terbaca`
+                              : `Hitung manual ${effectivePortions} porsi ${
+                                  hasQtyMismatch ? '≠' : '=='
+                                } Struk ${effectiveReceiptQty} porsi${
+                                  hasQtyMismatch
+                                    ? ` (selisih ${effectiveQtyDiff > 0 ? `+${effectiveQtyDiff}` : effectiveQtyDiff} porsi)`
+                                    : ''
+                                }`}
+                          </p>
+                        </div>
+                      )}
+
+                      {hasOmsetRow && (
+                        <div className="py-2 first:pt-0 last:pb-0 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1.5 font-bold ${
+                                itemSalesReceipt <= 0
+                                  ? 'text-slate-700 dark:text-slate-200'
+                                  : hasItemSalesMismatch
+                                    ? 'text-red-700 dark:text-red-400'
+                                    : 'text-emerald-800 dark:text-emerald-300'
+                              }`}
+                            >
+                              {itemSalesReceipt <= 0 ? null : hasItemSalesMismatch ? (
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
+                              )}
+                              <span>
+                                {itemSalesReceipt <= 0
+                                  ? 'Total Omset'
+                                  : hasItemSalesMismatch
+                                    ? 'Total Omset Selisih'
+                                    : 'Total Omset Cocok'}
+                              </span>
+                            </span>
+                            <span
+                              className={`font-mono-num font-extrabold ${
+                                hasItemSalesMismatch
+                                  ? 'text-red-700 dark:text-red-400'
+                                  : 'text-slate-900 dark:text-slate-100'
+                              }`}
+                            >
+                              {formatRupiah(
+                                itemSalesReceipt > 0 ? itemSalesReceipt : effectiveCheckOmset,
+                              )}
+                            </span>
+                          </div>
+                          <p
+                            className={`text-[11px] font-mono-num leading-snug ${
+                              itemSalesReceipt <= 0 ? '' : 'pl-5'
+                            } ${
+                              hasItemSalesMismatch
+                                ? 'text-red-700 dark:text-red-400 font-semibold'
+                                : 'text-slate-600 dark:text-slate-400'
+                            }`}
+                          >
+                            {itemSalesReceipt <= 0
+                              ? `Hitung manual ${formatRupiah(effectiveCheckOmset)} · ITEM SALES struk belum terbaca`
+                              : `Hitung manual ${formatRupiah(effectiveCheckOmset)} ${
+                                  hasItemSalesMismatch ? '≠' : '=='
+                                } Struk (ITEM SALES) ${formatRupiah(itemSalesReceipt)}${
+                                  hasItemSalesMismatch && itemSubtotalDiff > 0
+                                    ? ` (selisih ${omsetSignedDiff > 0 ? '+' : '-'}${formatRupiah(itemSubtotalDiff)})`
+                                    : ''
+                                }${
+                                  showDivergedCalcOmset
+                                    ? ` · Input Penjualan ${formatRupiah(liveCalcOmset)}`
+                                    : ''
+                                }`}
                           </p>
                         </div>
                       )}
@@ -3806,10 +3910,9 @@ export function SalesPhotoOcrPanel({
                       })()}
                     </div>
 
-                    {/* Selisih & Peringatan (backup SO, internal, qty, Paper Bag manual, BLUR_WARNING, [CEK STRUK]) */}
+                    {/* Selisih & Peringatan (backup SO, internal, Paper Bag manual, BLUR_WARNING, [CEK STRUK]) */}
                     {(isSoBackupOnly ||
                       hasInternalStockDiff ||
-                      hasQtyMismatch ||
                       hasBagManualMismatch ||
                       hasDiagnosticWarning ||
                       showMergedIssues) && (
@@ -3824,12 +3927,6 @@ export function SalesPhotoOcrPanel({
                             Selisih internal kategori vs total Pakai:{' '}
                             {liveSummary.internalStockDiff > 0 ? '+' : ''}
                             {liveSummary.internalStockDiff} stok
-                          </p>
-                        )}
-                        {hasQtyMismatch && (
-                          <p className="font-semibold font-mono-num text-amber-900 dark:text-amber-200">
-                            Selisih Qty vs Struk: input {effectivePortions} porsi vs struk{' '}
-                            {effectiveReceiptQty} porsi
                           </p>
                         )}
                         {hasBagManualMismatch && liveSummary && (

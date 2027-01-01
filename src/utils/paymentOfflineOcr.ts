@@ -14,9 +14,12 @@ import {
 import {ensurePreparedSalesOcrFile} from './salesOcrCanvas';
 import {
   OCR_PSM,
-  createLocalTesseractWorker,
-  terminateTesseractWorkerSafely,
+  acquireReusableTesseractWorker,
+  encodeRgbaAsPpmBytes,
+  releaseReusableTesseractWorker,
+  setWorkerParametersCached,
   type OcrPsmMode,
+  type TesseractImageInput,
 } from './tesseractWorker';
 
 export interface CropRect {
@@ -61,13 +64,35 @@ const MAX_ROI_DIM = 2400;
 
 let paymentWorkerQueue: Promise<unknown> = Promise.resolve();
 
-function enqueuePaymentOcrTask<T>(task: (worker: Tesseract.Worker) => Promise<T>): Promise<T> {
+function canvasToPpmOrCanvas(canvas: HTMLCanvasElement): TesseractImageInput | HTMLCanvasElement {
+  try {
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      return encodeRgbaAsPpmBytes(canvas.width, canvas.height, imgData.data);
+    }
+  } catch {
+    // Fallback ke HTMLCanvasElement bila getImageData tidak tersedia
+  }
+  return canvas;
+}
+
+function enqueuePaymentOcrTask<T>(
+  task: (worker: Tesseract.Worker) => Promise<T>,
+  preAcquiredWorker?: Promise<{worker: Tesseract.Worker; isCached: boolean}>,
+): Promise<T> {
   const run = async (): Promise<T> => {
-    const worker = await createLocalTesseractWorker('eng');
+    const {worker, isCached} = preAcquiredWorker
+      ? await preAcquiredWorker
+      : await acquireReusableTesseractWorker('eng');
+    let hadError = false;
     try {
       return await task(worker);
+    } catch (err) {
+      hadError = true;
+      throw err;
     } finally {
-      await terminateTesseractWorkerSafely(worker);
+      await releaseReusableTesseractWorker(worker, isCached, hadError);
     }
   };
   const next = paymentWorkerQueue.then(run, run);
@@ -409,15 +434,25 @@ async function recognizeRoiText(
   upscale = 2.8,
 ): Promise<string> {
   const roiCanvas = cropRgbRoiCanvas(baseCanvas, rect, upscale);
+  let recognizeInput: TesseractImageInput | HTMLCanvasElement = roiCanvas;
   try {
-    await worker.setParameters({
+    recognizeInput = canvasToPpmOrCanvas(roiCanvas);
+  } finally {
+    if (recognizeInput instanceof Uint8Array) {
+      clearAndReleaseCanvas(roiCanvas);
+    }
+  }
+  try {
+    await setWorkerParametersCached(worker, {
       tessedit_pageseg_mode: psm,
       preserve_interword_spaces: '1',
     });
-    const res = await worker.recognize(roiCanvas, {}, {text: true});
+    const res = await worker.recognize(recognizeInput, {}, {text: true});
     return (res?.data?.text ?? '').trim();
   } finally {
-    clearAndReleaseCanvas(roiCanvas);
+    if (!(recognizeInput instanceof Uint8Array)) {
+      clearAndReleaseCanvas(roiCanvas);
+    }
   }
 }
 
@@ -452,12 +487,12 @@ export async function runOfflinePaymentOcrWithRoi(
   try {
     return await enqueuePaymentOcrTask(async (worker) => {
       // Pass 1: Baca layout penuh tanpa pemotongan 3 kolom agar bounding box akurat
-      await worker.setParameters({
+      await setWorkerParametersCached(worker, {
         tessedit_pageseg_mode: OCR_PSM.AUTO,
         preserve_interword_spaces: '1',
       });
       const fullRes = await worker.recognize(
-        fullCanvas,
+        canvasToPpmOrCanvas(fullCanvas),
         {},
         {text: true, blocks: true},
       );

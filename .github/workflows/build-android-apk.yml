@@ -1,0 +1,129 @@
+name: Build Android APK (Hitung Cimol)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'vite.config.ts'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - '.github/workflows/build-android-apk.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java (JDK 21)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install web dependencies
+        run: bun install
+
+      - name: Typecheck & tests
+        run: |
+          bun run lint
+          bun test
+
+      - name: Build web bundle (full offline OCR embedded)
+        env:
+          VITE_GEMINI_PROXY_URL: ${{ vars.VITE_GEMINI_PROXY_URL || secrets.VITE_GEMINI_PROXY_URL || 'https://script.google.com/macros/s/AKfycbzcl78T0PAReIAY-gR7K5BK0Pg5ynY2xoM91irlOkDwqc4F0KsKV89fwMFKD0w0UgXrVA/exec' }}
+          VITE_OCR_API_BASE_URL: ${{ vars.VITE_OCR_API_BASE_URL || secrets.VITE_OCR_API_BASE_URL || 'https://script.google.com/macros/s/AKfycbzcl78T0PAReIAY-gR7K5BK0Pg5ynY2xoM91irlOkDwqc4F0KsKV89fwMFKD0w0UgXrVA/exec' }}
+        run: |
+          rm -rf dist node_modules/.vite
+          CLEAN_PROXY="$(printf '%s' "${VITE_GEMINI_PROXY_URL}" | tr -d '\r\n' | xargs || true)"
+          CLEAN_OCR_BASE="$(printf '%s' "${VITE_OCR_API_BASE_URL}" | tr -d '\r\n' | xargs || true)"
+          export VITE_GEMINI_PROXY_URL="$CLEAN_PROXY"
+          export VITE_OCR_API_BASE_URL="$CLEAN_OCR_BASE"
+          bun run build
+          rm -rf dist/assets/aistudio
+
+      - name: Prepare Capacitor 7 Android project
+        run: |
+          rm -rf android
+          bun add --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          bunx cap add android
+          bunx cap sync android
+
+      - name: Configure camera permission & app icons
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          node -e '
+            const fs = require("fs");
+            const p = process.argv[1];
+            let xml = fs.readFileSync(p, "utf8");
+            const inserts = [];
+            if (!xml.includes("android.permission.CAMERA")) {
+              inserts.push("    <uses-permission android:name=\"android.permission.CAMERA\" />");
+            }
+            if (!xml.includes("android.hardware.camera")) {
+              inserts.push("    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />");
+            }
+            if (inserts.length > 0) {
+              xml = xml.replace("</manifest>", inserts.join("\n") + "\n</manifest>");
+              fs.writeFileSync(p, xml);
+            }
+          ' "$MANIFEST"
+
+          if command -v convert >/dev/null 2>&1 && [ -f public/pwa-512x512.png ]; then
+            for spec in "mipmap-mdpi:48:108" "mipmap-hdpi:72:162" "mipmap-xhdpi:96:216" "mipmap-xxhdpi:144:324" "mipmap-xxxhdpi:192:432"; do
+              IFS=: read -r dir iconSize fgSize <<< "$spec"
+              target="android/app/src/main/res/$dir"
+              mkdir -p "$target"
+              convert public/pwa-512x512.png -resize "${iconSize}x${iconSize}" "$target/ic_launcher.png" || true
+              convert public/pwa-512x512.png -resize "${iconSize}x${iconSize}" "$target/ic_launcher_round.png" || true
+              if [ -f public/pwa-maskable-512x512.png ]; then
+                convert public/pwa-maskable-512x512.png -resize "${fgSize}x${fgSize}" "$target/ic_launcher_foreground.png" || true
+              fi
+            done
+          fi
+
+      - name: Verify embedded offline OCR language pack
+        run: |
+          TESS_DIR="android/app/src/main/assets/public/tesseract"
+          for lang in eng ind msa sun jav; do
+            test -f "$TESS_DIR/${lang}.traineddata.gz" || { echo "Missing ${lang}.traineddata.gz in APK assets"; exit 1; }
+          done
+          test -f "$TESS_DIR/worker.min.js" || { echo "Missing worker.min.js in APK assets"; exit 1; }
+          echo "All 5 offline OCR languages + worker verified inside APK assets."
+          du -sh "$TESS_DIR"
+
+      - name: Build Android Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../Hitung-Cimol.apk
+          ls -lh ../Hitung-Cimol.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hitung-Cimol-APK
+          path: Hitung-Cimol.apk
+          if-no-files-found: error
+          retention-days: 30

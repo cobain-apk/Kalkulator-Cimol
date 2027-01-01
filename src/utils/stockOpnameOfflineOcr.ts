@@ -1,8 +1,12 @@
 import type Tesseract from 'tesseract.js';
 import {
   OCR_PSM,
-  createLocalTesseractWorker,
-  terminateTesseractWorkerSafely,
+  acquireReusableTesseractWorker,
+  encodeGrayAsPgmBytes,
+  encodeRgbaAsPpmBytes,
+  releaseReusableTesseractWorker,
+  setWorkerParametersCached,
+  type TesseractImageInput,
 } from './tesseractWorker';
 import {
   estimateCanvasBrightness,
@@ -107,13 +111,51 @@ export function invertCanvasColors(canvas: HTMLCanvasElement): void {
   invertCanvasPixels(canvas);
 }
 
-function buildWideCellCanvas(
+function canvasToPpmOrCanvas(canvas: HTMLCanvasElement): TesseractImageInput | HTMLCanvasElement {
+  try {
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      return encodeRgbaAsPpmBytes(canvas.width, canvas.height, imgData.data);
+    }
+  } catch {
+    // Fallback ke canvas jika getImageData dibatasi
+  }
+  return canvas;
+}
+
+function encodeContrastStretchedGrayPgm(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number,
+): TesseractImageInput {
+  const total = w * h;
+  const grayBuf = new Uint8Array(total);
+  const scaleInv = 255 / (202 - 45);
+  for (let p = 0, i = 0; p < total; p++, i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+    const gray = (19595 * r + 38470 * g + 7471 * b + 32768) >> 16;
+    if ((r > 194 && g > 194 && b > 194 && maxC - minC < 32) || gray >= 202) {
+      grayBuf[p] = 255;
+    } else {
+      const stretched = ((gray - 45) * scaleInv + 0.5) | 0;
+      grayBuf[p] = stretched <= 0 ? 0 : stretched >= 255 ? 255 : stretched;
+    }
+  }
+  return encodeGrayAsPgmBytes(w, h, grayBuf);
+}
+
+function buildWideCellInput(
   sourceCanvas: HTMLCanvasElement,
   x0: number,
   y0: number,
   x1: number,
   y1: number,
-): HTMLCanvasElement {
+): {input: TesseractImageInput | HTMLCanvasElement; release: () => void} {
   const boxH = Math.max(6, y1 - y0);
   const padX = Math.min(5, Math.max(2, Math.round(boxH * 0.1)));
   const sx = Math.max(0, Math.floor(x0 - padX));
@@ -130,7 +172,7 @@ function buildWideCellCanvas(
   cellCanvas.width = drawW + pad * 2;
   cellCanvas.height = drawH + pad * 2;
   const ctx = cellCanvas.getContext('2d');
-  if (!ctx) return cellCanvas;
+  if (!ctx) return {input: cellCanvas, release: () => clearAndReleaseCanvas(cellCanvas)};
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -138,47 +180,28 @@ function buildWideCellCanvas(
   ctx.fillRect(0, 0, cellCanvas.width, cellCanvas.height);
   ctx.drawImage(sourceCanvas, sx, sy, sw, sh, pad, pad, drawW, drawH);
 
-  // Smooth pale-border wash & contrast stretch so anti-aliased thin digits (4, 6, 2) do not erode
+  // Smooth pale-border wash & contrast stretch directly into PGM P5 bytes (zero putImageData / PNG)
   try {
     const imgData = ctx.getImageData(0, 0, cellCanvas.width, cellCanvas.height);
-    const data = imgData.data;
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-      const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
-      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-      if ((r > 194 && g > 194 && b > 194 && maxC - minC < 32) || gray >= 202) {
-        data[i] = 255;
-        data[i + 1] = 255;
-        data[i + 2] = 255;
-      } else {
-        const stretched = Math.max(0, Math.min(255, Math.round(((gray - 45) / (202 - 45)) * 255)));
-        data[i] = stretched;
-        data[i + 1] = stretched;
-        data[i + 2] = stretched;
-      }
-    }
-    ctx.putImageData(imgData, 0, 0);
+    const pgm = encodeContrastStretchedGrayPgm(imgData.data, cellCanvas.width, cellCanvas.height);
+    clearAndReleaseCanvas(cellCanvas);
+    return {input: pgm, release: () => {}};
   } catch {
-    // Fallback if getImageData blocked
+    return {input: cellCanvas, release: () => clearAndReleaseCanvas(cellCanvas)};
   }
-
-  return cellCanvas;
 }
 
 /**
- * Crop numeric columns region, convert to smooth contrast-stretched grayscale
+ * Crop numeric columns region, convert to smooth contrast-stretched grayscale PGM P5
  * to wash out pale input borders into pure white while keeping anti-aliased digits intact.
  */
-function buildHighContrastNumericBlockCanvas(
+function buildHighContrastNumericBlockInput(
   sourceCanvas: HTMLCanvasElement,
   sx: number,
   sy: number,
   sw: number,
   sh: number,
-): {canvas: HTMLCanvasElement; scaleX: number; scaleY: number} {
+): {input: TesseractImageInput | HTMLCanvasElement; scaleX: number; scaleY: number; release: () => void} {
   const safeSx = Math.max(0, Math.floor(sx));
   const safeSy = Math.max(0, Math.floor(sy));
   const safeSw = Math.max(16, Math.min(sourceCanvas.width - safeSx, Math.ceil(sw)));
@@ -200,37 +223,21 @@ function buildHighContrastNumericBlockCanvas(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(sourceCanvas, safeSx, safeSy, safeSw, safeSh, 0, 0, canvas.width, canvas.height);
 
+  const scaleX = canvas.width / safeSw;
+  const scaleY = canvas.height / safeSh;
   try {
     const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const data = imgData.data;
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-      const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
-      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-      if ((r > 194 && g > 194 && b > 194 && maxC - minC < 32) || gray >= 202) {
-        data[i] = 255;
-        data[i + 1] = 255;
-        data[i + 2] = 255;
-      } else {
-        const stretched = Math.max(0, Math.min(255, Math.round(((gray - 45) / (202 - 45)) * 255)));
-        data[i] = stretched;
-        data[i + 1] = stretched;
-        data[i + 2] = stretched;
-      }
-    }
-    ctx.putImageData(imgData, 0, 0);
+    const pgm = encodeContrastStretchedGrayPgm(imgData.data, canvas.width, canvas.height);
+    clearAndReleaseCanvas(canvas);
+    return {input: pgm, scaleX, scaleY, release: () => {}};
   } catch {
-    // Fallback if getImageData blocked
+    return {
+      input: canvas,
+      scaleX,
+      scaleY,
+      release: () => clearAndReleaseCanvas(canvas),
+    };
   }
-
-  return {
-    canvas,
-    scaleX: canvas.width / safeSw,
-    scaleY: canvas.height / safeSh,
-  };
 }
 
 export function normalizeSoDateFromOcrText(rawText: string): string {
@@ -1729,53 +1736,87 @@ function buildOrderedImportedRows(
 export async function scanStockOpnameImageOffline(
   file: File,
 ): Promise<ImportedSoImagePayload> {
-  // Baca langsung file asli tanpa kompresi JPEG 1000px/320KB agar digit kecil tabel SO tetap tajam.
-  const img = await loadImageFromFile(file);
-  const srcW = img.naturalWidth || img.width;
-  const srcH = img.naturalHeight || img.height;
+  // Mulai pengambilan worker paralel bersamaan dengan decode & pemotongan kanvas header
+  const workerPromise = acquireReusableTesseractWorker('eng');
+  workerPromise.catch(() => undefined);
 
-  if (srcW < 60 || srcH < 60) {
-    throw new Error('Resolusi gambar terlalu kecil untuk dibaca.');
+  let img: HTMLImageElement;
+  let headerCanvas: HTMLCanvasElement | null = null;
+  let srcW = 0;
+  let srcH = 0;
+  let desiredW = 0;
+  let desiredH = 0;
+  let scale = 1;
+  let headerSrcH = 1;
+
+  try {
+    // Baca langsung file asli tanpa kompresi JPEG 1000px/320KB agar digit kecil tabel SO tetap tajam.
+    img = await loadImageFromFile(file);
+    srcW = img.naturalWidth || img.width;
+    srcH = img.naturalHeight || img.height;
+
+    if (srcW < 60 || srcH < 60) {
+      img.src = '';
+      throw new Error('Resolusi gambar terlalu kecil untuk dibaca.');
+    }
+
+    const targetW =
+      srcW < 1600
+        ? Math.min(1800, Math.round(srcW * 1.4))
+        : Math.min(2200, srcW);
+    const rawScale = targetW / srcW;
+    const clamped = clampCanvasDimensions(
+      targetW,
+      Math.round(srcH * rawScale),
+    );
+    desiredW = clamped.width;
+    desiredH = clamped.height;
+    scale = desiredW / srcW;
+
+    const isTallPortrait = srcH > srcW * 1.15;
+    const headerRatio = isTallPortrait ? 0.36 : 0.45;
+    headerSrcH = Math.max(1, Math.round(srcH * headerRatio));
+    headerCanvas = buildColorCropCanvas(
+      img,
+      0,
+      0,
+      srcW,
+      headerSrcH,
+      desiredW,
+      Math.round(desiredH * headerRatio),
+    );
+    normalizeDarkCanvasIfNeeded(headerCanvas, 110);
+  } catch (prepErr) {
+    clearAndReleaseCanvas(headerCanvas);
+    void workerPromise.then(
+      ({worker: w, isCached: ic}) => releaseReusableTesseractWorker(w, ic, false),
+      () => undefined,
+    );
+    throw prepErr;
   }
 
-  const targetW =
-    srcW < 1600
-      ? Math.min(1800, Math.round(srcW * 1.4))
-      : Math.min(2200, srcW);
-  const rawScale = targetW / srcW;
-  const {width: desiredW, height: desiredH} = clampCanvasDimensions(
-    targetW,
-    Math.round(srcH * rawScale),
-  );
-  const scale = desiredW / srcW;
-
-  const isTallPortrait = srcH > srcW * 1.15;
-  const headerRatio = isTallPortrait ? 0.36 : 0.45;
-  const headerSrcH = Math.max(1, Math.round(srcH * headerRatio));
-  const headerCanvas = buildColorCropCanvas(
-    img,
-    0,
-    0,
-    srcW,
-    headerSrcH,
-    desiredW,
-    Math.round(desiredH * headerRatio),
-  );
-  normalizeDarkCanvasIfNeeded(headerCanvas, 110);
-
-  const worker = await createLocalTesseractWorker('eng');
+  const {worker, isCached: isCachedWorker} = await workerPromise;
+  let workerHadError = false;
 
   let tableCanvas: HTMLCanvasElement | null = null;
   let nameStripCanvas: HTMLCanvasElement | null = null;
 
   try {
-    await worker.setParameters({
+    await setWorkerParametersCached(worker, {
       tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK,
+      tessedit_char_whitelist: '',
       preserve_interword_spaces: '1',
     });
 
+    const headerHeight = headerCanvas.height;
+    const headerInput = canvasToPpmOrCanvas(headerCanvas);
+    if (headerInput instanceof Uint8Array) {
+      clearAndReleaseCanvas(headerCanvas);
+      headerCanvas = null;
+    }
+
     const headerResult = await worker.recognize(
-      headerCanvas,
+      headerInput,
       {},
       {text: true, blocks: true},
     );
@@ -1792,7 +1833,7 @@ export async function scanStockOpnameImageOffline(
     );
     if (anchorWords.length >= 2) {
       const minAnchorYInCanvas = Math.min(...anchorWords.map((w) => w.y0));
-      const headerScaleY = headerCanvas.height / headerSrcH;
+      const headerScaleY = headerHeight / headerSrcH;
       const anchorYInSrc = minAnchorYInCanvas / headerScaleY;
       if (anchorYInSrc > srcH * 0.08) {
         tableSrcY = Math.max(0, Math.floor(anchorYInSrc - 30));
@@ -1818,7 +1859,7 @@ export async function scanStockOpnameImageOffline(
     normalizeDarkCanvasIfNeeded(tableCanvas, 110);
 
     const tableResult = await worker.recognize(
-      tableCanvas,
+      canvasToPpmOrCanvas(tableCanvas),
       {},
       {text: true, blocks: true},
     );
@@ -1906,13 +1947,20 @@ export async function scanStockOpnameImageOffline(
         Math.round(tableCanvas.height * 1.4),
       );
 
+      const stripWidth = nameStripCanvas.width;
+      const stripInput = canvasToPpmOrCanvas(nameStripCanvas);
+      if (stripInput instanceof Uint8Array) {
+        clearAndReleaseCanvas(nameStripCanvas);
+        nameStripCanvas = null;
+      }
+
       const stripResult = await worker.recognize(
-        nameStripCanvas,
+        stripInput,
         {},
         {text: true, blocks: true},
       );
       const stripWords = extractWordsFromBlocks(stripResult?.data?.blocks);
-      const stripScaleBack = 1 / (nameStripCanvas.width / stripCropW);
+      const stripScaleBack = 1 / (stripWidth / stripCropW);
       const rescaledStripWords: IndexedWord[] = stripWords.map((w) => ({
         ...w,
         x0: w.x0 * stripScaleBack,
@@ -2013,9 +2061,9 @@ export async function scanStockOpnameImageOffline(
     }
 
     // Pass 3A: Crop ONLY numeric columns area (STOCK SISA KEMARIN .. SELISIH QTY),
-    // upscale 2x + contrast(1.6) brightness(1.1) to wash out <input> borders, run PSM 6 + digit whitelist
+    // upscale 2x + contrast stretch to wash out <input> borders into white, run PSM 6 + digit whitelist
     const highContrastAppliedNames = new Set<string>();
-    let numericBlockCanvas: HTMLCanvasElement | null = null;
+    let releaseNumericBlock: (() => void) | null = null;
 
     if (matchedPlacements.size > 0 && tableCanvas) {
       const yCentersSorted = Array.from(matchedPlacements.values())
@@ -2046,22 +2094,22 @@ export async function scanStockOpnameImageOffline(
       );
 
       if (numAreaRight - numAreaLeft >= 40 && numAreaBottom - numAreaTop >= 24) {
-        const hc = buildHighContrastNumericBlockCanvas(
+        const hc = buildHighContrastNumericBlockInput(
           tableCanvas,
           numAreaLeft,
           numAreaTop,
           numAreaRight - numAreaLeft,
           numAreaBottom - numAreaTop,
         );
-        numericBlockCanvas = hc.canvas;
+        releaseNumericBlock = hc.release;
         try {
-          await worker.setParameters({
+          await setWorkerParametersCached(worker, {
             tessedit_pageseg_mode: OCR_PSM.SINGLE_BLOCK,
             tessedit_char_whitelist: '0123456789-',
             preserve_interword_spaces: '1',
           });
           const numRes = await worker.recognize(
-            numericBlockCanvas,
+            hc.input,
             {},
             {text: true, blocks: true},
           );
@@ -2226,8 +2274,8 @@ export async function scanStockOpnameImageOffline(
             }
           }
         } finally {
-          clearAndReleaseCanvas(numericBlockCanvas);
-          numericBlockCanvas = null;
+          releaseNumericBlock?.();
+          releaseNumericBlock = null;
         }
       }
 
@@ -2239,13 +2287,13 @@ export async function scanStockOpnameImageOffline(
         y1: number,
         allowSigned: boolean,
       ): Promise<number | null> => {
-        const cellCanvas = buildWideCellCanvas(tableCanvas!, leftX, y0, rightX, y1);
+        const cell = buildWideCellInput(tableCanvas!, leftX, y0, rightX, y1);
         try {
-          await worker.setParameters({
+          await setWorkerParametersCached(worker, {
             tessedit_pageseg_mode: OCR_PSM.SINGLE_LINE,
             tessedit_char_whitelist: allowSigned ? '+-0123456789' : '0123456789',
           });
-          const res = await worker.recognize(cellCanvas, {}, {text: true});
+          const res = await worker.recognize(cell.input, {}, {text: true});
           const raw = (res?.data?.text ?? '').trim();
           if (allowSigned) {
             const m = /([+-]?\d{1,5})/.exec(raw.replace(/\s+/g, ''));
@@ -2261,15 +2309,15 @@ export async function scanStockOpnameImageOffline(
             return Number.isFinite(n) && n >= 0 ? n : null;
           }
           // Fallback tanpa whitelist untuk menangkap angka "4" bulat (terbaca "u"/"U") atau "48" ("ug")
-          await worker.setParameters({
+          await setWorkerParametersCached(worker, {
             tessedit_pageseg_mode: OCR_PSM.SINGLE_LINE,
             tessedit_char_whitelist: '',
           });
-          const rawRes = await worker.recognize(cellCanvas, {}, {text: true});
+          const rawRes = await worker.recognize(cell.input, {}, {text: true});
           const cleaned = cleanNumericToken((rawRes?.data?.text ?? '').trim());
           return cleaned !== null && cleaned >= 0 ? cleaned : null;
         } finally {
-          clearAndReleaseCanvas(cellCanvas);
+          cell.release();
         }
       };
 
@@ -2569,11 +2617,14 @@ export async function scanStockOpnameImageOffline(
       rows,
       needsQuickReview: false,
     };
+  } catch (err) {
+    workerHadError = true;
+    throw err;
   } finally {
     img.src = '';
     clearAndReleaseCanvas(headerCanvas);
     clearAndReleaseCanvas(tableCanvas);
     clearAndReleaseCanvas(nameStripCanvas);
-    await terminateTesseractWorkerSafely(worker);
+    await releaseReusableTesseractWorker(worker, isCachedWorker, workerHadError);
   }
 }
