@@ -450,6 +450,7 @@ export const EMPTY_PAYMENT_SUMMARY: SalesPaymentSummary = {
   tiktokGoDiscount: 0,
   cashOut: 0,
   cashIn: 0,
+  posCashDretail: 0,
   totalCash: 0,
   tiktokScanAmount: 0,
   manualTotalCash: false,
@@ -624,19 +625,22 @@ export function computePaymentMetrics(
   const hasManualOmset = Boolean(paymentSummary?.manualTotalOmset);
   const customOmset = Math.max(0, paymentSummary?.customTotalOmset ?? 0);
 
-  if (grossSales > 0 && hasManualOmset && customOmset > 0 && discountBill === 0 && grossSales > customOmset) {
+  if (
+    grossSales > 0 &&
+    hasManualOmset &&
+    customOmset > 0 &&
+    discountBill === 0 &&
+    grossSales > customOmset &&
+    grossSales - customOmset < customOmset * 0.5
+  ) {
     discountBill = grossSales - customOmset;
   }
 
   const netOmset =
-    grossSales > 0
-      ? hasManualOmset &&
-        customOmset > 0 &&
-        (grossSales - discountBill === customOmset || customOmset === grossSales)
-        ? customOmset
-        : Math.max(0, grossSales - discountBill)
-      : hasManualOmset && customOmset > 0
-        ? customOmset
+    hasManualOmset && customOmset > 0
+      ? customOmset
+      : grossSales > 0
+        ? Math.max(0, grossSales - discountBill)
         : Math.max(0, calculatedOmset - discountBill);
 
   const totalNonTunai = qrBca + tiktokGoNet + gofood;
@@ -724,8 +728,21 @@ export function finalizeDetectedPayments(
     printedOmset > 0 &&
     itemSalesAmount === printedOmset &&
     totalMethodPayments === printedOmset;
+  const omsetConfirmedByPaymentsAndDiscount =
+    printedOmset > 0 &&
+    totalMethodPayments === printedOmset &&
+    rawPrintedDiscount > 0 &&
+    rawPrintedDiscount < printedOmset * 0.5;
+  const isCorruptedPrintedGrossOutlier =
+    printedGrossSales > 0 &&
+    printedOmset > 0 &&
+    printedGrossSales > printedOmset &&
+    ((rawPrintedDiscount > 0 && printedGrossSales !== printedOmset + rawPrintedDiscount) ||
+      printedGrossSales - printedOmset >= printedOmset * 0.5);
   const effectivePrintedGrossSales =
-    (itemMinusDiscountMatchesOmset || itemAndPaymentsMatchOmsetNoDiscount) &&
+    (itemMinusDiscountMatchesOmset ||
+      itemAndPaymentsMatchOmsetNoDiscount ||
+      (omsetConfirmedByPaymentsAndDiscount && isCorruptedPrintedGrossOutlier)) &&
     printedGrossSales > 0 &&
     printedGrossSales !== itemSalesAmount &&
     printedGrossSales !== printedOmset
@@ -735,10 +752,23 @@ export function finalizeDetectedPayments(
   const grossBaseline =
     itemMinusDiscountMatchesOmset || itemAndPaymentsMatchOmsetNoDiscount
       ? itemSalesAmount
-      : effectivePrintedGrossSales > 0
+      : effectivePrintedGrossSales > 0 && !isCorruptedPrintedGrossOutlier
         ? effectivePrintedGrossSales
-        : grossSales;
-  if (grossBaseline > 0 && printedOmset > 0 && grossBaseline > printedOmset) {
+        : !omsetConfirmedByPaymentsAndDiscount
+          ? grossSales
+          : 0;
+  if (
+    grossBaseline > 0 &&
+    printedOmset > 0 &&
+    grossBaseline > printedOmset &&
+    grossBaseline - printedOmset < printedOmset * 0.5 &&
+    (rawPrintedDiscount === 0 ||
+      grossBaseline - printedOmset === rawPrintedDiscount ||
+      (itemSalesAmount > 0 &&
+        grossBaseline === itemSalesAmount &&
+        totalMethodPayments !== printedOmset &&
+        (grossBaseline - printedOmset) % 500 === 0))
+  ) {
     tiktokGoDiscount = grossBaseline - printedOmset;
   }
 
@@ -754,12 +784,20 @@ export function finalizeDetectedPayments(
 
   let totalOmset = printedOmset;
   if (omsetMatchesPrintedGross || paymentsMatchOmsetOrGross) {
-    totalOmset =
-      printedOmset > 0
-        ? printedOmset
-        : effectivePrintedGrossSales > 0
-          ? effectivePrintedGrossSales
-          : totalMethodPayments;
+    if (
+      totalMethodPayments > 0 &&
+      (totalMethodPayments === effectivePrintedGrossSales ||
+        (itemSalesAmount > 0 && itemSalesAmount - rawPrintedDiscount === totalMethodPayments))
+    ) {
+      totalOmset = totalMethodPayments;
+    } else {
+      totalOmset =
+        printedOmset > 0
+          ? printedOmset
+          : effectivePrintedGrossSales > 0
+            ? effectivePrintedGrossSales
+            : totalMethodPayments;
+    }
   } else if (grossSales > 0) {
     const formulaOmset = Math.max(0, grossSales - tiktokGoDiscount);
     const printedMatchesCash =
@@ -887,7 +925,10 @@ export function mergeDetectedPayments(
 }
 
 function extractFirstRupiahAmount(segment: string): number {
-  const cleaned = segment.replace(/,-/g, ' ');
+  const cleaned = segment
+    .replace(/,-/g, ' ')
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3')
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3');
   const tokenRegex =
     /((?:rp|idr)\.?\s*)?(\d+(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(jt|juta|rb|ribu|k)?\b/gi;
   let match: RegExpExecArray | null;
@@ -975,18 +1016,18 @@ const PAYMENT_LABEL_PATTERNS: Array<{
   {
     key: 'grossSales',
     priority: 2,
-    regex: /\b(?:gross\s*sales|gross\s*total)\b/gi,
+    regex: /\b(?:g(?:ross|oss)\s*(?:sales|total|sat\s*cs|sa[lt]\s*c?s|shles|ses))\b/gi,
   },
   {
     key: 'tiktokGoDiscount',
     priority: 4,
     regex:
-      /\b(?:discount\s*bill|disc\.?\s*bill|diskon\s*bill|diskon\s*tiktok(?:\s*go)?|disc\.?\s*tiktok(?:\s*go)?|potongan\s*bill|total\s*discount)\b/gi,
+      /\b(?:d[i1][sc]+[o0]u?n[ti]?\s*(?:b[i1l]l|b[i1]u[i1]?|bru|ari)|disc\.?\s*bill|diskon\s*bill|diskon\s*tiktok(?:\s*go)?|disc\.?\s*tiktok(?:\s*go)?|potongan\s*bill|total\s*discount)\b/gi,
   },
   {
     key: 'tiktokGoDiscount',
     priority: 1,
-    regex: /\b(?:discount|diskon)\b/gi,
+    regex: /\b(?:d[i1][sc]+[o0]u?n[ti]?|diskon)\b/gi,
   },
   {
     key: 'gofood',
@@ -996,12 +1037,12 @@ const PAYMENT_LABEL_PATTERNS: Array<{
   {
     key: 'tiktokGo',
     priority: 4,
-    regex: /\b(?:tiktok\s*go\s*net|tiktok\s*go|tiktokgo|tt\s*go)\b/gi,
+    regex: /\b(?:t[i1l]k\s*[ti1l]?[o0]k\s*(?:go\s*net|go|60|g0|gd|co|c0|gq)|tiktokgo|tt\s*go)\b/gi,
   },
   {
     key: 'tiktokGo',
     priority: 2,
-    regex: /\btiktok\b(?!\s*(?:shop|food|order))/gi,
+    regex: /\bt[i1l]k\s*[ti1l]?[o0]k\b(?!\s*(?:shop|food|order))/gi,
   },
   {
     key: 'qrBca',
@@ -1011,7 +1052,7 @@ const PAYMENT_LABEL_PATTERNS: Array<{
   {
     key: 'totalCash',
     priority: 5,
-    regex: /\b(?:total\s*settlement\s*cash|settlement\s*cash|tot\.?\s*cash|total\s*cash|total\s*tunai|total\s*kes)\b/gi,
+    regex: /\b(?:(?:total|tota[\])!])\s*settlement\s*cash|settlement\s*cash|tot\.?\s*cash|(?:total|tota[\])!])\s*cash|total\s*tunai|total\s*kes)\b/gi,
   },
   {
     key: 'totalCash',
@@ -1026,12 +1067,12 @@ const PAYMENT_LABEL_PATTERNS: Array<{
   {
     key: 'totalOmset',
     priority: 6,
-    regex: /\b(?:tot\.?\s*om[sz]et|total\s*om[sz]et|total\s*semua\s*om[sz]et|om[sz]et\s*bersih)\b/gi,
+    regex: /\b(?:(?:tot\.?|total|tota[\])!])\s*(?:om[sz]et|onset|0nset|wset)|total\s*semua\s*om[sz]et|om[sz]et\s*bersih)\b/gi,
   },
   {
     key: 'totalOmset',
     priority: 5,
-    regex: /\b(?:net\s*sales|net\s*total|om[sz]et)\b/gi,
+    regex: /\b(?:net\s*sales|net\s*total|om[sz]et|onset|0nset|wset)\b/gi,
   },
   {
     key: 'totalOmset',
@@ -2032,7 +2073,7 @@ function extractBlockPayments(blockText: string): DetectedPayments {
   );
   const modifierIdx = lines.findIndex((raw) => /-+\s*modifier\s*-+/i.test(raw));
   const explicitPaymentLineIdx = lines.findIndex((raw) =>
-    /\b(?:item\s*sales|gross\s*sales|net\s*sales|om[sz]et(?:\s*bersih)?|discount\s*bill|disc\.?\s*bill|settlement\s*cash|total\s*cash|tiktok\s*go|gofood)\b|(?<![A-Za-z0-9])(?:(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca|qris[\s_./-]*bca|bca[\s_./-]*qr(?:is)?)(?![A-Za-z0-9])/i.test(
+    /\b(?:item\s*sales|gross\s*sales|net\s*sales|om[sz]et(?:\s*bersih)?|onset|0nset|discount\s*(?:bill|bi|br)|disc\.?\s*bill|settlement\s*cash|total\s*cash|tiktok\s*(?:go|60|gd|co)|gofood)\b|(?<![A-Za-z0-9])(?:(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca|qris[\s_./-]*bca|bca[\s_./-]*qr(?:is)?)(?![A-Za-z0-9])/i.test(
       raw,
     ),
   );

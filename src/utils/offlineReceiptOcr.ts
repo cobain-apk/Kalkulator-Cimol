@@ -1200,20 +1200,35 @@ export function refineDistortedStripComponent(
   const sortedW = [...widths].sort((a, b) => a - b);
   const p10 = sortedW[Math.floor(sortedW.length * 0.10)] || 0;
   const medW = sortedW[Math.floor(sortedW.length * 0.50)] || 0;
+  const p75W = sortedW[Math.floor(sortedW.length * 0.75)] || 0;
   const p90 = sortedW[Math.floor(sortedW.length * 0.90)] || 0;
   const maxW = sortedW[sortedW.length - 1] || 0;
   if (!(medW >= 40 && (p90 > medW * 1.10 || p10 < medW * 0.86 || maxW > medW * 1.16))) {
     return {comp, paper: isPaper, triggered: false};
   }
 
+  const refMinW = Math.max(medW * 0.94, p75W * 0.96);
   const leftPts: Array<{y: number; x: number}> = [];
   const rightPts: Array<{y: number; x: number}> = [];
   for (let y = 0; y < ch; y++) {
     if (rowLeftRaw[y] >= 0 && rowRightRaw[y] > rowLeftRaw[y]) {
       const rw = rowRightRaw[y] - rowLeftRaw[y] + 1;
-      if (rw >= medW * 0.88 && rw <= medW * 1.03) {
+      if (rw >= refMinW && rw <= medW * 1.03) {
         leftPts.push({y: box.y0 + y, x: box.x0 + rowLeftRaw[y]});
         rightPts.push({y: box.y0 + y, x: box.x0 + rowRightRaw[y]});
+      }
+    }
+  }
+  if (leftPts.length < 12) {
+    leftPts.length = 0;
+    rightPts.length = 0;
+    for (let y = 0; y < ch; y++) {
+      if (rowLeftRaw[y] >= 0 && rowRightRaw[y] > rowLeftRaw[y]) {
+        const rw = rowRightRaw[y] - rowLeftRaw[y] + 1;
+        if (rw >= medW * 0.88 && rw <= medW * 1.03) {
+          leftPts.push({y: box.y0 + y, x: box.x0 + rowLeftRaw[y]});
+          rightPts.push({y: box.y0 + y, x: box.x0 + rowRightRaw[y]});
+        }
       }
     }
   }
@@ -1233,9 +1248,10 @@ export function refineDistortedStripComponent(
     if (rowRightRaw[y] < 0) continue;
     const gy = box.y0 + y;
     const curW = rowRightRaw[y] - rowLeftRaw[y] + 1;
-    const isShaded = curW < medW * 0.90;
+    const curRightGx = box.x0 + rowRightRaw[y];
     const boundL = Math.max(0, Math.round(predL(gy)) + inset);
     const boundR = Math.min(fullW - 1, Math.round(predR(gy)) - inset);
+    const isShaded = curW < medW * 0.96 || boundR - curRightGx >= 6;
     let fX = -1;
     let lX = -1;
     for (let gx = boundL; gx <= boundR; gx++) {
@@ -3348,7 +3364,7 @@ function estimateCleanFrameSkewAngle(w: number, h: number, gray: Uint8Array): nu
 export function scoreSummaryOcrPass(text: string, conf: number): number {
   const kwPatterns = [
     /\bitem\s*sales\b/i,
-    /\bdiscount\s*bill\b/i,
+    /\b(?:discount\s*bill|dissount\s*bill)\b/i,
     /\bgross\s*sales\b/i,
     /\bomset\b/i,
     /\bcash\b/i,
@@ -3369,7 +3385,9 @@ export function scoreSummaryOcrPass(text: string, conf: number): number {
     /\btotal\s*omset\s*[:=-]?\s*\d{1,3}(?:[.,]\d{3})+/i,
     /\btotal\s*settlement\s*cash\s*[:=-]?\s*\d{1,3}(?:[.,]\d{3})+/i,
   ];
-  const normText = text.replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3');
+  const normText = text
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3')
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3');
   let kwHits = 0;
   for (const re of kwPatterns) {
     if (re.test(normText)) kwHits++;
@@ -3381,26 +3399,44 @@ export function scoreSummaryOcrPass(text: string, conf: number): number {
   const rupiahCount = (normText.match(/\b\d{1,3}(?:[.,]\d{3})+\b/g) ?? []).length;
 
   // Real arithmetic balance check (strictly selects between actual OCR passes; never alters digits)
-  const itemSales = extractSummaryMoney(normText, /\bitem\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
-  const discM = /\bdiscount\s*(?:b[il1]{1,3}|ari)\s*,?\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i.exec(normText);
+  const itemSales = extractSummaryMoney(
+    normText,
+    /\b(?:[i1l]?t[e3]?[mnrh]|[i1l]tn)\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+  );
+  const discM =
+    /\bd[i1][sc]+[o0]u?n[ti]?\s*(?:b[il1]{1,3}|b[i1]u[i1]?|bru|ari)\s*,?\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i.exec(
+      normText,
+    );
   const discount = discM ? parseInt(discM[1].replace(/[.,]/g, ''), 10) || 0 : 0;
   const totalOmset = extractSummaryMoney(
     normText,
-    /\btotal\s+(?:om[sz]et|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    /\b(?:total|tota[\])!])\s+(?:om[sz]et|onset|0nset|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
   const methodTotal = extractSummaryMoney(
     normText,
-    /(?:[mw]ethod\s+of\s+payment[\s\S]{0,160}?\btotal\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i,
+    /(?:[mw]ethod\s+of\s+payment[\s\S]{0,160}?)?\b(?:total|tota[\])!])\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
   const omsetCandidates = [
-    extractSummaryMoney(normText, /(?<!total\s)\b(?:om[sz]et|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
+    extractSummaryMoney(
+      normText,
+      /(?<!total\s)(?<!tota[\])!]\s)\b(?:om[sz]et|onset|0nset|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    ),
     totalOmset,
-    extractSummaryMoney(normText, /\bg(?:ross|oss)\s*s[a-z]{2,5}\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
+    extractSummaryMoney(
+      normText,
+      /\bg(?:ross|oss)\s*(?:sat\s*cs|sa[lt]\s*c?s|shles|ses|s[a-z]{2,5})\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    ),
     methodTotal,
   ].filter((v) => v > 0);
-  const cash = extractSummaryMoney(normText, /(?<!settlement\s)(?<!total\s)\bcash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+  const cash = extractSummaryMoney(
+    normText,
+    /(?<!settlement\s)(?<!total\s)(?<!tota[\])!]\s)\bcash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+  );
   const qrBca = extractSummaryMoney(normText, /(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
-  const tiktokGo = extractSummaryMoney(normText, /\btiktok\s*g[o0]\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+  const tiktokGo = extractSummaryMoney(
+    normText,
+    /\bt[i1]k\s*[ti1]?[o0]k\s*(?:g[o0d@(\[]|60|c[o0]|gq)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+  );
   const settlementCash = extractSummaryMoney(
     normText,
     /\btotal\s+settlement\s+cash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
@@ -3507,7 +3543,12 @@ export function fixThermalFragmentText(text: string): string {
   if (!text) return '';
   return text
     .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3')
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3')
     .replace(/^[ \t]*[-—*•!|.,~“”'"]+\s*(?=(?:report\s*n[o0]|op\s*:|sales\s*receipt|total\s*(?:customer|omset|qty|settlement)|selisih\s*uang|jumlah\s*uang|jl\.)\b)/gim, '')
+    .replace(/\bt[o0]t[ae4][)\]|!1l]\s*(?=(?:om[sz]et|onset|0nset|wset|qty|settlement|cash|\d))/gi, 'Total ')
+    .replace(/\bd[i1][sc]+[o0]u?n[ti]?\s*(?:b[i1l]{1,3}|b[i1]u[i1]?|bru|ari)\b/gi, 'DISCOUNT BILL')
+    .replace(/\bt[i1]k\s*[ti1]?[o0]k\s*(?:g[o0d@(\[]|60|c[o0]|gq)\b/gi, 'TIKTOK GO')
+    .replace(/\bg(?:ross|oss)\s*(?:sat\s*cs|sa[lt]\s*c?s|shles|ses|sales[a-z]{1,2})\b/gi, 'GROSS SALES')
     .replace(/\bR1\.(\d{3})\s*\/\s*RW\s*\.?\s*(\d{2,3})\b/gi, 'RT.$1/RW.$2')
     .replace(/\b(?:cihol|ctmol|c1mol|cimol|cimal|cinol|c[i1]kol|clol)\s+bo\s*\n+\s*jot\s+p[o0]r[s5][t1l\]]?\s*bes[a4]r\b/gi, 'CIMOL BOJOT PORSI BESAR')
     .replace(/\b(?:cihol|ctmol|c1mol|cimol|cimal|cinol|c[i1]kol|clol)\s+bo\s*\n+\s*jot\s+p[o0]r[s5][t1l\]]?\s*(?:kecil|kectl|yecil|aectl)\b/gi, 'CIMOL BOJOT PORSI KECIL')
@@ -3519,7 +3560,7 @@ export function fixThermalFragmentText(text: string): string {
     .replace(/\b(?:mol\s+md|cimol\s+mo)\s*\n+\s*(?:ia|za|zza)\s+p[o0]r[s5][t1l\]]?\s*(?:kecil|kectl|yecil|aectl)\b/gi, 'CIMOL MOZZA PORSI KECIL')
     .replace(/\b(?:cc?imol|cihol|ctmol|c1mol|cinol|cimal|c[i1]kol|clol|ciml)\b/gi, 'CIMOL')
     .replace(/\bbojut\b/gi, 'BOJOT')
-    .replace(/\b(?:wset|0mset)(?=\s*[:=-]?\s*\d{1,3}[.,]\d{3})/gi, 'OMSET')
+    .replace(/\b(?:wset|0mset|onset|0nset)(?=\s*[:=-]?\s*\d{1,3}[.,]\d{3})/gi, 'OMSET')
     .replace(/\bwethod\s+of\s+payment\b/gi, 'METHOD OF PAYMENT')
     .replace(/(?<![A-Za-z])(?:cenbl|cimbl|jimul|c[i1]n[gq]l|s[i1]n[gq]l)(?=\s+(?:8[23]|be|bo|go|ho|mo|ay)\b)/gi, 'CIMOL')
     .replace(/\b(CIMOL)\s+(?:8[23]|b[23])(?=\s|\d|$)/gi, '$1 BE')
@@ -4110,16 +4151,32 @@ export function synthesizeBalancedSummaryFromPasses(
   if (!bestText || isSummaryOcrBalanced(bestText) || candidateTexts.length < 1) {
     return bestText;
   }
-  const allTexts = [bestText, ...candidateTexts.filter((t) => t && t !== bestText)];
+  const normScan = (t: string) =>
+    t
+      .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3')
+      .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3');
+  const cleanBest = normScan(bestText);
+  const allTexts = [
+    cleanBest,
+    ...candidateTexts.map(normScan).filter((t) => t && t !== cleanBest),
+  ];
 
-  let itemSales = extractSummaryMoney(bestText, /\bitem\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
-  const discM = /\bdiscount\s*bill\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i.exec(bestText);
+  const itemSalesRe = /\b(?:[i1l]?t[e3]?[mnrh]|[i1l]tn)\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i;
+  const discRe =
+    /\bd[i1][sc]+[o0]u?n[ti]?\s*(?:b[il1]{1,3}|b[i1]u[i1]?|bru|ari)\s*,?\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i;
+  const tikFullRe =
+    /\bt[i1]k\s*[ti1]?[o0]k\s*(?:g[o0d@(\[]|60|c[o0]|gq)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i;
+  const tikClippedRe =
+    /\bt[i1]k\s*[ti1]?[o0]k\s*(?:g[o0d@(\[]|60|c[o0]|gq)\s*[:=-]?\s*(\d{1,3})[.,](\d{1,2})(?=\D|$)/i;
+
+  let itemSales = extractSummaryMoney(cleanBest, itemSalesRe);
+  const discM = discRe.exec(cleanBest);
   let discount = discM ? parseInt(discM[1].replace(/[.,]/g, ''), 10) || 0 : 0;
 
   // Pick ITEM SALES and DISCOUNT BILL across ALL OCR passes when bestText dropped/garbled a line
   if (itemSales <= 0) {
     for (const t of allTexts) {
-      const altItem = extractSummaryMoney(t, /\bitem\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+      const altItem = extractSummaryMoney(t, itemSalesRe);
       if (altItem > 0) {
         itemSales = altItem;
         break;
@@ -4128,7 +4185,7 @@ export function synthesizeBalancedSummaryFromPasses(
   }
   if (discount <= 0) {
     for (const t of allTexts) {
-      const altDiscM = /\bdiscount\s*bill\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i.exec(t);
+      const altDiscM = discRe.exec(t);
       const altDisc = altDiscM ? parseInt(altDiscM[1].replace(/[.,]/g, ''), 10) || 0 : 0;
       if (altDisc > 0) {
         discount = altDisc;
@@ -4137,20 +4194,37 @@ export function synthesizeBalancedSummaryFromPasses(
     }
   }
 
-  const itemSalesRe = /\b(?:[i1l]?t[e3]?[mnr]|[i1l]tn)\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i;
   const omsetCounts = new Map<number, number>();
   for (const t of allTexts) {
+    const hasOtherOrderType = /\b(?:dine\s*in|gofood|grabfood|shopeefood)\s*[:=-]?\s*[1-9]/i.test(t);
     const cands = [
-      extractSummaryMoney(t, /(?<!total\s)\bom[sz]et\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
-      extractSummaryMoney(t, /\btotal\s+om[sz]et\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
-      extractSummaryMoney(t, /\bgross\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
+      extractSummaryMoney(
+        t,
+        /(?<!total\s)(?<!tota[\])!]\s)\b(?:om[sz]et|onset|0nset|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+      ),
+      extractSummaryMoney(
+        t,
+        /\b(?:total|tota[\])!])\s+(?:om[sz]et|onset|0nset|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+      ),
+      extractSummaryMoney(
+        t,
+        /\bg(?:ross|oss)\s*(?:sat\s*cs|sa[lt]\s*c?s|shles|ses|s[a-z]{2,5})\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+      ),
+      extractSummaryMoney(
+        t,
+        /(?:[mw]ethod\s+of\s+payment[\s\S]{0,160}?)?\b(?:total|tota[\])!])\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+      ),
+      !hasOtherOrderType
+        ? extractSummaryMoney(t, /\btake\s*away\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i)
+        : 0,
     ];
     for (const v of cands) {
       if (
         v > 0 &&
         (itemSales <= 0 ||
           itemSales - discount === v ||
-          (itemSales > v && (itemSales - v) % 500 === 0) ||
+          (itemSales > v && (itemSales - v) % 100 === 0 && itemSales - v < itemSales * 0.5) ||
+          Math.abs(itemSales - discount - v) <= 2000 ||
           allTexts.some((alt) => {
             const altItem = extractSummaryMoney(alt, itemSalesRe);
             return altItem > 0 && altItem - discount === v;
@@ -4161,14 +4235,64 @@ export function synthesizeBalancedSummaryFromPasses(
     }
   }
   if (omsetCounts.size === 0) return bestText;
-  const targetOmset = Array.from(omsetCounts.entries()).sort((a, b) => b[1] - a[1])[0][0];
+  const exactDerivedOmset =
+    itemSales > 0 && discount >= 0 && itemSales > discount ? itemSales - discount : 0;
+  const targetOmset = Array.from(omsetCounts.entries()).sort((a, b) => {
+    if (exactDerivedOmset > 0) {
+      if (a[0] === exactDerivedOmset && b[0] !== exactDerivedOmset) return -1;
+      if (b[0] === exactDerivedOmset && a[0] !== exactDerivedOmset) return 1;
+    }
+    const aRound = a[0] % 100 === 0 ? 1 : 0;
+    const bRound = b[0] % 100 === 0 ? 1 : 0;
+    if (aRound !== bRound) return bRound - aRound;
+    if (b[1] !== a[1]) return b[1] - a[1];
+    return 0;
+  })[0][0];
 
   if (targetOmset > 0 && (itemSales <= 0 || itemSales - discount !== targetOmset)) {
+    const itemSalesCounts = new Map<number, number>();
+    const discCounts = new Map<number, number>();
     for (const t of allTexts) {
-      const altItem = extractSummaryMoney(t, itemSalesRe);
-      if (altItem > 0 && altItem - discount === targetOmset) {
-        itemSales = altItem;
-        break;
+      const iv = extractSummaryMoney(t, itemSalesRe);
+      if (iv > 0) itemSalesCounts.set(iv, (itemSalesCounts.get(iv) ?? 0) + 1);
+      const dm = discRe.exec(t);
+      const dv = dm ? parseInt(dm[1].replace(/[.,]/g, ''), 10) || 0 : 0;
+      if (dv > 0) discCounts.set(dv, (discCounts.get(dv) ?? 0) + 1);
+    }
+    const balancedPairs: Array<{iv: number; dv: number; score: number}> = [];
+    for (const [iv, ic] of itemSalesCounts.entries()) {
+      for (const [dv, dc] of discCounts.entries()) {
+        if (iv - dv === targetOmset) {
+          balancedPairs.push({iv, dv, score: ic * 3 + dc * 2});
+        }
+      }
+      if (iv === targetOmset && discCounts.size === 0) {
+        balancedPairs.push({iv, dv: 0, score: ic * 3});
+      }
+    }
+    if (balancedPairs.length > 0) {
+      balancedPairs.sort((a, b) => b.score - a.score);
+      itemSales = balancedPairs[0].iv;
+      discount = balancedPairs[0].dv;
+    } else {
+      for (const t of allTexts) {
+        const altItem = extractSummaryMoney(t, itemSalesRe);
+        if (altItem > 0 && altItem - discount === targetOmset) {
+          itemSales = altItem;
+          break;
+        }
+      }
+    }
+    if (itemSales - discount !== targetOmset) {
+      // Recover ITEM SALES right below SUMMARY SALES when label text was garbled (e.g. "[Teu aa AL 288.000")
+      const expectedItemSales = targetOmset + discount;
+      const foundUnderSummary = allTexts.some((t) => {
+        const mSub = /\bsummary\s*sales\b[^\n]*\r?\n[^\n]{0,36}?(\d{1,3}(?:[.,]\d{3})+)/i.exec(t);
+        const v = mSub ? parseInt(mSub[1].replace(/[.,]/g, ''), 10) || 0 : 0;
+        return v > 0 && v === expectedItemSales;
+      });
+      if (foundUnderSummary) {
+        itemSales = expectedItemSales;
       }
     }
   }
@@ -4182,9 +4306,20 @@ export function synthesizeBalancedSummaryFromPasses(
     if (allowZero || set.size === 0) set.add(0);
     return Array.from(set);
   };
+  const collectCounts = (re: RegExp): Map<number, number> => {
+    const counts = new Map<number, number>();
+    for (const t of allTexts) {
+      const v = extractSummaryMoney(t, re);
+      if (v > 0) counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+    return counts;
+  };
 
-  const cashVals = collectSet(/(?<!settlement\s)(?<!total\s)\bcash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, false);
-  const settlementVals = collectSet(/\btotal\s+settlement\s+cash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, false);
+  const cashRe = /(?<!settlement\s)(?<!total\s)(?<!tota[\])!]\s)\bcash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i;
+  const qrRe = /(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca?\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i;
+  const cashVals = collectSet(cashRe, false);
+  const cashCounts = collectCounts(cashRe);
+  const settlementVals = collectSet(/\b(?:total|tota[\])!])\s+settlement\s+cash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, false);
   for (const sv of settlementVals) {
     if (sv > 0 && !cashVals.includes(sv)) cashVals.push(sv);
   }
@@ -4200,8 +4335,48 @@ export function synthesizeBalancedSummaryFromPasses(
       }
     }
   }
-  const qrVals = collectSet(/(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca?\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, false);
-  const tikVals = collectSet(/\btiktok\s*g[o0]\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i, true);
+  const qrVals = collectSet(qrRe, false);
+  const qrCounts = collectCounts(qrRe);
+  const tikVals = collectSet(tikFullRe, true);
+  // Recover right-edge clipped decimal amounts (e.g. "CASH 258.00", "QR BCA 258.00", "TIKTOK GO 76.5")
+  const parseRightClippedChannel = (re: RegExp): number[] => {
+    const outVals: number[] = [];
+    for (const t of allTexts) {
+      const m = re.exec(t);
+      if (!m) continue;
+      const whole = parseInt(m[1], 10) || 0;
+      const frac = m[2] || '';
+      if (whole <= 0 || !frac || frac.length > 2) continue;
+      const v = whole * 1000 + parseInt(frac.padEnd(3, '0'), 10);
+      if (v > 0 && !outVals.includes(v)) outVals.push(v);
+    }
+    return outVals;
+  };
+  if (!cashVals.some((v) => v > 0)) {
+    for (const cv of parseRightClippedChannel(/(?<!settlement\s)(?<!total\s)(?<!tota[\])!]\s)\bcash\s*[:=-]?\s*(\d{1,3})[.,](\d{1,2})(?=\D|$)/i)) {
+      if (!cashVals.includes(cv)) cashVals.push(cv);
+    }
+  }
+  if (!qrVals.some((v) => v > 0)) {
+    for (const qv of parseRightClippedChannel(/(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca?\s*[:=-]?\s*(\d{1,3})[.,](\d{1,2})(?=\D|$)/i)) {
+      if (!qrVals.includes(qv)) qrVals.push(qv);
+    }
+  }
+  const clippedTikPrefixes: string[] = [];
+  for (const t of allTexts) {
+    const cm = tikClippedRe.exec(t);
+    if (cm) {
+      const prefix = `${cm[1]}.${cm[2]}`;
+      if (!clippedTikPrefixes.includes(prefix)) {
+        clippedTikPrefixes.push(prefix);
+      }
+      const tv = (parseInt(cm[1], 10) || 0) * 1000 + parseInt(cm[2].padEnd(3, '0'), 10);
+      if (tv > 0 && !tikVals.includes(tv)) {
+        tikVals.push(tv);
+      }
+    }
+  }
+  const hasAnyTiktokKeyword = allTexts.some((t) => /\bt[i1]k\s*[ti1]?[o0]k\b/i.test(t));
 
   if (cashVals.length === 0 || qrVals.length === 0) return bestText;
 
@@ -4227,7 +4402,7 @@ export function synthesizeBalancedSummaryFromPasses(
     const pairs = [
       '17', '71', '14', '41', '38', '83', '39', '93',
       '56', '65', '58', '85', '68', '86', '08', '80',
-      '06', '60', '27', '72', '49', '94',
+      '06', '60', '09', '90', '27', '72', '49', '94',
     ];
     let diffs = 0;
     for (let k = 0; k < sa.length; k++) {
@@ -4236,6 +4411,20 @@ export function synthesizeBalancedSummaryFromPasses(
       diffs++;
     }
     return diffs === 1;
+  };
+  const clippedTikMatches = (remTik: number): boolean => {
+    if (clippedTikPrefixes.length === 0 || remTik <= 0) return false;
+    const thousands = Math.floor(remTik / 1000);
+    const hundredsDigit = Math.floor((remTik % 1000) / 100);
+    const expectedPrefix = `${thousands}.${hundredsDigit}`;
+    for (const cp of clippedTikPrefixes) {
+      if (cp === expectedPrefix) return true;
+      // Handle 1-digit OCR confusion on clipped token (e.g. "16.5" vs "76.5")
+      if (cp.length === expectedPrefix.length && isSingleDigitConfusableMoney(Math.round(parseFloat(cp) * 10), Math.round(parseFloat(expectedPrefix) * 10))) {
+        return true;
+      }
+    }
+    return false;
   };
 
   if (solutions.length === 0 && targetOmset > 0) {
@@ -4260,16 +4449,24 @@ export function synthesizeBalancedSummaryFromPasses(
             Math.floor(exact / 10) === Math.floor(noisy / 10)
           );
         };
-        if (
-          remTik > 0 &&
-          remTik % 100 === 0 &&
+        const tikSupportedByPass =
           tikVals.some(
             (tv) =>
               tv > 0 &&
               (isSingleDigitConfusableMoney(remTik, tv) ||
                 isDroppedLeadDigit(remTik, tv) ||
                 isLastDigitRoundedNoise(remTik, tv)),
-          ) &&
+          ) ||
+          clippedTikMatches(remTik) ||
+          (hasAnyTiktokKeyword &&
+            remTik >= 1000 &&
+            remTik < targetOmset * 0.6 &&
+            ((cashCounts.get(c) ?? 0) >= 2 || settlementVals.includes(c)) &&
+            (qrCounts.get(q) ?? 0) >= 2);
+        if (
+          remTik > 0 &&
+          remTik % 100 === 0 &&
+          tikSupportedByPass &&
           !confusableSolutions.some((s) => s.cash === c && s.qr === q && s.tik === remTik)
         ) {
           confusableSolutions.push({cash: c, qr: q, tik: remTik});
@@ -4332,7 +4529,7 @@ export function synthesizeBalancedSummaryFromPasses(
     if (confusableSolutions.length === 1) {
       solutions.push(confusableSolutions[0]);
     } else if (confusableSolutions.length > 1) {
-      const bestJumlah = extractSummaryMoney(bestText, /\bjumlah\s+uang\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+      const bestJumlah = extractSummaryMoney(cleanBest, /\bjumlah\s+uang\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
       const anchored = confusableSolutions.filter(
         (s) => settlementVals.includes(s.cash) && (bestJumlah <= 0 || s.cash === bestJumlah),
       );
@@ -4346,20 +4543,20 @@ export function synthesizeBalancedSummaryFromPasses(
   if (solutions.length !== 1) {
     // Even if payment breakdown isn't uniquely solved, repair Total Settlement Cash OCR misread
     // when Selisih Uang is 0, CASH == Jumlah Uang, and >=2 passes agree Settlement Cash === CASH.
-    const bestCash = extractSummaryMoney(bestText, /(?<!settlement\s)(?<!total\s)\bcash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
-    const bestSettlement = extractSummaryMoney(bestText, /\btotal\s+settlement\s+cash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
-    const bestJumlah = extractSummaryMoney(bestText, /\bjumlah\s+uang\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+    const bestCash = extractSummaryMoney(cleanBest, cashRe);
+    const bestSettlement = extractSummaryMoney(cleanBest, /\b(?:total|tota[\])!])\s+settlement\s+cash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+    const bestJumlah = extractSummaryMoney(cleanBest, /\bjumlah\s+uang\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
     const selisihZero = allTexts.some((t) => selisihZeroRe.test(t));
     if (selisihZero && bestCash > 0 && bestJumlah === bestCash && bestSettlement > 0 && bestSettlement !== bestCash) {
       let settlementMatchCount = 0;
       for (const t of allTexts) {
-        const sv = extractSummaryMoney(t, /\btotal\s+settlement\s+cash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
+        const sv = extractSummaryMoney(t, /\b(?:total|tota[\])!])\s+settlement\s+cash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i);
         if (sv === bestCash) settlementMatchCount++;
       }
       if (settlementMatchCount >= 2) {
         const fmtBest = String(Math.round(bestCash)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-        return bestText.replace(
-          /(\btotal\s+settlement\s+cash\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
+        return cleanBest.replace(
+          /(\b(?:total|tota[\])!])\s+settlement\s+cash\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
           `$1${fmtBest}`,
         );
       }
@@ -4373,12 +4570,26 @@ export function synthesizeBalancedSummaryFromPasses(
     return s.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   };
 
-  let out = bestText;
-  const cashLabelRe = /(?<!settlement\s)(?<!total\s)(\bcash\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i;
+  let out = cleanBest;
+  // Normalize smeared ITEM SALES when CASH + QR + TIK === targetOmset and discount is explicitly verified
+  if (
+    discount > 0 &&
+    targetOmset > 0 &&
+    itemSales > 0 &&
+    itemSales !== targetOmset + discount &&
+    (targetOmset + discount) % 100 === 0 &&
+    (isSingleDigitConfusableMoney(itemSales, targetOmset + discount) ||
+      Math.abs(itemSales - (targetOmset + discount)) <= 2000 ||
+      itemSales % 100 !== 0)
+  ) {
+    itemSales = targetOmset + discount;
+  }
+
+  const cashLabelRe = /(?<!settlement\s)(?<!total\s)(?<!tota[\])!]\s)(\bcash\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i;
   if (cashLabelRe.test(out)) {
     out = out.replace(cashLabelRe, `$1${fmt(win.cash)}`);
-  } else if (win.cash > 0 && /\bmethod\s*(?:of\s*)?payment\b/i.test(out)) {
-    const garbledCashLineRe = /(\bmethod\s*(?:of\s*)?payment[^\n]*\r?\n)([^\n]*\d{1,3}(?:[.,]\d{3})+[^\n]*)(?=\r?\n[^\n]*(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\b)/i;
+  } else if (win.cash > 0 && /\b(?:method|wethod)\s*(?:of\s*)?payment\b/i.test(out)) {
+    const garbledCashLineRe = /(\b(?:method|wethod)\s*(?:of\s*)?payment[^\n]*\r?\n)([^\n]*\d{1,3}(?:[.,]\d{3})+[^\n]*)(?=\r?\n[^\n]*(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\b)/i;
     if (garbledCashLineRe.test(out)) {
       out = out.replace(garbledCashLineRe, `$1CASH ${fmt(win.cash)}`);
     } else if (/(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\b/i.test(out)) {
@@ -4391,61 +4602,82 @@ export function synthesizeBalancedSummaryFromPasses(
   const qrLabelRe = /((?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i;
   if (qrLabelRe.test(out)) {
     out = out.replace(qrLabelRe, `$1${fmt(win.qr)}`);
-  } else if (win.qr > 0 && /\btiktok\s*g[o0]\b/i.test(out) && /\bcash\s+\d{1,3}(?:[.,]\d{3})+/i.test(out)) {
+  } else if (win.qr > 0 && /\bt[i1]k\s*[ti1]?[o0]k\b/i.test(out) && /\bcash\s+\d{1,3}(?:[.,]\d{3})+/i.test(out)) {
     out = out.replace(
-      /(\r?\n)([^\n]*\btiktok\s*g[o0]\b)/i,
+      /(\r?\n)([^\n]*\bt[i1]k\s*[ti1]?[o0]k\b)/i,
       `$1QR BCA ${fmt(win.qr)}$1$2`,
     );
   }
-  if (
-    discount > 0 &&
-    itemSales > 0 &&
-    itemSales - discount === targetOmset &&
-    /\bdiscount\s*bill\s*[:=-]?\s*\(?\s*[\d.!,\s]+\)?/i.test(out)
-  ) {
-    out = out.replace(
-      /(\bdiscount\s*bill\s*[:=-]?\s*)\(?\s*[\d.!,\s]+\)?/i,
-      `$1(${fmt(discount)})`,
-    );
+  if (discount > 0 && itemSales > 0 && itemSales - discount === targetOmset) {
+    if (/[^\n]*\bd[i1][sc]+[o0]u?n[ti]?\s*(?:b[il1]{1,3}|b[i1]u[i1]?|bru|ari)[^\n]*/i.test(out)) {
+      out = out.replace(
+        /[^\n]*\bd[i1][sc]+[o0]u?n[ti]?\s*(?:b[il1]{1,3}|b[i1]u[i1]?|bru|ari)[^\n]*/i,
+        `DISCOUNT BILL (${fmt(discount)})`,
+      );
+    } else if (itemSalesRe.test(out)) {
+      out = out.replace(
+        /([^\n]*\b(?:[i1l]?t[e3]?[mnrh]|[i1l]tn)\s*sales[^\n]*)/i,
+        `$1\nDISCOUNT BILL (${fmt(discount)})`,
+      );
+    }
   }
   if (itemSales > 0 && itemSales - discount === targetOmset && itemSalesRe.test(out)) {
     out = out.replace(
-      /(\b(?:[i1l]?t[e3]?[mnr]|[i1l]tn)\s*sales\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
-      `$1${fmt(itemSales)}`,
+      /(\b(?:[i1l]?t[e3]?[mnrh]|[i1l]tn)\s*sales\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
+      `ITEM SALES ${fmt(itemSales)}`,
     );
   } else if (!/\bitem\s*sales\s*[:=-]?\s*\d{1,3}(?:[.,]\d{3})+/i.test(out) && itemSales > 0) {
     if (/\bsummary\s*sales\b/i.test(out)) {
-      out = out.replace(/(\bsummary\s*sales[^\n]*)/i, `$1\nITEM SALES ${fmt(itemSales)}`);
+      const underSummaryGarbageRe = /(\bsummary\s*sales[^\n]*\r?\n)([^\n]{0,36}\d{1,3}(?:[.,]\d{3})+[^\n]*)/i;
+      const mU = underSummaryGarbageRe.exec(out);
+      const uVal = mU ? parseInt(mU[2].replace(/[^\d]/g, ''), 10) || 0 : 0;
+      if (mU && uVal === itemSales && !/\b(?:gross|discount|om[sz]et|cash|qr)\b/i.test(mU[2])) {
+        out = out.replace(underSummaryGarbageRe, `$1ITEM SALES ${fmt(itemSales)}`);
+      } else {
+        out = out.replace(/(\bsummary\s*sales[^\n]*)/i, `$1\nITEM SALES ${fmt(itemSales)}`);
+      }
     } else {
       out = `ITEM SALES ${fmt(itemSales)}\n${out}`;
     }
   }
-  const totalOmsetRe = /(\btotal\s+om[sz]et\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
+  const totalOmsetRe = /(\b(?:total|tota[\])!])\s+(?:om[sz]et|onset|0nset|wset|0mset)\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
   const curTotOm = totalOmsetRe.exec(out);
   if (curTotOm) {
     const curVal = parseInt(curTotOm[2].replace(/[.,]/g, ''), 10) || 0;
     if (
       curVal > 0 &&
       curVal !== targetOmset &&
-      isSingleDigitConfusableMoney(curVal, targetOmset) &&
-      allTexts.some((t) => extractSummaryMoney(t, /\btotal\s+om[sz]et\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i) === targetOmset)
+      ((targetOmset % 100 === 0 && curVal % 100 !== 0 && Math.abs(curVal - targetOmset) <= 100) ||
+        (isSingleDigitConfusableMoney(curVal, targetOmset) &&
+          allTexts.some((t) => extractSummaryMoney(t, /\b(?:total|tota[\])!])\s+(?:om[sz]et|onset|0nset|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i) === targetOmset)))
     ) {
-      out = out.replace(totalOmsetRe, `$1${fmt(targetOmset)}`);
+      out = out.replace(totalOmsetRe, `Total Omset ${fmt(targetOmset)}`);
     }
   }
-  const grossSalesRe = /(\bg(?:ross|oss)\s*s[a-z]{2,5}\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
+  const grossSalesRe = /(\bg(?:ross|oss)\s*(?:sat\s*cs|sa[lt]\s*c?s|shles|ses|s[a-z]{2,5})\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
   const curGross = grossSalesRe.exec(out);
   if (curGross) {
     const gVal = parseInt(curGross[2].replace(/[.,]/g, ''), 10) || 0;
-    if (gVal > 0 && gVal !== targetOmset && isSingleDigitConfusableMoney(gVal, targetOmset)) {
-      out = out.replace(grossSalesRe, `$1${fmt(targetOmset)}`);
+    if (
+      gVal > 0 &&
+      gVal !== targetOmset &&
+      (isSingleDigitConfusableMoney(gVal, targetOmset) ||
+        (targetOmset % 100 === 0 && gVal % 100 !== 0 && Math.abs(gVal - targetOmset) <= 100) ||
+        (discount > 0 && gVal !== itemSales && gVal - targetOmset >= targetOmset * 0.5))
+    ) {
+      out = out.replace(grossSalesRe, `GROSS SALES ${fmt(targetOmset)}`);
     }
   }
-  const omsetLineRe = /((?<!total\s)\b(?:om[sz]et|wset|0mset)\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
+  const omsetLineRe = /((?<!total\s)(?<!tota[\])!]\s)\b(?:om[sz]et|onset|0nset|wset|0mset)\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
   const curOmLine = omsetLineRe.exec(out);
   if (curOmLine) {
     const oVal = parseInt(curOmLine[2].replace(/[.,]/g, ''), 10) || 0;
-    if (oVal > 0 && oVal !== targetOmset && isSingleDigitConfusableMoney(oVal, targetOmset)) {
+    if (
+      oVal > 0 &&
+      oVal !== targetOmset &&
+      (isSingleDigitConfusableMoney(oVal, targetOmset) ||
+        (targetOmset % 100 === 0 && oVal % 100 !== 0 && Math.abs(oVal - targetOmset) <= 100))
+    ) {
       out = out.replace(omsetLineRe, `OMSET ${fmt(targetOmset)}`);
     }
   }
@@ -4466,12 +4698,22 @@ export function synthesizeBalancedSummaryFromPasses(
     }
   }
   if (win.tik > 0) {
-    out = out.replace(
-      /([^\n]*\btiktok\s*g[o0]\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
-      `TIKTOK GO ${fmt(win.tik)}`,
-    );
+    const tiktokAnyLineRe = /^[^\n]*\bt[i1]k\s*[ti1]?[o0]k[^\n]*$/im;
+    if (tiktokAnyLineRe.test(out)) {
+      out = out.replace(tiktokAnyLineRe, `TIKTOK GO ${fmt(win.tik)}`);
+    } else if (qrLabelRe.test(out)) {
+      out = out.replace(
+        /([^\n]*(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca[^\n]*)/i,
+        `$1\nTIKTOK GO ${fmt(win.tik)}`,
+      );
+    } else if (/^[^\n]*\btotal\s+\d{1,3}(?:[.,]\d{3})+/im.test(out)) {
+      out = out.replace(
+        /([^\n]*\btotal\s+\d{1,3}(?:[.,]\d{3})+[^\n]*)/i,
+        `TIKTOK GO ${fmt(win.tik)}\n$1`,
+      );
+    }
   }
-  const paymentTotalRe = /(\btiktok\s*g[o0]\s*[:=-]?\s*\d{1,3}(?:[.,]\d{3})+[^\n]*\r?\n\s*total\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
+  const paymentTotalRe = /(\bt[i1]k\s*[ti1]?[o0]k\s*(?:g[o0d@(\[]|60|c[o0]|gq)\s*[:=-]?\s*\d{1,3}(?:[.,]\d{3})+[^\n]*\r?\n\s*(?:total|tota[\])!])\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i;
   const curPayTot = paymentTotalRe.exec(out);
   if (curPayTot) {
     const curVal = parseInt(curPayTot[2].replace(/[.,]/g, ''), 10) || 0;
@@ -4485,7 +4727,13 @@ export function synthesizeBalancedSummaryFromPasses(
       }
       singleDiff = diffs === 1;
     }
-    if (curVal > 0 && curVal !== targetOmset && (isSingleDigitConfusableMoney(curVal, targetOmset) || singleDiff)) {
+    if (
+      curVal > 0 &&
+      curVal !== targetOmset &&
+      (isSingleDigitConfusableMoney(curVal, targetOmset) ||
+        singleDiff ||
+        (targetOmset % 100 === 0 && curVal % 100 !== 0 && Math.abs(curVal - targetOmset) <= 100))
+    ) {
       out = out.replace(paymentTotalRe, `$1${fmt(targetOmset)}`);
     }
   }
@@ -4520,14 +4768,14 @@ export function synthesizeBalancedSummaryFromPasses(
     (jumlahUangVals.includes(win.cash) || jumlahUangVals.length === 0 || settlementVals.length > 0)
   ) {
     out = out.replace(
-      /(\btotal\s+settlement\s+cash\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
-      `$1${fmt(win.cash)}`,
+      /(\b(?:total|tota[\])!])\s+settlement\s+cash\s*[:=-]?\s*)\d{1,3}(?:[.,]\d{3})+/i,
+      `Total Settlement Cash ${fmt(win.cash)}`,
     );
   }
   // Repair clearly garbled clipped tail on Total Settlement Cash (e.g. "x8 000" when verified CASH is 258.000)
   if (!hasCashMovement && win.cash > 0) {
     out = out.replace(
-      /(\btotal\s+settlement\s+cash\s*[:=-]?\s*)([A-Za-z]{1,2}\d{1,2})\s+(000|500)\b/i,
+      /(\b(?:total|tota[\])!])\s+settlement\s+cash\s*[:=-]?\s*)([A-Za-z]{1,2}\d{1,2})\s+(000|500)\b/i,
       (full, prefix: string, leadFrag: string, tail: string) => {
         const digits = leadFrag.replace(/\D/g, '');
         if (!digits) return full;
@@ -4541,7 +4789,7 @@ export function synthesizeBalancedSummaryFromPasses(
     // Also repair malformed non-Rp-100 tail-zero smear on Total Settlement Cash (e.g. "258,004" -> "258.000")
     if (win.cash % 100 === 0) {
       out = out.replace(
-        /(\btotal\s+settlement\s+cash\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i,
+        /(\b(?:total|tota[\])!])\s+settlement\s+cash\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i,
         (full, prefix: string, rawNum: string) => {
           const sv = parseInt(rawNum.replace(/[.,]/g, ''), 10) || 0;
           return sv > 0 && sv % 100 !== 0 && Math.floor(sv / 100) * 100 === win.cash
@@ -4560,8 +4808,8 @@ export function synthesizeBalancedSummaryFromPasses(
         (discount % 500 !== 0 && impliedDisc % 500 === 0))
     ) {
       out = out.replace(
-        /(\bdiscount\s*bill\s*[:=-]?\s*)\([^)]+\)/i,
-        `$1(${fmt(impliedDisc)})`,
+        /(\bd[i1][sc]+[o0]u?n[ti]?\s*(?:b[il1]{1,3}|b[i1]u[i1]?|bru|ari)\s*[:=-]?\s*)\([^)]+\)/i,
+        `DISCOUNT BILL (${fmt(impliedDisc)})`,
       );
     }
   }
@@ -4786,7 +5034,7 @@ export async function runHighResOfflineReceiptOcr(
           paper: stripPaper,
         }))
       : detectReceiptStripComponents(stripPaper, stripGridW, stripGridH).map((c) => {
-          const ref = refineDistortedStripComponent(c, stripPaper, stripNeutralFloor, stripGridW, 3);
+          const ref = refineDistortedStripComponent(c, stripPaper, stripNeutralFloor, stripGridW, 1);
           return {
             box: ref.comp.box,
             ownerMask: ref.comp.ownerMask as Uint8Array | undefined,
@@ -5449,8 +5697,11 @@ export async function runHighResOfflineReceiptOcr(
         section === 'summary' && shouldRunFullSummaryRetryLoop(rawPart, components.length);
       if (runFullSummaryRetries) {
         const summaryCandidates: string[] = [rawPart];
-        if (cleanSingleCandidate?.text && cleanSingleCandidate.text !== rawPart) {
-          summaryCandidates.push(cleanSingleCandidate.text);
+        if (cleanSingleCandidate?.text) {
+          const fixedCleanSingle = fixThermalFragmentText(cleanSingleCandidate.text);
+          if (fixedCleanSingle && fixedCleanSingle !== rawPart) {
+            summaryCandidates.push(fixedCleanSingle);
+          }
         }
         sectionAltTexts = summaryCandidates;
         const polishBalancedSummaryLabels = (txt: string): string => {
@@ -5470,7 +5721,7 @@ export async function runHighResOfflineReceiptOcr(
             const sa = String(Math.round(a));
             const sb = String(Math.round(b));
             if (sa.length !== sb.length || sa === sb) return false;
-            const pairs = ['17', '71', '38', '83', '56', '65', '68', '86', '08', '80', '49', '94'];
+            const pairs = ['17', '71', '38', '83', '56', '65', '68', '86', '08', '80', '09', '90', '49', '94'];
             let diffs = 0;
             for (let k = 0; k < sa.length; k++) {
               if (sa[k] === sb[k]) continue;
@@ -5480,7 +5731,7 @@ export async function runHighResOfflineReceiptOcr(
             return diffs === 1;
           };
           let res = txt.replace(
-            /(\bg(?:ross|oss)\s*s[a-z]{2,5}\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i,
+            /(\bg(?:ross|oss)\s*(?:sat\s*cs|sa[lt]\s*c?s|shles|ses|s[a-z]{2,5})\s*[:=-]?\s*)(\d{1,3}(?:[.,]\d{3})+)/i,
             (full, pfx: string, num: string) => {
               const v = parseInt(num.replace(/[.,]/g, ''), 10) || 0;
               return isConfusable(v, target) ? `${pfx}${fmtT}` : full;
@@ -5585,7 +5836,9 @@ export async function runHighResOfflineReceiptOcr(
             await runSumPass(0.40, 0.92, 12, false);
           }
           if (!isSummaryOcrBalanced(rawPart)) {
-            rawPart = synthesizeBalancedSummaryFromPasses(rawPart, summaryCandidates);
+            rawPart = polishBalancedSummaryLabels(
+              synthesizeBalancedSummaryFromPasses(rawPart, summaryCandidates),
+            );
           }
         } finally {
           await setPsm(OCR_PSM.SINGLE_BLOCK);

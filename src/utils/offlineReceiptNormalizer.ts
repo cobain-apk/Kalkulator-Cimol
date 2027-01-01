@@ -2547,6 +2547,8 @@ function normalizeOfflineSummaryLabelLine(rawLine: string): string {
   );
 
   line = line
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3')
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3')
     .replace(/\bcash\s*0ut\b/gi, 'Cash Out')
     .replace(/\bcash\s*1n\b/gi, 'Cash In')
     .replace(
@@ -2554,19 +2556,23 @@ function normalizeOfflineSummaryLabelLine(rawLine: string): string {
       'METHOD OF PAYMENT',
     )
     .replace(/\b(?<!total\s)cash\s*in\s*(?:&|\/|-|\s)*cash\s*out\b/gi, 'CASH IN & CASH OUT')
-    .replace(/\bt[o0]t[a4][l1]\s+cash\s+[i1]n\s*(?:&|\/|-|\s)*(?:cash\s*)?[o0]ut\b/gi, 'Total Cash In/Out')
-    .replace(/\bt[i1]k\s*[ti1][o0]k\s*(?:g[o0]|60)\b/gi, 'TIKTOK GO')
+    .replace(/\bt[o0]t[a4][l1\])!]\s+cash\s+[i1]n\s*(?:&|\/|-|\s)*(?:cash\s*)?[o0]ut\b/gi, 'Total Cash In/Out')
+    .replace(/\bt[i1]k\s*[ti1]?[o0]k\s*(?:g[o0d@(\[]|60|c[o0]|gq)\b/gi, 'TIKTOK GO')
+    .replace(/\bd[i1][sc]+[o0]u?n[ti]?\s*(?:b[i1l]{1,3}|b[i1]u[i1]?|bru|ari)\b/gi, 'DISCOUNT BILL')
+    .replace(/\bg(?:ross|oss)\s*(?:sat\s*cs|sa[lt]\s*c?s|shles|ses|sales[a-z]{0,2})\b/gi, 'GROSS SALES')
+    .replace(/\b(?:o[mn]\s*[sz]\s*et|0[mn]\s*[sz]\s*et|onset|0nset|wset)\b/gi, 'OMSET')
     .replace(/\btake\s*ah[a4]y\b|\btake\s*avv?ay\b/gi, 'TAKE AWAY')
     .replace(/\bjen[i1]s\s*p[e3]m[e3]s[a4]n[a4]n\b/gi, 'Jenis Pemesanan')
     .replace(/\b(?:nq[i1]d|n[o0][i1]d)\b/gi, 'VOID')
     .replace(/\b(?:yuma|yum[ae]|jun[l1i]?[a4]h?|jum[l1i][a4]h?|jumla|juslah)\s+uang\b/gi, 'Jumlah Uang')
     .replace(/\b(?:[gs8]e[l1)\]]?[i1]s[it1]h?|salish)\s+uang\b/gi, 'Selisih Uang')
     .replace(
-      /\bt[o0]t[ae][l1\])!]\s+qty\s+[i1l]?te[mnrs](?:\s+penjua[l1i]an)?\b/gi,
+      /\bt[o0]t[ae4][l1\])!]\s+[oq]ty\s+[i1l]?te[mnrs](?:\s+penjua[l1i]an)?\b/gi,
       (m) => (/penjua/i.test(m) ? 'Total Qty Item Penjualan' : 'Total Qty Item'),
     )
-    .replace(/\bt[o0]t[a4][l1\])!]\s+oms+t\b/gi, 'Total Omset')
+    .replace(/\bt[o0]t[a4][l1\])!]\s+(?:oms+t|om[sz]et|onset|0nset|wset)\b/gi, 'Total Omset')
     .replace(/\bt[o0]t[a4][l1\])!]\s+sett?[l1][e3][ms][e3]nt\s+cash\b/gi, 'Total Settlement Cash')
+    .replace(/\bt[o0]t[ae4][l1\])!]\s*(?=\d{1,3}(?:[.,]\d{3})+)/gi, 'Total ')
     .replace(/\bt[o0]t[a4][l1]\s+cash\s+[i1]n\b/gi, 'Total Cash In')
     .replace(/\bt[o0]t[a4][l1]\s+cash\s+[o0]ut\b/gi, 'Total Cash Out')
     .replace(
@@ -3342,11 +3348,14 @@ function normalizeOfflineHeaderAndDateLines(rawLines: string[]): string[] {
 }
 
 function parseOfflineFooterRupiah(line: string): number {
-  const m = /(?:rp|idr)?\.?\s*(\d{1,3}(?:[.,]\d{3})+)/i.exec(line);
+  const norm = line
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3')
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3');
+  const m = /(?:rp|idr)?\.?\s*(\d{1,3}(?:[.,]\d{3})+)/i.exec(norm);
   if (m) {
     return parseInt(m[1].replace(/[.,]/g, ''), 10) || 0;
   }
-  const spaceThousandMatch = /(?:rp|idr)?\.?\s*(\d{1,3})\s+(000|500)\b/i.exec(line);
+  const spaceThousandMatch = /(?:rp|idr)?\.?\s*(\d{1,3})\s+(000|500)\b/i.exec(norm);
   if (spaceThousandMatch) {
     return parseInt(`${spaceThousandMatch[1]}${spaceThousandMatch[2]}`, 10) || 0;
   }
@@ -3358,12 +3367,13 @@ function parseOfflineDiscountRupiah(line: string): number {
   if (full > 0) return full;
 
   const afterKeyword = line
-    .replace(/^.*?\b(?:discount\s*bill|disc\.?\s*bill|discount|diskon)\b/i, '')
+    .replace(/^.*?\b(?:d[i1][sc]+[o0]u?n[ti]?\s*(?:b[i1l]{1,3}|b[i1]u[i1]?|bru|ari)|disc\.?\s*bill|discount|diskon)\b/i, '')
     .trim();
   const normalizedDigits = (afterKeyword || line)
     .replace(/[Oo]/g, '0')
     .replace(/[Ss]/g, '5')
-    .replace(/[Il|]/g, '1');
+    .replace(/[Il|]/g, '1')
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3');
 
   const parenMatch = /\(\s*(\d{2,6})\s*\)?/.exec(normalizedDigits);
   if (parenMatch) {
@@ -3382,7 +3392,7 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       /^(?:-*\s*summary\s*sales\b|-*\s*method\s*of\s*pa[ty]m?[e3][nm]?t\b|-*\s*cash\s*in\s*(?:&|\/|-|\s)*cash\s*out\b|payment\s*summary\b)/i.test(
         line,
       ) ||
-      /\b(?:t[o0]t[ae][l1]\s*qty\s*[i1l]tem\s*penjua[l1i]an|qty\s*[i1l]tem\s*penjua[l1i]an|total\s*items?\s*sold|item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|discount\s*bill|o[mn]\s*[sz]\s*et|0[mn]\s*[sz]\s*et|onset|0nset|(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|t[i1]k\s*[ti1][o0]k\s*(?:go|60|g0)|settlement\s*cash)\b|(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(
+      /\b(?:t[o0]t[ae][l1\])!]\s*[oq]ty\s*[i1l]tem\s*penjua[l1i]an|qty\s*[i1l]tem\s*penjua[l1i]an|total\s*items?\s*sold|item\s*sales|1tem\s*sales|iten\s*sales|iteh\s*sales|d[i1][sc]+[o0]u?n[ti]?\s*(?:b[i1l]{1,3}|b[i1]u[i1]?|bru|ari)|o[mn]\s*[sz]\s*et|0[mn]\s*[sz]\s*et|onset|0nset|wset|(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|t[i1]k\s*[ti1]?[o0]k\s*(?:g[o0d@(\[]|60|c[o0]|gq)|settlement\s*cash)\b|(?<![A-Za-z0-9])(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca(?![A-Za-z0-9])/i.test(
         line,
       ),
   );
@@ -3566,13 +3576,13 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       continue;
     }
 
-    if (/\b(?:GROSS\s*SALES|GROSS\s*TOTAL)\b/i.test(line)) {
+    if (/\b(?:g(?:ross|oss)\s*(?:sales|total|sat\s*cs|sa[lt]\s*c?s|shles|ses))\b/i.test(line)) {
       const amt = getLineOrNextFooterRupiah(i, line);
       if (amt > 0) grossSalesVal = amt;
       continue;
     }
 
-    if (/\b(?:DISCOUNT\s*BILL|DISC\.?\s*BILL|DISCOUNT|DISKON)\b/i.test(line)) {
+    if (/\b(?:d[i1][sc]+[o0]u?n[ti]?\s*(?:b[i1l]{1,3}|b[i1]u[i1]?|bru|ari)|disc\.?\s*bill|discount|diskon)\b/i.test(line)) {
       hasExplicitDiscountLine = true;
       let amt = parseOfflineDiscountRupiah(line);
       if (amt === 0 && i + 1 < lines.length) {
@@ -3588,7 +3598,7 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       continue;
     }
 
-    if (/\b(?:(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|OMSET|ONSET|0NSET|0MSET)\b/i.test(line)) {
+    if (/\b(?:(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|OMSET|ONSET|0NSET|0MSET|wset)\b/i.test(line)) {
       const amt = getLineOrNextFooterRupiah(i, line);
       if (amt > 0) {
         if (omsetVal === 0 || (grossSalesVal > 0 && omsetVal !== grossSalesVal) || amt === grossSalesVal) {
@@ -3629,7 +3639,7 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       continue;
     }
 
-    if (/\bT[I1]K\s*[TI1][O0]K\s*(?:GO|60|G0)\b/i.test(line)) {
+    if (/\bT[I1]K\s*[TI1]?[O0]K\s*(?:G[O0D@(\[]|60|C[O0]|GQ)\b/i.test(line)) {
       hasTiktokLine = true;
       const amt = getLineOrNextFooterRupiah(i, line);
       if (amt > 0) tiktokVal = amt;
@@ -3676,17 +3686,30 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       (methodCashVal > 0
         ? methodCashVal
         : Math.max(0, settlementCashVal + cashOutVal - cashInVal));
-    if (omsetVal > 0 && grossSalesVal > omsetVal) {
+    if (
+      omsetVal > 0 &&
+      grossSalesVal > omsetVal &&
+      (grossSalesVal - omsetVal) % 100 === 0 &&
+      grossSalesVal - omsetVal < omsetVal * 0.5 &&
+      (discountVal === 0 || grossSalesVal - omsetVal === discountVal)
+    ) {
       itemSalesVal = grossSalesVal;
     } else if (
       discountVal > 0 &&
-      (omsetVal === grossSalesVal || (knownPaySum > 0 && knownPaySum === grossSalesVal))
+      (omsetVal === grossSalesVal || (knownPaySum > 0 && (knownPaySum === grossSalesVal || knownPaySum === omsetVal)))
     ) {
-      omsetVal = grossSalesVal;
-      itemSalesVal = grossSalesVal + discountVal;
+      if (omsetVal === 0 || (knownPaySum > 0 && knownPaySum === grossSalesVal)) {
+        omsetVal = grossSalesVal;
+      } else if (knownPaySum > 0 && knownPaySum === omsetVal && grossSalesVal !== omsetVal + discountVal) {
+        // Guard against corrupted GROSS SALES (e.g. 768.500 when OMSET=286.500 & payments=286.500)
+        grossSalesVal = omsetVal;
+      }
+      itemSalesVal = omsetVal + discountVal;
     } else {
       if (omsetVal === 0) omsetVal = grossSalesVal;
-      itemSalesVal = grossSalesVal;
+      if (grossSalesVal === omsetVal || grossSalesVal - omsetVal < omsetVal * 0.5) {
+        itemSalesVal = grossSalesVal;
+      }
     }
   }
 
@@ -3764,6 +3787,17 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
           : grossSalesVal > 0
             ? grossSalesVal
             : itemSalesVal;
+      // Repair smeared rawItemSalesVal (e.g. 288.900 -> 288.000) when OMSET + DISCOUNT + payments agree
+      if (
+        rawItemSalesVal > 0 &&
+        rawItemSalesVal !== omsetVal + discountVal &&
+        omsetVal > 0 &&
+        effectiveMethodSum === omsetVal &&
+        discountVal < omsetVal * 0.5 &&
+        (Math.abs(rawItemSalesVal - (omsetVal + discountVal)) <= 2000 || rawItemSalesVal % 100 !== 0)
+      ) {
+        itemSalesVal = omsetVal + discountVal;
+      }
     } else if (rawDiscountVal > 0 && rawDiscountVal < itemSalesVal * 0.5) {
       if (rawOmsetPlausible) {
         if (itemSalesVal - rawOmsetVal === rawDiscountVal) {
@@ -3772,6 +3806,9 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
         } else if (rawDiscountVal % 100 === 0 && rawOmsetVal === itemSalesVal) {
           discountVal = rawDiscountVal;
           omsetVal = itemSalesVal - discountVal;
+        } else if (rawOmsetVerifiedByPayments && rawDiscountVal % 100 === 0) {
+          discountVal = rawDiscountVal;
+          omsetVal = rawOmsetVal;
         } else {
           discountVal = itemSalesVal - rawOmsetVal;
           omsetVal = rawOmsetVal;
@@ -3896,9 +3933,13 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
         line = `ITEM SALES ${formatOfflineIdNumber(itemSalesVal)}`;
       }
       itemSalesLineIdx = i;
-    } else if (/\b(?:GROSS\s*SALES|GROSS\s*TOTAL)\b/i.test(line)) {
+    } else if (/\b(?:g(?:ross|oss)\s*(?:sales|total|sat\s*cs|sa[lt]\s*c?s|shles|ses))\b/i.test(line)) {
       const displayGross =
-        grossSalesVal > 0
+        grossSalesVal > 0 &&
+        (omsetVal === 0 ||
+          grossSalesVal === omsetVal ||
+          grossSalesVal === itemSalesVal ||
+          grossSalesVal - omsetVal < omsetVal * 0.5)
           ? grossSalesVal
           : omsetVal > 0 && omsetVal !== itemSalesVal
             ? omsetVal
@@ -3907,7 +3948,7 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
         line = `GROSS SALES ${formatOfflineIdNumber(displayGross)}`;
       }
       if (grossSalesLineIdx < 0) grossSalesLineIdx = i;
-    } else if (/\b(?:DISCOUNT\s*BILL|DISC\.?\s*BILL|DISCOUNT|DISKON)\b/i.test(line)) {
+    } else if (/\b(?:d[i1][sc]+[o0]u?n[ti]?\s*(?:b[i1l]{1,3}|b[i1]u[i1]?|bru|ari)|disc\.?\s*bill|discount|diskon)\b/i.test(line)) {
       if (discountVal > 0) {
         line = `DISCOUNT BILL (${formatOfflineIdNumber(discountVal)})`;
       } else if (hasExplicitDiscountLine) {
@@ -3915,7 +3956,7 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       }
       hasDiscountLine = true;
       if (discountLineIdx < 0) discountLineIdx = i;
-    } else if (/\b(?:(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|OMSET|ONSET|0NSET|0MSET)\b/i.test(line)) {
+    } else if (/\b(?:(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t|OMSET|ONSET|0NSET|0MSET|wset)\b/i.test(line)) {
       const isNetOmset = /\b(?:n[e3]t|d[o0]t)\s*[o0]m[sz]?e?t\b/i.test(line);
       if (omsetVal > 0) {
         line = isNetOmset
@@ -3928,7 +3969,7 @@ function normalizeOfflinePaymentFooterLines(lines: string[]): string[] {
       if (qrBcaVal > 0) {
         line = `QR BCA ${formatOfflineIdNumber(qrBcaVal)}`;
       }
-    } else if (/\bT[I1]K\s*[TI1][O0]K\s*(?:GO|60|G0)\b/i.test(line)) {
+    } else if (/\bT[I1]K\s*[TI1]?[O0]K\s*(?:G[O0D@(\[]|60|C[O0]|GQ)\b/i.test(line)) {
       if (tiktokVal > 0) {
         line = `TIKTOK GO ${formatOfflineIdNumber(tiktokVal)}`;
       }

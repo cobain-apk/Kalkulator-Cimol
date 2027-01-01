@@ -44,25 +44,37 @@ export function extractSummaryMoney(text: string, labelRe: RegExp): number {
  * Mengurai komponen nominal utama & status keseimbangan dari teks SUMMARY SALES.
  */
 export function inspectSummaryBalance(text: string): SummaryBalanceSnapshot {
-  const cleanText = text.replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3');
+  const cleanText = text
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3')
+    .replace(/(\d{1,3})\s*([.,])\s*(\d{3})\b/g, '$1$2$3');
   const itemSales = extractSummaryMoney(
     cleanText,
-    /\b(?:[i1l]?t[e3]?[mnr]|[i1l]tn)\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    /\b(?:[i1l]?t[e3]?[mnrh]|[i1l]tn)\s*sales\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
-  const discM = /\bdiscount\s*(?:b[il1]{1,3}|ari)\s*,?\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i.exec(
-    cleanText,
-  );
+  const discM =
+    /\bd[i1][sc]+[o0]u?n[ti]?\s*(?:b[il1]{1,3}|b[i1]u[i1]?|bru|ari)\s*,?\s*[:=-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{3})*)\s*\)?/i.exec(
+      cleanText,
+    );
   const discount = discM ? parseInt(discM[1].replace(/[.,]/g, ''), 10) || 0 : 0;
 
   const omsetCandidates = [
-    extractSummaryMoney(cleanText, /(?<!total\s)\b(?:om[sz]et|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
-    extractSummaryMoney(cleanText, /\btotal\s+(?:om[sz]et|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
-    extractSummaryMoney(cleanText, /\bg(?:ross|oss)\s*s[a-z]{2,5}\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i),
+    extractSummaryMoney(
+      cleanText,
+      /(?<!total\s)(?<!tota[\])!]\s)\b(?:om[sz]et|onset|0nset|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    ),
+    extractSummaryMoney(
+      cleanText,
+      /\b(?:total|tota[\])!])\s+(?:om[sz]et|onset|0nset|wset|0mset)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    ),
+    extractSummaryMoney(
+      cleanText,
+      /\bg(?:ross|oss)\s*(?:sat\s*cs|sa[lt]\s*c?s|shles|ses|s[a-z]{2,5})\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    ),
   ].filter((v) => v > 0);
 
   const cash = extractSummaryMoney(
     cleanText,
-    /(?<!settlement\s)(?<!total\s)\bcash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    /(?<!settlement\s)(?<!total\s)(?<!tota[\])!]\s)\bcash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
   const qrBca = extractSummaryMoney(
     cleanText,
@@ -70,11 +82,11 @@ export function inspectSummaryBalance(text: string): SummaryBalanceSnapshot {
   );
   const tiktokGo = extractSummaryMoney(
     cleanText,
-    /\btiktok\s*g[o0]\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    /\bt[i1]k\s*[ti1]?[o0]k\s*(?:g[o0d@(\[]|60|c[o0]|gq)\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
   const settlementCash = extractSummaryMoney(
     cleanText,
-    /\btotal\s+settlement\s+cash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
+    /\b(?:total|tota[\])!])\s+settlement\s+cash\s*[:=-]?\s*(\d{1,3}(?:[.,]\d{3})+)/i,
   );
   const jumlahUang = extractSummaryMoney(
     cleanText,

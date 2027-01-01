@@ -1599,6 +1599,7 @@ export default function App() {
           cashOut: nextCashOut,
           cashOutNote: preservedCashOutNote,
           cashIn: nextCashIn,
+          posCashDretail: Math.max(0, dp.posCash ?? 0),
           manualTotalOmset: hasOcrOmset,
           customTotalOmset: nextOmsetVal,
           manualTotalCash: keepManualCash,
@@ -2379,7 +2380,17 @@ export default function App() {
       ocrRecon.itemSalesReceipt > 0
         ? Math.abs(ocrRecon.itemSalesReceipt - effectiveCheckOmset)
         : 0;
-    const posCashMethod = paymentMetrics.netOmset - paymentMetrics.totalNonTunai;
+    const canUsePrintedPosCash =
+      Boolean(paymentSummary.fromOcr) &&
+      (paymentSummary.posCashDretail ?? 0) > 0 &&
+      !paymentSummary.manualTotalCash &&
+      ((paymentSummary.qrBcaDretail ?? 0) === 0 ||
+        paymentMetrics.qrBca === (paymentSummary.qrBcaDretail ?? 0)) &&
+      ((paymentSummary.posGofood ?? 0) === 0 ||
+        paymentMetrics.gofood === (paymentSummary.posGofood ?? 0));
+    const posCashMethod = canUsePrintedPosCash
+      ? (paymentSummary.posCashDretail ?? 0)
+      : paymentMetrics.netOmset - paymentMetrics.totalNonTunai;
     const paymentTargetOmset =
       paymentMetrics.netOmset > 0 ? paymentMetrics.netOmset : paymentMetrics.grossSales;
     const totalMethodPaymentSum =
@@ -2390,6 +2401,7 @@ export default function App() {
         paymentMetrics.tiktokGoNet > 0 ||
         paymentMetrics.gofood > 0 ||
         paymentMetrics.expectedCash > 0 ||
+        (paymentSummary.posCashDretail ?? 0) > 0 ||
         (paymentSummary.cashOut ?? 0) > 0 ||
         (paymentSummary.cashIn ?? 0) > 0);
     const paymentMatch =
@@ -3407,10 +3419,20 @@ export default function App() {
                         paymentMetrics.tiktokGoNet > 0 ||
                         paymentMetrics.gofood > 0 ||
                         paymentMetrics.expectedCash > 0 ||
+                        (paymentSummary.posCashDretail ?? 0) > 0 ||
                         (paymentSummary.cashOut ?? 0) > 0 ||
                         (paymentSummary.cashIn ?? 0) > 0);
-                    const posCashMethod =
-                      paymentMetrics.netOmset - paymentMetrics.totalNonTunai;
+                    const canUsePrintedPosCash =
+                      Boolean(paymentSummary.fromOcr) &&
+                      (paymentSummary.posCashDretail ?? 0) > 0 &&
+                      !paymentSummary.manualTotalCash &&
+                      ((paymentSummary.qrBcaDretail ?? 0) === 0 ||
+                        paymentMetrics.qrBca === (paymentSummary.qrBcaDretail ?? 0)) &&
+                      ((paymentSummary.posGofood ?? 0) === 0 ||
+                        paymentMetrics.gofood === (paymentSummary.posGofood ?? 0));
+                    const posCashMethod = canUsePrintedPosCash
+                      ? (paymentSummary.posCashDretail ?? 0)
+                      : paymentMetrics.netOmset - paymentMetrics.totalNonTunai;
                     const paymentTargetOmset =
                       paymentMetrics.netOmset > 0
                         ? paymentMetrics.netOmset

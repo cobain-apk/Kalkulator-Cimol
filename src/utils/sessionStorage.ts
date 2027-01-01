@@ -272,8 +272,14 @@ export function computeInitialBootstrap() {
         const hasOcrOmset = nextGross > 0 || fromText.totalOmset > 0;
         const nextManualOmset =
           hasOcrOmset || Boolean(savedPay.manualTotalOmset);
-        const nextOmset =
-          nextGross > 0
+        const shouldKeepReceiptOmset =
+          fromText.totalOmset > 0 &&
+          ((fromText.printedOmset ?? 0) > 0 ||
+            (fromText.totalOmset === nextGross && nextGross > 0) ||
+            (fromText.printedGrossSales ?? 0) === fromText.totalOmset);
+        const nextOmset = shouldKeepReceiptOmset
+          ? fromText.totalOmset
+          : nextGross > 0
             ? Math.max(0, nextGross - nextDisc)
             : fromText.totalOmset > 0 && (preferText || !savedPay.manualTotalOmset)
               ? fromText.totalOmset
@@ -281,6 +287,10 @@ export function computeInitialBootstrap() {
 
         const nextManualCash = Boolean(savedPay.manualTotalCash);
         const nextCash = nextManualCash ? (savedPay.totalCash ?? 0) : 0;
+        const nextPosCashDretail =
+          (fromText.posCash ?? 0) > 0
+            ? Math.max(0, fromText.posCash ?? 0)
+            : (savedPay.posCashDretail ?? 0);
 
         return {
           ...savedPay,
@@ -294,6 +304,7 @@ export function computeInitialBootstrap() {
           cashOut: nextCashOut,
           cashOutNote: nextCashOutNote,
           cashIn: nextCashIn,
+          posCashDretail: nextPosCashDretail,
           manualTotalOmset: nextManualOmset,
           customTotalOmset: nextOmset,
           manualTotalCash: nextManualCash,

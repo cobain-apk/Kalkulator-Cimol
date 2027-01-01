@@ -489,11 +489,12 @@ export function shouldSkipBinarizationFallback(rawText: string, conf: number): b
     return true;
   }
   const hasSummarySection =
-    /\b(?:item\s*sales|gross\s*sales|method\s*of\s*payment)\b/i.test(rawText ?? '') &&
-    s.amountCount >= 2;
+    /\b(?:summary\s*sales|item\s*sales|gross\s*sales|discount\s*(?:bill|bi|br)|method\s*of\s*payment|total\s*omset|omset|total\s*settlement)\b/i.test(
+      rawText ?? '',
+    ) && s.amountCount >= 2;
   const hasSuspectSummaryTrailingDigit =
     hasSummarySection &&
-    /\b(?:cash|qr\s*bca|tiktok\s*go|take\s*away|item\s*sales|gross\s*sales|omset|total)\b[^\n]{0,36}\d{1,3}[.,]\d{2}[1-9]\b/i.test(
+    /\b(?:cash|qr\s*bca|tiktok\s*go|take\s*away|item\s*sales|gross\s*sales|discount\s*bill|omset|total(?:\s*(?:omset|settlement\s*cash))?|jumlah\s*uang)\b[^\n]{0,40}\d{1,3}\s*[.,]\s*\d{2}[1-9]\b/i.test(
       rawText ?? '',
     );
   if ((hasSummarySection && !s.isBalancedSummary) || hasSuspectSummaryTrailingDigit) {

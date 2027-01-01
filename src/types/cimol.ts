@@ -110,6 +110,7 @@ export interface SalesPaymentSummary {
   cashOut?: number;
   cashOutNote?: string;
   cashIn?: number;
+  posCashDretail?: number;
   totalCash?: number;
   manualTotalCash?: boolean;
   customTotalOmset?: number;

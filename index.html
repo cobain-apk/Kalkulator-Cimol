@@ -72,7 +72,6 @@
             host.endsWith('.run.app');
 
           if (isPreviewOrLocal) {
-            var hadController = Boolean(navigator.serviceWorker.controller);
             Promise.all([
               navigator.serviceWorker.getRegistrations()
                 .then(function (regs) {
@@ -86,18 +85,7 @@
                     })
                     .catch(function () {})
                 : Promise.resolve(),
-            ]).then(function () {
-              var reloaded = false;
-              try {
-                reloaded = Boolean(window.sessionStorage && window.sessionStorage.getItem('__sw_preview_reloaded'));
-              } catch (e) {}
-              if (hadController && !reloaded) {
-                try {
-                  if (window.sessionStorage) window.sessionStorage.setItem('__sw_preview_reloaded', '1');
-                } catch (e) {}
-                window.location.reload();
-              }
-            }).catch(function () {});
+            ]).catch(function () {});
             return;
           }
 

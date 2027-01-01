@@ -24,7 +24,7 @@ const MODIFIER_STRIP_RX =
   /\b(?:bumbu\s*pors|level\s*pedas|top(?:p)?ing\s*untuk|daun\s*jeruk|bawang\s*putih|asin\s*pedas|jagung\s*bakar|barbeque)\b/i;
 
 const SUMMARY_STRIP_RX =
-  /\b(?:summary\s*sales|item\s*sales|g[rw][o0]ss\s*(?:sales|ses|shles)|discount\s*b[il1]{1,2}|[mh]ethod\s*of\s*payment|(?:qr|or|0r|gr)\s*bca|tiktok\s*(?:go|60)|void\s*bill|tota[l1\)]\s*oms[e3s][t!]|total\s*settlement|ju[mn]lah\s*(?:uang|lang)|selis[it1]h\s*(?:uang|lang))\b/i;
+  /\b(?:summary\s*sales|item\s*sales|g[rw][o0]ss\s*(?:sales|ses|shles|sat\s*cs)|d[i1][sc]+[o0]u?n[ti]?\s*(?:b[il1]{1,2}|b[iu]{1,2}|bru)|[mh]ethod\s*of\s*payment|(?:qr|or|0r|gr)\s*bca|t[i1]k\s*[ti1]?[o0]k\s*(?:g[o0d@(\[]|60|c[o0])|void\s*bill|(?:tota[l1\])!]|net)?\s*(?:oms[e3s][t!]|onset|wset)|total\s*settlement|ju[mn]lah\s*(?:uang|lang)|selis[it1]h\s*(?:uang|lang))\b/i;
 
 const ITEMS_STRIP_RX =
   /\b(?:shift\s*report|category\s*:|cim[o0]l|report\s*no|sales\s*receipt)\b/i;
@@ -32,7 +32,7 @@ const ITEMS_STRIP_RX =
 const STRONG_ITEMS_STRIP_RX = /\bcategory\s*:/i;
 
 const STRONG_SUMMARY_STRIP_RX =
-  /\b(?:item\s*sales|g[rw][o0]ss\s*(?:sales|ses|shles)|discount\s*b[il1]{1,2}|[mh]ethod\s*of\s*payment|(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca|tiktok\s*(?:go|g[(@C0]|60)|total\s+om[sz]et|total\s+settlement)\b/i;
+  /\b(?:item\s*sales|g[rw][o0]ss\s*(?:sales|ses|shles|sat\s*cs)|d[i1][sc]+[o0]u?n[ti]?\s*(?:b[il1]{1,2}|b[iu]{1,2}|bru)|[mh]ethod\s*of\s*payment|(?:qr|gr|or|0r|@r)[\s_./-]*b[\s_./-]*ca|t[i1]k\s*[ti1]?[o0]k\s*(?:g[o0d@(\[]|60|c[o0])|total\s+(?:om[sz]et|onset)|total\s+settlement)\b/i;
 
 /**
  * Menentukan peran bagian teks dari satu potongan struk (`items`, `modifier`, atau `summary`),
@@ -106,7 +106,7 @@ const MODIFIER_LINE_RX =
   /^(?:[-—*•~“”'"]\s*(?!(?:report\s*n[o0]|op\b|operator|kasir|sales\s*receipt|total\s*customer|first\s*login|start\b|end\b|category\s*:|shift\s*report|jl\.)\b)[A-Za-z]|(?:bumbu|top(?:p)?ing|level|daun|bawang|asin|jagung|barbeque|tidak\s*pakai|menu\s*[12]\s*:|lv\s*\d)\b)/i;
 
 const SUMMARY_LINE_RX =
-  /^(?:[-—*•!|.,~“”'"\s]*)(?:(?:---?\s*)?summary\s*sales(?:---?)?|item\s*sales|g[rw][o0]ss\s*sales|discount\s*b[il1]{1,2}|[mw]ethod\s*of\s*payment|jenis\s*pemesanan|qr\s*bca|tiktok\s*(?:go|60)|gofood|dine\s*in|take\s*away|cash\b|total\s*settlement|jumlah\s*uang|selisih\s*uang|total\s*omset|total\s*qty)/i;
+  /^(?:[-—*•!|.,~“”'"\s]*)(?:(?:---?\s*)?summary\s*sales(?:---?)?|item\s*sales|g[rw][o0]ss\s*(?:sales|ses|shles|sat\s*cs)|d[i1][sc]+[o0]u?n[ti]?\s*(?:b[il1]{1,2}|b[iu]{1,2}|bru)|(?:om[sz]et|onset|0nset|wset|net\s*om[sz]et)\b|[mw]ethod\s*of\s*payment|jenis\s*pemesanan|void\s*(?:bill|item)\b|cash\s*(?:in|out)\b|qr\s*bca|t[i1]k\s*[ti1]?[o0]k\s*(?:g[o0d@(\[]|60|c[o0])|gofood|dine\s*in|take\s*away|cash\b|tota[l1\])]\s*(?:settlement|om[sz]et|qty|cash|\d{1,3}[.,]\d{3})|jumlah\s*uang|selisih\s*uang)/i;
 
 const ITEMS_HEADER_OR_MENU_RX =
   /^(?:[-—*•!|.,~“”'"\s]*)(?:category\s*:|(?:shift\s*report|sales\s*receipt|report\s*n[o0]|op\s*:|operator|kasir|first\s*login|start\s*:|end\s*:|total\s*customer|jl\.|cimol\b|mix\b|ngeju\b|double\b|air\s*mineral|bundling|paket\b))/i;

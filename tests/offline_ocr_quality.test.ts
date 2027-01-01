@@ -3945,6 +3945,159 @@ test('Audit fixes 8-foto: 26-0288 blank-line Mix & 713/167.7 consensus, TABLET_5
   assert.ok(r291Neat.includes('---JENIS PEMESANAN---\nTAKE AWAY 440.100'), r291Neat);
 });
 
+test('Regresi Total Pembayaran, TIKTOK GO, DISCOUNT BILL, klip kanan, & penjaga outlier GROSS SALES', async () => {
+  const {synthesizeBalancedSummaryFromPasses, neatOfflineSalesOcrText} = await import(
+    '../src/utils/offlineReceiptOcr'
+  );
+  const {normalizeOfflineReceiptText} = await import('../src/utils/offlineReceiptNormalizer');
+  const {computePaymentMetrics, EMPTY_PAYMENT_SUMMARY} = await import('../src/constants/categories');
+  const {parseReceiptFromText} = await import('../src/utils/receiptParser');
+
+  // 1. 26-0295: GROSS SALES outlier (768.500), ITEM Sales smear (288.900), DISCOUNT BIui, spaced thousands
+  const pass295Noisy = [
+    'SUMMARY SALES',
+    'ITEM Sales 288.900',
+    'DISCOUNT BIui (1.500)',
+    'GROSS SALES 768.500',
+    'ONSET 286 . 500',
+    'METHOD OF PAYMENT',
+    'CASH 150 . 000',
+    'QR BCA 127 . 000',
+    'TIKTOK GO 9 . 500',
+    'Tota] 286 . 500',
+    'Total Settlement Cash 159.000',
+    'Jumlah Uang 150.000',
+    'Selisih Uang -0',
+  ].join('\n');
+  const pass295Clean = [
+    'SUMMARY SALES',
+    'ITEM SALES 288.000',
+    'DISCOUNT BILL (1.500)',
+    'GROSS Sat cs 286 . 500',
+    'OMSET 286.500',
+    'CASH 150.000',
+    'QR BCA 127.000',
+    'TIKTOK GO 9.500',
+    'Total 286.500',
+    'Total Settlement Cash 150.000',
+    'Jumlah Uang 150.000',
+    'Selisih Uang 0',
+  ].join('\n');
+  const synth295 = synthesizeBalancedSummaryFromPasses(pass295Noisy, [pass295Clean]);
+  const parsed295 = parseReceiptFromText(neatOfflineSalesOcrText(synth295));
+  assert.equal(parsed295.detectedPayments.itemSalesAmount, 288000);
+  assert.equal(parsed295.detectedPayments.tiktokGoDiscount, 1500);
+  assert.equal(parsed295.detectedPayments.totalOmset, 286500);
+  assert.equal(parsed295.detectedPayments.posCash, 150000);
+  assert.equal(parsed295.detectedPayments.qrBca, 127000);
+  assert.equal(parsed295.detectedPayments.tiktokGo, 9500);
+  assert.equal(parsed295.detectedPayments.cashValidationDiff, 0);
+
+  // Even without pass consensus, parseReceiptFromText guards against bogus GROSS SALES 768.500 manufacturing fake 482.000 discount
+  const parsed295Direct = parseReceiptFromText(normalizeOfflineReceiptText(pass295Noisy));
+  assert.equal(parsed295Direct.detectedPayments.totalOmset, 286500);
+  assert.equal(parsed295Direct.detectedPayments.tiktokGoDiscount, 1500);
+  assert.equal(parsed295Direct.detectedPayments.tiktokGo, 9500);
+
+  // 2. 26-0291: non-500 discount (3.900) & dropped TIKTOK GO line recovered via consensus
+  const pass291DroppedTik = [
+    'SUMMARY SALES',
+    'ITEM SALES 444.000',
+    'DISCOUNT BILL (3.900)',
+    'OMSET 440.100',
+    'METHOD OF PAYMENT',
+    'CASH 143.000',
+    'QR BCA 247.000',
+    'TIKTOK GO',
+    'Total 440.100',
+  ].join('\n');
+  const pass291Alt = [
+    'SUMMARY SALES',
+    'ITEM SALES 444.000',
+    'OMSET 440.100',
+    'CASH 143.000',
+    'QR BCA 247.000',
+    'TIKTOK GO 50.100',
+  ].join('\n');
+  const synth291 = synthesizeBalancedSummaryFromPasses(pass291DroppedTik, [pass291Alt]);
+  const parsed291 = parseReceiptFromText(neatOfflineSalesOcrText(synth291));
+  assert.equal(parsed291.detectedPayments.tiktokGoDiscount, 3900);
+  assert.equal(parsed291.detectedPayments.tiktokGo, 50100);
+  assert.equal(parsed291.detectedPayments.totalOmset, 440100);
+
+  // 3. 26-0293: right-edge clipped payment decimals ("CASH 258.00", "QR BCA 258.00", "TIKTOK GO 76.5")
+  const pass293Clipped = [
+    'SUMMARY SALES',
+    'ITEM SALES 596.000',
+    'DISCOUNT BILL (3.500)',
+    'GROSS SALES 592.500',
+    'OMSET 592.500',
+    'METHOD OF PAYMENT',
+    'CASH 258.00',
+    'QR BCA 258.00',
+    'TIKTOK GO 76.5',
+    'Total 592.500',
+  ].join('\n');
+  const synth293Clipped = synthesizeBalancedSummaryFromPasses(pass293Clipped, [pass293Clipped]);
+  const parsed293Clipped = parseReceiptFromText(neatOfflineSalesOcrText(synth293Clipped));
+  assert.equal(parsed293Clipped.detectedPayments.posCash, 258000);
+  assert.equal(parsed293Clipped.detectedPayments.qrBca, 258000);
+  assert.equal(parsed293Clipped.detectedPayments.tiktokGo, 76500);
+  assert.equal(parsed293Clipped.detectedPayments.tiktokGoDiscount, 3500);
+  assert.equal(parsed293Clipped.detectedPayments.totalOmset, 592500);
+
+  // 4. Tablet modal tail-zero smears (569.509 / 235.006)
+  const passTabletSmeared = [
+    'SUMMARY SALES',
+    'ITEM SALES 573.000',
+    'DISCOUNT BILL (3.500)',
+    'GROSS SALES 569.509',
+    'OMSET 569.509',
+    'CASH 235.006',
+    'QR BCA 258.000',
+    'TIKTOK GO 76.500',
+    'Total 569.500',
+  ].join('\n');
+  const synthTablet = synthesizeBalancedSummaryFromPasses(passTabletSmeared, [passTabletSmeared]);
+  const parsedTablet = parseReceiptFromText(neatOfflineSalesOcrText(synthTablet));
+  assert.equal(parsedTablet.detectedPayments.totalOmset, 569500);
+  assert.equal(parsedTablet.detectedPayments.posCash, 235000);
+  assert.equal(parsedTablet.detectedPayments.tiktokGo, 76500);
+
+  // 5. computePaymentMetrics preserves customTotalOmset & does not compute fake discount from low grossSales
+  const metrics = computePaymentMetrics(
+    {
+      ...EMPTY_PAYMENT_SUMMARY,
+      grossSales: 288900,
+      tiktokGoDiscount: 1500,
+      customTotalOmset: 286500,
+      manualTotalOmset: true,
+      qrBca: 127000,
+      tiktokGo: 9500,
+    },
+    288000,
+  );
+  assert.equal(metrics.netOmset, 286500);
+  assert.equal(metrics.discountBill, 1500);
+  assert.equal(metrics.tiktokGoNet, 9500);
+  assert.equal(metrics.expectedCash, 150000);
+
+  const metricsOutlier = computePaymentMetrics(
+    {
+      ...EMPTY_PAYMENT_SUMMARY,
+      grossSales: 1000,
+      tiktokGoDiscount: 0,
+      customTotalOmset: 286500,
+      manualTotalOmset: true,
+      qrBca: 127000,
+      tiktokGo: 9500,
+    },
+    286500,
+  );
+  assert.equal(metricsOutlier.netOmset, 286500);
+  assert.equal(metricsOutlier.discountBill, 0);
+});
+
 
 
 
