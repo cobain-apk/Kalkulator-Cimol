@@ -1294,7 +1294,7 @@ function detectMenuBlockCategory(
     if (/(?:BOJOT|BOJO|B[O0]J|CIMOBOJ|CIMOLBO|CMLBO)/.test(compact)) {
       return {kind: 'bojot', header: 'Category:Cimol Bojot'};
     }
-    if (/(?:MOZZA|MOZZ|M[O0]Z|ZARELLA)/.test(compact)) {
+    if (/(?:MOZZA|MOZZ|MOZ|M0Z|ZARELLA|ARELLA|RELLA|KEJU|CIMO)/.test(compact)) {
       return {kind: 'mozza', header: 'Category:Cimol Mozza'};
     }
     if (/(?:MINERAL|AQUA)/.test(compact)) {
