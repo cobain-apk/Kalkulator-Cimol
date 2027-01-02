@@ -51,9 +51,10 @@ const mime_ = (m, s) =>
     : /^data:application\/pdf/i.test(s)
       ? 'application/pdf'
       : ((/^data:(image\/[a-zA-Z0-9+.-]+);base64,/i.exec(s) || [])[1] || 'image/jpeg')).toLowerCase();
-const uniq_ = (a = []) => [...new Set((Array.isArray(a) ? a : []).map(x =>
-  typeof x === 'string' ? x.trim() : (x ? [x.rawName || x.name || x.label, x.reason || x.warning || x.note].filter(Boolean).join(' — ').trim() : '')
-).filter(Boolean))];
+const uniq_ = (a = [], stripBlur = false) => [...new Set((Array.isArray(a) ? a : []).map(x => {
+  const raw = typeof x === 'string' ? x.trim() : (x ? [x.rawName || x.name || x.label, x.reason || x.warning || x.note].filter(Boolean).join(' — ').trim() : '');
+  return stripBlur ? raw.replace(/^BLUR_WARNING\s*:\s*/i, '').trim() : raw;
+}).filter(Boolean))];
 const buildCfg_ = (model, disableThinking, isFast) => {
   const cfg = { temperature: 0, maxOutputTokens: 8192, responseMimeType: 'application/json', responseSchema: SCHEMA };
   if (disableThinking) return cfg;
@@ -66,6 +67,7 @@ const buildCfg_ = (model, disableThinking, isFast) => {
 // <SYNC_NORMALIZER_RULES_START> — disinkronkan dengan src/utils/Normalizer/appsScriptTypoRules.ts
 function fixTypos_(text) {
   let out = String(text || '')
+    .replace(/\\r\\n|\\n/g, '\n')
     .replace(/\r\n/g, '\n')
     .replace(/\bDouble\s+N\s*\n+\s*geju\b/gi, 'Double Ngeju')
     .replace(/\bNgeju\s+Ay\s*\n+\s*am\b/gi, 'Ngeju Ayam')
@@ -90,6 +92,9 @@ function fixTypos_(text) {
     .replace(/\bkuah\s+kej(?=\s|$)/gi, 'KUAH KEJU')
     .replace(/\bcategory\s*:\s*(?:cim[o0]l|cih[o0]l|cimo\]|cin[o0\]]?)\s+fr[o0]z[e3]n\b/gi, 'Category: Cimol Frozen')
     .replace(/\bcim[o0]l\s+fr[o0]z[e3]n\b/gi, 'Cimol Frozen')
+    .replace(/\bair\s+mineral(?:\s*600\s*ml)?\b/gi, 'Air Mineral 600 ML')
+    .replace(/\bpaper\s*bag\b/gi, 'Paper Bag')
+    .replace(/\bpaper\s*bowl(?:\s*\(\s*kuah\s*\))?\b/gi, 'Paper Bowl (Kuah)')
     .replace(/pratinjau\s+sett[i1l]e[mn]ent(?:[BF]E)?/gi, 'Pratinjau Settlement')
     .replace(/konf[i1l]rmas[i1l]\s+(?:sett\w*|sewt\w*)/gi, 'Konfirmasi Settlement')
     .replace(/\bsettlesent\b/gi, 'Settlement')
@@ -109,6 +114,10 @@ function fixTypos_(text) {
     .replace(/\btota[l1\]\)!]\s+settlement\s+c(?:ash|oon|ozi)\b/gi, 'Total Settlement Cash')
     .replace(/\breport\s*no\s*[:;]/gi, 'ReportNo :')
     .replace(/\b(?:take\s*away|takeaway)\b/gi, 'TAKE AWAY')
+    .replace(/\bcash\b(?=\s+\d)/gi, 'CASH')
+    .replace(/\b(?:eo)?v[o0][i1l]d\s+(b[i1l]{2,3}|[i1]?te[mnrs])\b/gi, (_, kind) =>
+      /b/i.test(kind) ? 'Void Bill' : 'Void Item'
+    )
     .replace(/\b(?:bunby|bumby|bunbu|bumbv|bumb0|burnbu|burbu|buby|bunbo|gumbu|bumpu)\b/gi, 'Bumbu')
     .replace(/\btop+ing\b/gi, 'Topping')
     .replace(/\bt[i1l]?d[a4]?k\s+p[a4]?k[a4]?[i1l!]?(?=\s|$|\d)/gi, 'Tidak Pakai')
@@ -130,7 +139,10 @@ function fixTypos_(text) {
     .map(l => {
       const s = l.replace(/\s{2,}/g, ' ').trim();
       if (!s || NOISE_RX.test(s)) return '';
-      return /Report\s*No|\d{1,2}:\d{2}/i.test(s) ? s : s.replace(/\b(\d{1,3})\s+(\d{3})(?=\s|$|\|)/g, '$1.$2');
+      if (/Report\s*No|\d{1,2}:\d{2}/i.test(s)) return s;
+      return s
+        .replace(/\b(\d{1,3})\s+(\d{3})(?=\s+(\d{3})(?:\s|$|\|))/g, '$1.$2')
+        .replace(/\b(\d{1,3})\s+(\d{3})(?=\s|$|\|)/g, '$1.$2');
     })
     .filter(Boolean)
     .join('\n');
@@ -238,11 +250,11 @@ function doPost(e) {
             const missingMod = !skipModCheck && /shift report settlement/i.test(rawText) && !/modifier/i.test(rawText);
             const trunc = fin === 'MAX_TOKENS' || hit.salvaged || missingMod;
             const bw = uniq_([
-              ...uniq_(hit.parsed.blurWarnings),
+              ...uniq_(hit.parsed.blurWarnings, true),
               ...lines.filter(l => /^BLUR_WARNING\s*:/i.test(l)).map(l => l.replace(/^BLUR_WARNING\s*:\s*/i, '').trim()),
               ...(fin === 'MAX_TOKENS' || hit.salvaged ? ['Hasil OCR terpotong (MAX_TOKENS).'] : []),
               ...(missingMod ? ['Blok MODIFIER tidak terbaca/terpotong'] : []),
-            ]);
+            ], true);
             const ri = uniq_([...uniq_(hit.parsed.reviewItems), ...lines.filter(l => /\[CEK STRUK\]/i.test(l))]);
 
             if (!rawText || rawText.replace(/[^A-Za-z0-9]/g, '').length < 3) {

@@ -16,6 +16,7 @@ import {
   Trash2,
   Upload,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import {
   CIMOL_CATEGORIES,
@@ -46,7 +47,6 @@ import {
   enforceImportedSoPayloadMath,
   type ImportedSoImagePayload,
 } from '../constants/stockOpname';
-import {prepareSalesOcrImage} from '../utils/salesOcrCanvas';
 import {copyTextReliable} from '../utils/clipboard';
 import {ObjectUrlPool} from '../utils/Optimize';
 import {useModalBehavior} from '../hooks/useModalBehavior';
@@ -119,6 +119,7 @@ export function HistoryView({
   const [selectedSoImage, setSelectedSoImage] = useState<File | null>(null);
   const [soImagePreviewUrl, setSoImagePreviewUrl] = useState<string | null>(null);
   const [soImagePreviewName, setSoImagePreviewName] = useState('');
+  const [soImageZoomOpen, setSoImageZoomOpen] = useState(false);
   const previewUrlPoolRef = useRef<ObjectUrlPool | null>(null);
   if (previewUrlPoolRef.current === null) {
     previewUrlPoolRef.current = new ObjectUrlPool();
@@ -127,6 +128,7 @@ export function HistoryView({
 
   const clearSoImagePreview = useCallback(() => {
     setSelectedSoImage(null);
+    setSoImageZoomOpen(false);
     previewUrlPoolRef.current?.revoke('so-preview');
     setSoImagePreviewUrl(null);
     setSoImagePreviewName('');
@@ -233,19 +235,15 @@ export function HistoryView({
     importActionLockRef.current = true;
     setIsPreparingSoImage(true);
     try {
-      const prepared = await prepareSalesOcrImage(file, {
-        fileName: file.name || 'stock-opname.jpg',
-        mimeType: file.type || 'image/jpeg',
-      });
+      const previewUrl = previewUrlPoolRef.current?.replace('so-preview', file) ?? '';
       setSelectedSoImage(file);
-      const previewUrl = previewUrlPoolRef.current?.replace('so-preview', prepared.blob) ?? '';
       setSoImagePreviewUrl(previewUrl || null);
       setSoImagePreviewName(file.name || 'Gambar Stock Opname');
     } catch (err) {
       setImportError(
         err instanceof Error
           ? err.message
-          : 'Gagal memproses ulang gambar Stock Opname pada kanvas.',
+          : 'Gagal menyiapkan preview gambar Stock Opname.',
       );
     } finally {
       setIsPreparingSoImage(false);
@@ -292,8 +290,7 @@ export function HistoryView({
       try {
         const {scanStockOpnameImageOffline} = await import('../utils/stockOpnameOfflineOcr');
         const offlinePayload = await scanStockOpnameImageOffline(selectedSoImage);
-        const validatedPayload = enforceImportedSoPayloadMath(offlinePayload);
-        finalizeSoImportPayload(validatedPayload);
+        finalizeSoImportPayload(offlinePayload);
       } catch (err) {
         const reason =
           err instanceof Error
@@ -1125,19 +1122,32 @@ export function HistoryView({
                 </button>
 
                 {soImagePreviewUrl && (
-                  <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2">
-                    <img
-                      src={soImagePreviewUrl}
-                      alt="Preview Gambar Stock Opname"
-                      className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
-                        {soImagePreviewName}
-                      </p>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 flex items-center gap-1.5">
-                        <span>Gambar SO siap diproses saat Pulihkan Data ditekan.</span>
-                      </p>
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setSoImageZoomOpen(true)}
+                      title="Ketuk untuk memperbesar gambar Stock Opname"
+                      className="relative group block w-full bg-slate-100 dark:bg-slate-800 cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-red-500"
+                    >
+                      <img
+                        src={soImagePreviewUrl}
+                        alt="Preview Gambar Stock Opname"
+                        className="w-full max-h-60 object-contain"
+                      />
+                      <span className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-slate-900/75 text-white text-[10px] font-semibold inline-flex items-center gap-1 opacity-95 group-hover:opacity-100">
+                        <ZoomIn className="w-3 h-3" />
+                        <span>Perbesar</span>
+                      </span>
+                    </button>
+                    <div className="px-2.5 py-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                          {soImagePreviewName}
+                        </p>
+                        <p className="text-[10.5px] text-slate-600 dark:text-slate-400">
+                          Resolusi asli siap dibaca saat Pulihkan Data ditekan.
+                        </p>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1217,6 +1227,42 @@ export function HistoryView({
                   <span>Pulihkan Data</span>
                 )}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {soImageZoomOpen && soImagePreviewUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Perbesar Gambar Stock Opname"
+          onClick={() => setSoImageZoomOpen(false)}
+          className="fixed inset-0 z-[130] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-5xl w-full max-h-[92dvh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                {soImagePreviewName || 'Preview Gambar Stock Opname'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setSoImageZoomOpen(false)}
+                aria-label="Tutup perbesar gambar"
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-100 dark:bg-slate-950 p-2 sm:p-4 flex items-start justify-center">
+              <img
+                src={soImagePreviewUrl}
+                alt="Preview Penuh Gambar Stock Opname"
+                className="max-w-none sm:max-w-full w-auto h-auto rounded-lg shadow-sm"
+              />
             </div>
           </div>
         </div>

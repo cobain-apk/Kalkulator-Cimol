@@ -91,6 +91,7 @@ import {
   extractTextFromGeminiProxyResponse,
   formatOcrServerError,
   getMissingGeminiProxyErrorMessage,
+  isAppsScriptExecUrl,
   isCloudEndpointUnavailableError,
   isOnlineGeminiEndpointAvailable,
   resolveApiUrl,
@@ -423,6 +424,7 @@ export function SalesPhotoOcrPanel({
     isTablet: boolean;
     detail?: ReceiptPreviewDetail;
   } | null>(null);
+  const [zoomFitMode, setZoomFitMode] = useState<'fit' | 'actual'>('fit');
   const [isApplyingCrop, setIsApplyingCrop] = useState(false);
   const cropPreviewContainerRef = useRef<HTMLDivElement | null>(null);
   const cropDragStartRef = useRef<{startX: number; startY: number} | null>(null);
@@ -789,6 +791,9 @@ export function SalesPhotoOcrPanel({
     }
 
     const targetUrl = resolveApiUrl('/api/ocr-sales');
+    const fallbackModelLabel = isAppsScriptExecUrl(targetUrl)
+      ? 'Code.gs (auto-fallback)'
+      : 'Server Gemini (auto-fallback)';
     const clientAttempts: Array<Record<string, unknown>> = [];
 
     const buildCompactEntries = async (
@@ -905,7 +910,7 @@ export function SalesPhotoOcrPanel({
         const attemptEntry = {
           attempt: attemptNumber,
           label: attemptLabel,
-          model: 'Code.gs (auto-fallback)',
+          model: fallbackModelLabel,
           status: statusCode,
           durationMs,
           payloadKb,
@@ -932,7 +937,7 @@ export function SalesPhotoOcrPanel({
           diagnostics: {
             ok: false,
             httpStatus: statusCode,
-            model: 'Code.gs (auto-fallback)',
+            model: fallbackModelLabel,
             attempts: [...clientAttempts],
             lastAttemptDurationMs: durationMs,
             payloadKb,
@@ -972,7 +977,7 @@ export function SalesPhotoOcrPanel({
       const fallbackAttemptEntry = {
         attempt: attemptNumber,
         label: attemptLabel,
-        model: parsed.model || 'Code.gs (auto-fallback)',
+        model: parsed.model || fallbackModelLabel,
         status:
           typeof parsed.status === 'number' && parsed.status >= 400
             ? parsed.status
@@ -989,7 +994,7 @@ export function SalesPhotoOcrPanel({
         rawText,
         !response.ok || parsed.ok === false ? String(serverError) : undefined,
         {
-          model: parsed.model || 'Code.gs (auto-fallback)',
+          model: parsed.model || fallbackModelLabel,
           attempts: combinedAttempts,
           lastAttemptDurationMs: durationMs,
           payloadKb,
@@ -1540,6 +1545,7 @@ export function SalesPhotoOcrPanel({
                     false,
                     {
                       preserveTallStrips: true,
+                      ...(photosRef.current.length > 1 ? {isPartialBatch: true} : {}),
                       compactEntries: autoStrips.compactStrips.map((s) => ({
                         dataUrl: s.dataUrl,
                         mimeType: s.mimeType,
@@ -2533,11 +2539,32 @@ export function SalesPhotoOcrPanel({
                       </span>
                     </div>
                   ) : (
-                    <img
-                      src={photo.dataUrl}
-                      alt={`Foto ${index + 1}`}
-                      className="w-full h-full object-cover"
-                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setZoomFitMode('fit');
+                        setZoomedPreview({
+                          url: photo.dataUrl,
+                          title: photo.fileName || photo.label || `Foto ${index + 1}`,
+                          subtitle:
+                            ocrMode === 'online'
+                              ? 'Foto yang dikirim ke OCR Online'
+                              : 'Pratinjau foto struk',
+                          isTablet: Boolean(photo.isTabletModal),
+                        });
+                      }}
+                      title={`Perbesar Foto ${index + 1}`}
+                      className="group relative block w-full h-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-red-500"
+                    >
+                      <img
+                        src={photo.dataUrl}
+                        alt={`Foto ${index + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-slate-900/65 text-white text-[9px] font-semibold inline-flex items-center gap-0.5 opacity-85 group-hover:opacity-100">
+                        <ZoomIn className="w-2.5 h-2.5" />
+                      </span>
+                    </button>
                   )}
                   {photo.status === 'analyzing' && (
                     <div className="absolute inset-0 bg-slate-950/50 flex items-center justify-center">
@@ -3075,13 +3102,15 @@ export function SalesPhotoOcrPanel({
                   const previews = p.stripPreviews ?? [];
                   const gridClass = isTabletPhoto
                     ? previews.length > 1
-                      ? 'grid grid-cols-1 sm:grid-cols-2 gap-2'
-                      : 'grid grid-cols-1 gap-2'
+                      ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5'
+                      : 'grid grid-cols-1 gap-2.5'
                     : isSingleReceipt
-                      ? 'grid grid-cols-1 sm:grid-cols-2 gap-2'
+                      ? previews.length > 1
+                        ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5'
+                        : 'grid grid-cols-1 gap-2.5'
                       : previews.length === 2
-                        ? 'grid grid-cols-2 gap-2'
-                        : 'grid grid-cols-3 gap-2';
+                        ? 'grid grid-cols-2 gap-2.5'
+                        : 'grid grid-cols-2 sm:grid-cols-3 gap-2.5';
                   const cardBorderClass = isTabletPhoto
                     ? 'border-sky-300/90 dark:border-sky-700/80'
                     : 'border-amber-300/80 dark:border-amber-700/70';
@@ -3089,10 +3118,10 @@ export function SalesPhotoOcrPanel({
                     ? 'bg-sky-100/80 dark:bg-sky-900/50 text-sky-900 dark:text-sky-200'
                     : 'bg-amber-100/70 dark:bg-amber-900/40 text-amber-900 dark:text-amber-200';
                   const imgHeightClass = isTabletPhoto
-                    ? 'h-40 sm:h-48'
+                    ? 'h-60 sm:h-80'
                     : isSingleReceipt
-                      ? 'h-36 sm:h-44'
-                      : 'h-32 sm:h-36';
+                      ? 'h-72 sm:h-96'
+                      : 'h-56 sm:h-64';
                   const sectionHint =
                     isTabletPhoto && p.detectedSectionLabels && p.detectedSectionLabels.length > 0
                       ? p.detectedSectionLabels.join(' · ')
@@ -3172,7 +3201,8 @@ export function SalesPhotoOcrPanel({
                               </div>
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  setZoomFitMode('fit');
                                   setZoomedPreview({
                                     url: previewUrl,
                                     title: slotLabel,
@@ -3183,8 +3213,8 @@ export function SalesPhotoOcrPanel({
                                         : 'Hasil isolasi kertas struk untuk OCR offline'),
                                     isTablet: isTabletPhoto,
                                     detail: p.previewDetail,
-                                  })
-                                }
+                                  });
+                                }}
                                 title="Ketuk untuk memperbesar hasil kanvas"
                                 className="relative group block w-full bg-slate-100 dark:bg-slate-800 cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500"
                               >
@@ -4734,8 +4764,8 @@ export function SalesPhotoOcrPanel({
             if (e.target === e.currentTarget) setZoomedPreview(null);
           }}
         >
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden">
-            <div className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-4xl max-h-[92dvh] flex flex-col overflow-hidden">
+            <div className={`px-4 py-3 border-b flex items-center justify-between gap-2 shrink-0 ${
               zoomedPreview.isTablet
                 ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-200 dark:border-sky-800'
                 : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800'
@@ -4757,20 +4787,37 @@ export function SalesPhotoOcrPanel({
                   {zoomedPreview.subtitle}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setZoomedPreview(null)}
-                aria-label="Tutup perbesaran preview"
-                className="w-8 h-8 rounded-lg bg-white/80 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setZoomFitMode((prev) => (prev === 'fit' ? 'actual' : 'fit'))
+                  }
+                  className="h-8 px-2.5 rounded-lg bg-white/90 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                >
+                  {zoomFitMode === 'fit' ? 'Ukuran Asli' : 'Pas Lebar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomedPreview(null)}
+                  aria-label="Tutup perbesaran preview"
+                  className="w-8 h-8 rounded-lg bg-white/80 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <div className="p-3 overflow-y-auto bg-slate-100 dark:bg-slate-950 flex-1 flex items-center justify-center">
+            <div className="p-2.5 sm:p-4 overflow-auto bg-slate-100 dark:bg-slate-950 flex-1 flex items-start justify-center">
               <img
                 src={zoomedPreview.url}
                 alt={zoomedPreview.title}
-                className="max-h-[60dvh] w-auto max-w-full object-contain rounded border border-slate-300 dark:border-slate-700 bg-white"
+                className={
+                  zoomFitMode === 'actual'
+                    ? 'max-w-none w-auto h-auto rounded border border-slate-300 dark:border-slate-700 bg-white'
+                    : zoomedPreview.isTablet
+                      ? 'w-full h-auto max-w-full rounded border border-slate-300 dark:border-slate-700 bg-white'
+                      : 'w-full max-w-xl h-auto rounded border border-slate-300 dark:border-slate-700 bg-white'
+                }
               />
             </div>
             {zoomedPreview.detail && (

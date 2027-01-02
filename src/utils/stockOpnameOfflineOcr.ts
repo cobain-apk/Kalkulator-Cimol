@@ -9,6 +9,9 @@ import {
   type TesseractImageInput,
 } from './tesseractWorker';
 import {
+  applyLinearContrastBrightness,
+  computeAdaptiveToneParams,
+  computeLuminanceStats,
   estimateCanvasBrightness,
   invertCanvasPixels,
   normalizeDarkCanvasIfNeeded,
@@ -109,6 +112,28 @@ export function getCanvasBrightness(canvas: HTMLCanvasElement): number {
 
 export function invertCanvasColors(canvas: HTMLCanvasElement): void {
   invertCanvasPixels(canvas);
+}
+
+/**
+ * Penajaman kontras ringan berwarna penuh setelah normalisasi Dark Mode
+ * agar teks tipis & angka kecil di dalam kotak input tabel SO terbaca jelas oleh OCR
+ * tanpa menghilangkan warna hijau/merah kolom selisih.
+ */
+function enhanceSoCanvasForOcr(canvas: HTMLCanvasElement): void {
+  try {
+    if (canvas.width <= 0 || canvas.height <= 0) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const stats = computeLuminanceStats(imgData.data, canvas.width, canvas.height, 12_000);
+    const adaptive = computeAdaptiveToneParams(stats);
+    const contrast = adaptive.shouldApply ? Math.max(1.18, adaptive.contrast) : 1.16;
+    const brightness = adaptive.shouldApply ? adaptive.brightness : 1.02;
+    applyLinearContrastBrightness(imgData.data, contrast, brightness);
+    ctx.putImageData(imgData, 0, 0);
+  } catch {
+    // Tetap lanjut dengan kanvas asli jika getImageData dibatasi
+  }
 }
 
 function canvasToPpmOrCanvas(canvas: HTMLCanvasElement): TesseractImageInput | HTMLCanvasElement {
@@ -1032,7 +1057,7 @@ const SO_ITEM_RULES: SoItemRule[] = [
     isCore: true,
     match: (s) => {
       if (/b[o0]wl/i.test(s)) return null;
-      const m = /(?:p[a4]p[e3]r\s*)?\bb[a4o0][gq]\b|paperbag/i.exec(s);
+      const m = /(?:p[a4]p[e3]r\s*)?\b[b8][a4o0][gq9]\b|paperbag/i.exec(s);
       return m ? {index: m.index, length: m[0].length} : null;
     },
   },
@@ -1041,7 +1066,7 @@ const SO_ITEM_RULES: SoItemRule[] = [
     name: 'Air Mineral 600 mL',
     isCore: true,
     match: (s) => {
-      const m = /(?:air\s*)?m[il1]n[e3]r[a4]l(?:\s*600\s*m[lL])?|\baqua\b|\b600\s*m[lL]\b/i.exec(s);
+      const m = /(?:a[i1l]r\s*)?m[il1]n[e3]r[a4]l(?:\s*600\s*m[lL1])?|\baqua\b|\b600\s*m[lL1]\b/i.exec(s);
       return m ? {index: m.index, length: m[0].length} : null;
     },
   },
@@ -1050,7 +1075,7 @@ const SO_ITEM_RULES: SoItemRule[] = [
     name: 'Cimol Frozen',
     isCore: true,
     match: (s) => {
-      const m = /(?:cimol\s*)?fr[o0]z(?:en)?|frosen/i.exec(s);
+      const m = /(?:c[i1l]m[o0]l\s*)?fr[o0][zs](?:[e3]n)?|frosen/i.exec(s);
       return m ? {index: m.index, length: m[0].length} : null;
     },
   },
@@ -1059,7 +1084,7 @@ const SO_ITEM_RULES: SoItemRule[] = [
     name: 'Cimol Beef',
     isCore: true,
     match: (s) => {
-      const m = /(?:cimol\s*)?(?:beef|beaf|boef|sapi|\bbef\b)/i.exec(s);
+      const m = /(?:c[i1l]m[o0]l\s*)?(?:beef|beaf|boef|b[e3][e3]f|sapi|\b[b8]ef\b)/i.exec(s);
       return m ? {index: m.index, length: m[0].length} : null;
     },
   },
@@ -1068,7 +1093,7 @@ const SO_ITEM_RULES: SoItemRule[] = [
     name: 'Cimol Ayam',
     isCore: true,
     match: (s) => {
-      const m = /(?:cimol\s*)?(?:ayam|ayarn|\baym\b)/i.exec(s);
+      const m = /(?:c[i1l]m[o0]l\s*)?(?:ayam|ayarn|avam|ay[a4]m|\baym\b)/i.exec(s);
       return m ? {index: m.index, length: m[0].length} : null;
     },
   },
@@ -1078,7 +1103,7 @@ const SO_ITEM_RULES: SoItemRule[] = [
     isCore: true,
     match: (s) => {
       if (/pedas|kaldu|bumbu|sendok|chili|pilus/i.test(s)) return null;
-      const m = /(?:cimol\s*)?(?:m[o0e]zz?[a4]|mozarella|ke[ji]u)/i.exec(s);
+      const m = /(?:c[i1l]m[o0]l\s*)?(?:m[o0e][z27]{1,2}[a4]|mozarella|ke[ji][uv])/i.exec(s);
       return m ? {index: m.index, length: m[0].length} : null;
     },
   },
@@ -1087,7 +1112,7 @@ const SO_ITEM_RULES: SoItemRule[] = [
     name: 'Cimol Bojot',
     isCore: true,
     match: (s) => {
-      const m = /(?:cimol\s*)?b[o0e][ji1l][o0a][tf]/i.exec(s);
+      const m = /(?:c[i1l]m[o0]l\s*)?[b8][o0e][ji1l][o0ac][tfr]/i.exec(s);
       return m ? {index: m.index, length: m[0].length} : null;
     },
   },
@@ -1202,9 +1227,10 @@ function clusterWordsIntoVisualRows(words: IndexedWord[], imageWidth: number): V
   });
 
   // Merge wrapped name-only sub-lines (e.g. "Cimol Keju" above "(Mozza)" or vice-versa)
+  // Di layout StockOpnameSheet (980px), kolom Nama Barang berakhir ~21.8% dan Sisa Kemarin dimulai ~21.8% (tengah ~28.5%).
   const merged: VisualRow[] = [];
   const consumed = new Set<number>();
-  const leftZoneMaxX = imageWidth * 0.30;
+  const leftZoneMaxX = imageWidth * 0.22;
 
   for (let i = 0; i < rows.length; i++) {
     if (consumed.has(i)) continue;
@@ -1302,7 +1328,7 @@ function clusterNumbersX(xVals: number[], tol: number): number[] {
     .map((g) => median(g));
 }
 
-function calibrateSoTableColumns(
+export function calibrateSoTableColumns(
   words: IndexedWord[],
   rows: VisualRow[],
   tableWidth: number,
@@ -1356,31 +1382,53 @@ function calibrateSoTableColumns(
   let colWidth =
     spacingCandidates.length > 0
       ? median(spacingCandidates)
-      : tableWidth * 0.117;
+      : tableWidth * 0.114;
   if (colWidth < tableWidth * 0.065 || colWidth > tableWidth * 0.18) {
-    colWidth = tableWidth * 0.117;
+    colWidth = tableWidth * 0.114;
   }
 
+  // Rasio jarak antar kolom mengikuti StockOpnameSheet (131/131/131/92/131/58/68px)
+  // agar kolom kiri (Sisa Kemarin & DC) tidak bergeser ke kanan saat header sebagian gagal terbaca.
+  const inputStep =
+    xPenjualan && xKemarin && xPenjualan > xKemarin
+      ? (xPenjualan - xKemarin) / 2
+      : xPenjualan && xDcHeader && xPenjualan > xDcHeader
+        ? xPenjualan - xDcHeader
+        : xDcHeader && xKemarin && xDcHeader > xKemarin
+          ? xDcHeader - xKemarin
+          : colWidth * 1.17;
+  const selisihStep =
+    xSelisihHeader && xFisikHeader && xSelisihHeader > xFisikHeader
+      ? xSelisihHeader - xFisikHeader
+      : colWidth * 0.85;
+
   // Gather actual numeric X clusters from table body to snap column centers accurately
-  const rightLimit = (xAksiHeader ?? tableWidth * 0.94) - colWidth * 0.40;
+  const numMinX = xKemarin
+    ? Math.max(tableWidth * 0.19, xKemarin - inputStep * 0.56)
+    : tableWidth * 0.22;
+  const rightLimit = (xAksiHeader ?? tableWidth * 0.94) - colWidth * 0.34;
   const numXs: number[] = [];
   for (const row of rows) {
     if (row.yCenter < headerCutoffY) continue;
     for (const w of row.words) {
-      if (w.xCenter > tableWidth * 0.25 && w.xCenter < rightLimit) {
+      if (w.xCenter > numMinX && w.xCenter < rightLimit) {
+        const digitsOnly = w.text.replace(/[^0-9]/g, '');
+        if (/^600/.test(digitsOnly) && xKemarin && w.xCenter < xKemarin - inputStep * 0.42) {
+          continue;
+        }
         if (cleanNumericToken(w.text) !== null) {
           numXs.push(w.xCenter);
         }
       }
     }
   }
-  const bodyClusters = clusterNumbersX(numXs, colWidth * 0.40);
+  const bodyClusters = clusterNumbersX(numXs, colWidth * 0.38);
 
   let xFisikCenter: number | null = xFisikHeader;
   if (!xFisikCenter && xSelisihHeader && xSeharusnya && xSelisihHeader > xSeharusnya) {
     xFisikCenter = (xSeharusnya + xSelisihHeader) / 2;
   } else if (!xFisikCenter && xSelisihHeader) {
-    xFisikCenter = xSelisihHeader - colWidth;
+    xFisikCenter = xSelisihHeader - selisihStep;
   } else if (!xFisikCenter && xSeharusnya) {
     xFisikCenter = xSeharusnya + colWidth;
   }
@@ -1388,11 +1436,14 @@ function calibrateSoTableColumns(
   if (!xFisikCenter) {
     if (bodyClusters.length >= 6) {
       xFisikCenter = bodyClusters[bodyClusters.length - 2];
-      colWidth = bodyClusters[bodyClusters.length - 1] - bodyClusters[bodyClusters.length - 2];
+      colWidth = Math.max(
+        tableWidth * 0.08,
+        Math.min(tableWidth * 0.16, bodyClusters[bodyClusters.length - 1] - bodyClusters[bodyClusters.length - 2]),
+      );
     } else if (xAksiHeader) {
-      xFisikCenter = xAksiHeader - colWidth * 1.92;
+      xFisikCenter = xAksiHeader - colWidth * 1.42;
     } else {
-      xFisikCenter = tableWidth * 0.741;
+      xFisikCenter = tableWidth * 0.78;
     }
   }
 
@@ -1407,12 +1458,17 @@ function calibrateSoTableColumns(
 
   let col4 = snapCenterToBody(xFisikCenter); // STOCK FISIK
   let col3 = snapCenterToBody(xSeharusnya ?? col4 - colWidth); // STOCK SEHARUSNYA
-  let col5 = snapCenterToBody(xSelisihHeader ?? col4 + colWidth); // SELISIH QTY
+  let col5 = snapCenterToBody(xSelisihHeader ?? col4 + selisihStep); // SELISIH QTY
   let col2 = snapCenterToBody(xPenjualan ?? col3 - colWidth);
-  let col1 = snapCenterToBody(xDcHeader ?? col2 - colWidth);
-  let col0 = snapCenterToBody(xKemarin ?? col1 - colWidth);
+  let col1 = snapCenterToBody(xDcHeader ?? col2 - inputStep);
+  let col0 = snapCenterToBody(xKemarin ?? col1 - inputStep);
 
-  if (bodyClusters.length === 6) {
+  const clustersMatchHeader =
+    bodyClusters.length === 6 &&
+    (!xKemarin || Math.abs(bodyClusters[0] - xKemarin) <= inputStep * 0.55) &&
+    (!xSelisihHeader || Math.abs(bodyClusters[5] - xSelisihHeader) <= colWidth * 0.55);
+
+  if (clustersMatchHeader) {
     col0 = bodyClusters[0];
     col1 = bodyClusters[1];
     col2 = bodyClusters[2];
@@ -1421,7 +1477,8 @@ function calibrateSoTableColumns(
     col5 = bodyClusters[5];
   }
 
-  const nameMaxX = Math.max(tableWidth * 0.18, col0 - colWidth * 0.52);
+  const leftColSpan = Math.max(colWidth, Math.min(inputStep, col1 - col0 || inputStep));
+  const nameMaxX = Math.max(tableWidth * 0.16, Math.min(tableWidth * 0.28, col0 - leftColSpan * 0.50));
 
   // Wide non-clipping Column 7 (STOCK FISIK) bounds: capture full white input box & borders without clipping leading/trailing digits
   const mid34 = (col3 + col4) / 2;
@@ -1439,7 +1496,7 @@ function calibrateSoTableColumns(
   const selisihLeft = Math.max(0, mid45 - colWidth * 0.04);
   const selisihRight = Math.min(
     tableWidth,
-    xAksiHeader ? Math.min(xAksiHeader - colWidth * 0.34, col5 + colWidth * 0.55) : col5 + colWidth * 0.55,
+    xAksiHeader ? Math.min(xAksiHeader - colWidth * 0.30, col5 + colWidth * 0.52) : col5 + colWidth * 0.52,
   );
 
   return {
@@ -1456,7 +1513,7 @@ function calibrateSoTableColumns(
   };
 }
 
-function mapRowWordsToColumns(
+export function mapRowWordsToColumns(
   row: VisualRow,
   cal: CalibratedColumns,
   matchedNameEndX: number,
@@ -1464,15 +1521,18 @@ function mapRowWordsToColumns(
   const orderedWords = [...row.words].sort((a, b) => a.x0 - b.x0);
   const rawEntries: Array<{val: number; rawText: string; x: number; x0: number; x1: number}> =
     [];
+  const minDataX = Math.max(matchedNameEndX, cal.nameMaxX * 0.85);
+  const leftInputSpan = Math.max(cal.colWidth, cal.colCenters[1] - cal.colCenters[0]);
   for (let i = 0; i < orderedWords.length; i++) {
     const w = orderedWords[i];
-    if (w.xCenter <= Math.max(matchedNameEndX, cal.nameMaxX * 0.78)) continue;
+    if (w.xCenter <= minDataX) continue;
     if (cal.hapusX !== null && w.xCenter >= cal.hapusX - cal.colWidth * 0.36) continue;
 
-    // Skip "600" belonging to "Air Mineral 600 mL"
+    // Skip "600" / "600mL" (termasuk hasil whitelist angka "6001") milik "Air Mineral 600 mL"
+    const wDigits = w.text.replace(/[^0-9]/g, '');
     if (
-      w.text.replace(/[^0-9]/g, '') === '600' &&
-      w.xCenter < cal.colCenters[0] - cal.colWidth * 0.42
+      (wDigits === '600' || wDigits === '6001' || /^600\d?$/.test(wDigits)) &&
+      w.xCenter < cal.colCenters[0] - leftInputSpan * 0.38
     ) {
       continue;
     }
@@ -1536,24 +1596,29 @@ function mapRowWordsToColumns(
     numericEntries.push({...entry});
   }
 
-  // Fast-path when all 6 table columns (or 7 with leading no_urut) are read left-to-right:
-  // [sisa_kemarin, stock_dc_ocr, penjualan, stock_seharusnya, stock_fisik, selisih_qty]
-  if (numericEntries.length === 6 || numericEntries.length === 7) {
-    return extractColsFromNumbers(numericEntries.map((e) => e.val));
-  }
-
+  // Always bucket by calibrated column X positions first so stray border digits, row numbers,
+  // or "600"/"6001" from Air Mineral 600 mL cannot shift columns sideways.
   const colBuckets: Array<Array<{val: number; rawText: string; x: number; x0: number; x1: number}>> =
     [[], [], [], [], [], []];
-  const maxDist = cal.colWidth * 0.48;
 
   for (const entry of numericEntries) {
     let bestCol = -1;
     let bestDist = Infinity;
     for (let c = 0; c < 6; c++) {
-      const dist = Math.abs(entry.x - cal.colCenters[c]);
-      if (dist < bestDist && dist <= maxDist) {
-        bestDist = dist;
-        bestCol = c;
+      const leftBound =
+        c === 0
+          ? cal.colCenters[0] - Math.max(cal.colWidth * 0.56, (cal.colCenters[1] - cal.colCenters[0]) * 0.52)
+          : (cal.colCenters[c - 1] + cal.colCenters[c]) / 2;
+      const rightBound =
+        c === 5
+          ? cal.colCenters[5] + Math.max(cal.colWidth * 0.52, (cal.colCenters[5] - cal.colCenters[4]) * 0.58)
+          : (cal.colCenters[c] + cal.colCenters[c + 1]) / 2;
+      if (entry.x >= leftBound && entry.x <= rightBound) {
+        const dist = Math.abs(entry.x - cal.colCenters[c]);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestCol = c;
+        }
       }
     }
     if (bestCol >= 0) {
@@ -1570,13 +1635,8 @@ function mapRowWordsToColumns(
     ).val;
   });
 
-  if (
-    colVals[4] !== null ||
-    colVals[3] !== null ||
-    colVals[0] !== null ||
-    colVals[1] !== null ||
-    colVals[2] !== null
-  ) {
+  const populatedCount = colVals.filter((v) => v !== null).length;
+  if (populatedCount >= 3 || (populatedCount >= 1 && (colVals[4] !== null || colVals[3] !== null))) {
     const sisaKemarin = Math.max(0, colVals[0] ?? 0);
     const dcHariIni = Math.max(0, colVals[1] ?? 0);
     const penjualan = Math.max(0, colVals[2] ?? 0);
@@ -1762,8 +1822,8 @@ export async function scanStockOpnameImageOffline(
 
     const targetW =
       srcW < 1600
-        ? Math.min(1800, Math.round(srcW * 1.4))
-        : Math.min(2200, srcW);
+        ? Math.min(2000, Math.max(1600, Math.round(srcW * 1.8)))
+        : Math.min(2400, srcW);
     const rawScale = targetW / srcW;
     const clamped = clampCanvasDimensions(
       targetW,
@@ -1786,6 +1846,7 @@ export async function scanStockOpnameImageOffline(
       Math.round(desiredH * headerRatio),
     );
     normalizeDarkCanvasIfNeeded(headerCanvas, 110);
+    enhanceSoCanvasForOcr(headerCanvas);
   } catch (prepErr) {
     clearAndReleaseCanvas(headerCanvas);
     void workerPromise.then(
@@ -1857,6 +1918,7 @@ export async function scanStockOpnameImageOffline(
     // jalankan proses invert warna (255 - R, 255 - G, 255 - B) hanya satu kali pada tableCanvas
     // sebelum colCal (kalibrasi kolom X) dihitung!
     normalizeDarkCanvasIfNeeded(tableCanvas, 110);
+    enhanceSoCanvasForOcr(tableCanvas);
 
     const tableResult = await worker.recognize(
       canvasToPpmOrCanvas(tableCanvas),
@@ -2079,10 +2141,19 @@ export async function scanStockOpnameImageOffline(
       const estRowStep =
         rowSteps.length > 0 ? median(rowSteps) : Math.max(55, colCal.colWidth * 0.44);
 
-      const padX = 15;
+      const padX = 12;
+      const leftColSpanPass3 = Math.max(
+        colCal.colWidth,
+        colCal.colCenters[1] - colCal.colCenters[0],
+      );
       const numAreaLeft = Math.max(
         0,
-        Math.floor(Math.min(colCal.nameMaxX, colCal.colCenters[0] - colCal.colWidth * 0.50) - padX),
+        Math.floor(
+          Math.max(
+            colCal.nameMaxX + 2,
+            colCal.colCenters[0] - leftColSpanPass3 * 0.56,
+          ),
+        ),
       );
       const numAreaRight = Math.min(tableCanvas.width, Math.ceil(colCal.selisihRight + padX));
       const allY0 = Array.from(matchedPlacements.values()).map((p) => p.y0);
@@ -2196,13 +2267,16 @@ export async function scanStockOpnameImageOffline(
                 const upgradesTruncatedPair =
                   (hcCols.sisaKemarin === hcCols.penjualan &&
                     prevCols.sisaKemarin === prevCols.penjualan &&
-                    String(hcCols.sisaKemarin).length > String(prevCols.sisaKemarin).length) ||
+                    String(hcCols.sisaKemarin).length > String(prevCols.sisaKemarin).length &&
+                    isTruncatedSubstring(prevCols.sisaKemarin, hcCols.sisaKemarin)) ||
                   sameSeharusnyaRicherInputs ||
                   (hcCols.stockSeharusnya >= 10 &&
-                    hcCols.stockSeharusnya > prevCols.stockSeharusnya) ||
+                    isTruncatedSubstring(prevCols.stockSeharusnya, hcCols.stockSeharusnya) &&
+                    prevCols.stockSeharusnya > 0) ||
                   (!prevCols.hasExplicitDc &&
                     hcCols.dcHariIni > prevCols.dcHariIni &&
-                    hcCols.stockSeharusnya >= 10);
+                    hcCols.stockSeharusnya >= 10 &&
+                    isTruncatedSubstring(prevCols.stockSeharusnya, hcCols.stockSeharusnya));
                 if (!upgradesTruncatedPair) {
                   continue;
                 }
@@ -2592,10 +2666,40 @@ export async function scanStockOpnameImageOffline(
       }
     }
 
+    const fallbackRows = parseStockOpnameTableFromOcrText(tableText);
+    if (finalMap.size > 0 && finalMap.size < STANDARD_8_SO_NAMES.length + STANDARD_EXTRA_SO_NAMES.length - 1) {
+      for (const fr of fallbackRows) {
+        const name = fr.name ?? '';
+        if (!name || finalMap.has(name)) continue;
+        const sisa = fr.stockSisaKemarin ?? 0;
+        const dc = fr.stockDcHariIni ?? 0;
+        const jual = fr.penjualan ?? 0;
+        const seh = fr.stockSeharusnya ?? 0;
+        const fis = fr.stockFisik ?? 0;
+        const sel = fr.selisihQty ?? 0;
+        if (sisa > 0 || dc > 0 || jual > 0 || seh > 0 || fis > 0 || sel !== 0) {
+          finalMap.set(name, {
+            sisaKemarin: sisa,
+            dcHariIni: dc,
+            penjualan: jual,
+            stockSeharusnya: seh,
+            stockFisik: fis,
+            selisihQty: sel,
+            hasExplicitSisa: true,
+            hasExplicitDc: true,
+            hasExplicitPenjualan: true,
+            hasExplicitSeharusnya: true,
+            hasExplicitFisik: true,
+            hasExplicitSelisih: true,
+          });
+        }
+      }
+    }
+
     let rows =
       finalMap.size > 0
         ? buildOrderedImportedRows(finalMap)
-        : parseStockOpnameTableFromOcrText(tableText);
+        : fallbackRows;
 
     if (rows.length === 0) {
       rows = parseStockOpnameTableFromOcrText(`${headerText}\n${tableText}`);

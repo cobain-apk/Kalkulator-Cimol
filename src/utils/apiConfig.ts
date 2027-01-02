@@ -723,6 +723,7 @@ function inferProxyErrorStatus(errorMessage: string): number {
   if (/Endpoint tidak dikenal/i.test(msg)) return 404;
   if (/^NO_IMAGE$|gambar tidak ditemukan|no image/i.test(msg)) return 400;
   if (/GEMINI_API_KEY\s+belum\s+(?:diatur|dikonfigurasi)/i.test(msg)) return 503;
+  if (/batas\s+waktu|request\s*timeout|timed?\s*out/i.test(msg)) return 504;
   if (/tidak\s+terbaca|hasil\s+kosong/i.test(msg)) return 422;
   if (/RESOURCE_EXHAUSTED|quota|limit/i.test(msg)) return 429;
   if (/API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)) return 403;

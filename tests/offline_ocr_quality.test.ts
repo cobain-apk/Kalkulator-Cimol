@@ -856,6 +856,125 @@ test('Perkuahan SO (Bumbu Kaldu..Sendok): enforceImportedSoPayloadMath anti-koru
   }
 });
 
+test('OCR SO offline non-kuah: kalibrasi kolom asimetris, anti-geser border/6001, dan typo nama barang inti', async () => {
+  const {
+    calibrateSoTableColumns,
+    mapRowWordsToColumns,
+    parseStockOpnameTableFromOcrText,
+  } = await import('../src/utils/stockOpnameOfflineOcr');
+
+  const mkWord = (text: string, x0: number, x1: number, y0: number, y1: number) => ({
+    text,
+    x0,
+    x1,
+    y0,
+    y1,
+    xCenter: (x0 + x1) / 2,
+    yCenter: (y0 + y1) / 2,
+    width: x1 - x0,
+    height: y1 - y0,
+    confidence: 92,
+  });
+
+  // Koordinat aktual StockOpnameSheet (980px): 30 / 160 / 131 / 131 / 131 / 92 / 131 / 58 / 68 (padding 24px)
+  const headerWords = [
+    mkWord('PENJUALAN', 505, 578, 120, 140),
+    mkWord('SEHARUSNYA', 612, 694, 120, 140),
+    mkWord('FISIK', 745, 784, 120, 140),
+    mkWord('SELISIH', 834, 884, 120, 140),
+    mkWord('AKSI', 905, 939, 120, 140),
+  ];
+
+  // Baris Cimol Bojot punya border noise "1" tepat di tepi kiri kolom Sisa Kemarin (x=218)
+  const bojotWords = [
+    mkWord('1', 35, 44, 180, 200),
+    mkWord('Cimol', 60, 100, 180, 200),
+    mkWord('Bojot', 104, 142, 180, 200),
+    mkWord('1', 216, 222, 180, 200), // noise garis kotak kiri
+    mkWord('37', 270, 289, 180, 200),
+    mkWord('0', 405, 416, 180, 200),
+    mkWord('37', 532, 551, 180, 200),
+    mkWord('0', 648, 658, 180, 200),
+    mkWord('0', 759, 770, 180, 200),
+    mkWord('0', 854, 864, 180, 200),
+    mkWord('Hapus', 902, 942, 180, 200),
+  ];
+
+  // Baris Air Mineral 600 mL dengan "600mL" terbaca "6001" oleh digit whitelist
+  const mineralWords = [
+    mkWord('6', 35, 44, 240, 260),
+    mkWord('Air', 60, 80, 240, 260),
+    mkWord('Mineral', 84, 134, 240, 260),
+    mkWord('6001', 180, 212, 240, 260),
+    mkWord('5', 274, 284, 240, 260),
+    mkWord('0', 405, 416, 240, 260),
+    mkWord('2', 536, 547, 240, 260),
+    mkWord('3', 648, 658, 240, 260),
+    mkWord('3', 759, 770, 240, 260),
+    mkWord('0', 854, 864, 240, 260),
+    mkWord('Hapus', 902, 942, 240, 260),
+  ];
+
+  const rows = [
+    {y0: 120, y1: 140, yCenter: 130, words: headerWords, text: headerWords.map((w) => w.text).join(' ')},
+    {y0: 180, y1: 200, yCenter: 190, words: bojotWords, text: bojotWords.map((w) => w.text).join(' ')},
+    {y0: 240, y1: 260, yCenter: 250, words: mineralWords, text: mineralWords.map((w) => w.text).join(' ')},
+  ];
+  const cal = calibrateSoTableColumns([...headerWords, ...bojotWords, ...mineralWords], rows, 980);
+
+  // Kolom kiri Sisa Kemarin (center ~279.5) harus akurat meski header KEMARIN & DC hilang
+  assert.ok(
+    Math.abs(cal.colCenters[0] - 279.5) <= 22,
+    `col0 meleset: ${cal.colCenters[0]} (ekspektasi ~279.5)`,
+  );
+
+  const bojotCols = mapRowWordsToColumns(rows[1], cal, 142);
+  assert.ok(bojotCols);
+  assert.deepEqual(
+    [
+      bojotCols.sisaKemarin,
+      bojotCols.dcHariIni,
+      bojotCols.penjualan,
+      bojotCols.stockSeharusnya,
+      bojotCols.stockFisik,
+      bojotCols.selisihQty,
+    ],
+    [37, 0, 37, 0, 0, 0],
+  );
+
+  const mineralCols = mapRowWordsToColumns(rows[2], cal, 134);
+  assert.ok(mineralCols);
+  assert.deepEqual(
+    [
+      mineralCols.sisaKemarin,
+      mineralCols.dcHariIni,
+      mineralCols.penjualan,
+      mineralCols.stockSeharusnya,
+      mineralCols.stockFisik,
+      mineralCols.selisihQty,
+    ],
+    [5, 0, 2, 3, 3, 0],
+  );
+
+  const typoRows = parseStockOpnameTableFromOcrText(
+    [
+      '1 Cimol 8ojot 10 0 4 6 6 0 Hapus',
+      '2 Cimol Moz2a 20 5 10 15 15 0 Hapus',
+      '3 Cimol Avam 8 0 3 5 5 0 Hapus',
+      '4 Cimol 8ef 6 0 2 4 4 0 Hapus',
+      '5 Cimol Fr0zen 4 0 1 3 3 0 Hapus',
+      '7 Paper 8a9 100 0 20 80 80 0 Hapus',
+    ].join('\n'),
+  );
+  const byName = new Map(typoRows.map((r) => [r.name, r]));
+  assert.equal(byName.get('Cimol Bojot')?.stockSisaKemarin, 10);
+  assert.equal(byName.get('Cimol Keju (Mozza)')?.stockDcHariIni, 5);
+  assert.equal(byName.get('Cimol Ayam')?.penjualan, 3);
+  assert.equal(byName.get('Cimol Beef')?.stockFisik, 4);
+  assert.equal(byName.get('Cimol Frozen')?.stockSisaKemarin, 4);
+  assert.equal(byName.get('Paper Bag')?.stockFisik, 80);
+});
+
 test('buildDefaultSoRows mewariskan stok Paper Bowl ke 5 baris perkuahan saat perkuahan belum punya stok sendiri', async () => {
   const {buildDefaultSoRows} = await import('../src/constants/stockOpname');
   const baseStock = {bojot: 0, mozza: 0, ayam: 0, beef: 0, kuah: 0, frozen: 0, airMineral: 0};

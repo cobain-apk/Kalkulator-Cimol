@@ -93,12 +93,16 @@ const preparedBlurByBlob = new WeakMap<Blob, OcrBlurCheckSummary>();
 const preparedUrlCache = new BoundedLruCache<string, OcrBlurCheckSummary | null>({
   maxEntries: MAX_PREPARED_URL_CACHE,
 });
+const preparedDimsByUrl = new BoundedLruCache<string, {width: number; height: number}>({
+  maxEntries: MAX_PREPARED_URL_CACHE,
+});
 
 function rememberPreparedOutput(
   blob: Blob,
   file: File,
   dataUrl: string,
   blurAssessment?: OcrBlurCheckSummary,
+  dims?: {width: number; height: number},
 ): void {
   preparedBlobSet.add(blob);
   preparedBlobSet.add(file);
@@ -108,6 +112,9 @@ function rememberPreparedOutput(
   }
   if (dataUrl) {
     preparedUrlCache.set(dataUrl, blurAssessment ?? preparedUrlCache.get(dataUrl) ?? null);
+    if (dims && dims.width > 0 && dims.height > 0) {
+      preparedDimsByUrl.set(dataUrl, dims);
+    }
   }
 }
 
@@ -969,7 +976,10 @@ export async function prepareSalesOcrImage(
     const outDataUrl = exported.dataUrl;
 
     const outFile = blobToFileSafe(outBlob, incomingName, 'image/jpeg');
-    rememberPreparedOutput(outBlob, outFile, outDataUrl, blurAssessment);
+    rememberPreparedOutput(outBlob, outFile, outDataUrl, blurAssessment, {
+      width: exported.width,
+      height: exported.height,
+    });
 
     return {
       file: outFile,
@@ -1018,11 +1028,16 @@ export async function compressSalesOcrImageForUpload(
   const maxBytes = options.maxBytes ?? SALES_OCR_UPLOAD_MAX_BYTES;
   const quality = options.quality ?? 0.80;
 
+  const cachedDims = typeof source === 'string' ? preparedDimsByUrl.get(source) : undefined;
+  const fitsLongEdge =
+    maxLongEdge >= SALES_OCR_MAX_LONG_EDGE ||
+    (cachedDims !== undefined && Math.max(cachedDims.width, cachedDims.height) <= maxLongEdge);
+
   if (
     typeof source === 'string' &&
     isSalesOcrAlreadyPrepared(source) &&
     estimateSalesOcrDataUrlBytes(source) <= maxBytes &&
-    maxLongEdge >= SALES_OCR_MAX_LONG_EDGE
+    fitsLongEdge
   ) {
     const cachedBlur = getCachedSalesOcrBlurAssessment(source);
     const passthrough = await resolveFallbackResult(
@@ -1034,6 +1049,8 @@ export async function compressSalesOcrImageForUpload(
     );
     return {
       ...passthrough,
+      width: cachedDims?.width ?? passthrough.width,
+      height: cachedDims?.height ?? passthrough.height,
       preprocessed: true,
       fallbackUsed: false,
       blurAssessment: cachedBlur,

@@ -242,3 +242,93 @@ test('Normalizer/* & PendukungOCRoffline/*: seluruh modul normalisasi 100% offli
     }
   }
 });
+
+test('OCR Online Penjualan: paritas penuh server.ts vs Code.gs, prompt MIX, ribuan jutaan, 504 timeout, dan isPartialBatch auto-strip', async () => {
+  const serverSource = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  const codeGsSource = fs.readFileSync(path.resolve(process.cwd(), 'Code.gs'), 'utf8');
+  const panelSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/SalesPhotoOcrPanel.tsx'),
+    'utf8',
+  );
+
+  // 1. Paritas marker sinkronisasi normalizer & prompt anti-swap MIX di server.ts
+  assert.match(serverSource, /\/\/ <SYNC_NORMALIZER_RULES_START>/);
+  assert.match(serverSource, /\/\/ <SYNC_NORMALIZER_RULES_END>/);
+  assert.match(serverSource, /MIX BOJO\+T AYAM\/BEEF\/MOZZA/);
+  assert.match(serverSource, /MIX MOZZ\+A AYAM\/BEEF/);
+  assert.match(serverSource, /tanpa menukar rasa antarbaris/);
+  assert.match(serverSource, /geminiApiKey/);
+  assert.match(serverSource, /reqT0/);
+
+  // 2. Uji eksekusi fixTypos_ (Code.gs) & fixOcrTypos (server.ts) terhadap sample jutaan, literal \n, dan seluruh kategori
+  const serverBlockMatch = serverSource.match(
+    /\/\/ <SYNC_NORMALIZER_RULES_START>[\s\S]*?function fixOcrTypos\(text: string\): string \{([\s\S]*?)\n\}\n\/\/ <SYNC_NORMALIZER_RULES_END>/,
+  );
+  assert.ok(serverBlockMatch, 'Blok fixOcrTypos harus ditemukan di server.ts');
+  const serverFnJs = serverBlockMatch[1]
+    .replace(/\(_, a: string, b: string\)/g, '(_, a, b)')
+    .replace(/\(_, kind: string\)/g, '(_, kind)')
+    .replace(/\(line\) =>/g, '(line) =>');
+  const serverSandbox: Record<string, unknown> = {
+    OCR_NOISE_RX:
+      /^(Pratinjau\s+Settlement|RINGKASAN|X|Rp\.?|Jumlah Uang Tunai(\s+Rp)?|Selisih uang tunai(\s+Rp)?|Konfirmasi Settlement)$/i,
+  };
+  vm.createContext(serverSandbox);
+  const serverFix = vm.runInContext(`(function fixOcrTypos(text){${serverFnJs}})`, serverSandbox) as (
+    txt: string,
+  ) => string;
+
+  const gasSandbox: Record<string, unknown> = {Date, Math, JSON, Number, String, Array, Object, RegExp};
+  vm.createContext(gasSandbox);
+  vm.runInContext(codeGsSource, gasSandbox);
+  const gasFix = gasSandbox.fixTypos_ as (txt: string) => string;
+
+  const trickyInput =
+    'Sunnmary Sales\\nITEM SALES 1 250 000\\nOR BCA 209 000\\nMIX BOJO\nT AYAM 17 000 1 17 000\\nMIX MOZZ\nA BEEF 22 000 1 22 000\\nCTMOL MO77A PORSJ KECII 11 000 4 44 000\\nBunby Asin pegag 2\\nair mineral 1 3 000\\npaper bowl 2 0\\neovoid bill 1 0';
+  const serverOut = serverFix(trickyInput);
+  const gasOut = gasFix(trickyInput);
+
+  for (const expected of [
+    'SUMMARY SALES',
+    'ITEM SALES 1.250.000',
+    'QR BCA 209.000',
+    'MIX BOJOT AYAM 17.000 1 17.000',
+    'MIX MOZZA BEEF 22.000 1 22.000',
+    'CIMOL MOZZA PORSI KECIL 11.000 4 44.000',
+    'Bumbu Asin Pedas 2',
+    'Air Mineral 600 ML 1 3.000',
+    'Paper Bowl (Kuah) 2 0',
+    'Void Bill 1 0',
+  ]) {
+    assert.ok(serverOut.includes(expected), `server.ts harus menghasilkan "${expected}", aktual:\n${serverOut}`);
+    assert.ok(gasOut.includes(expected), `Code.gs harus menghasilkan "${expected}", aktual:\n${gasOut}`);
+  }
+
+  // 3. apiConfig.ts memetakan timeout proxy Apps Script menjadi HTTP 504
+  const {executeProxyFetch} = await import('../src/utils/apiConfig');
+  const timeoutRes = await executeProxyFetch(
+    'https://script.google.com/macros/s/TEST/exec',
+    '/api/ocr-sales',
+    {},
+    async () =>
+      new Response(
+        JSON.stringify({
+          ok: false,
+          error: 'Batas waktu proxy Apps Script hampir habis saat fallback model.',
+        }),
+        {status: 200, headers: {'Content-Type': 'application/json'}},
+      ),
+  );
+  assert.equal(timeoutRes.status, 504);
+
+  // 4. Jalur autoStrips online mengirim isPartialBatch saat multi-foto & cegah double-compress di salesOcrCanvas.ts
+  assert.match(panelSource, /preserveTallStrips:\s*true,\s*\n\s*\.\.\.\(photosRef\.current\.length > 1 \? \{isPartialBatch: true\} : \{\}\)/);
+  assert.match(panelSource, /Server Gemini \(auto-fallback\)/);
+
+  const canvasSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/salesOcrCanvas.ts'),
+    'utf8',
+  );
+  assert.match(canvasSource, /preparedDimsByUrl/);
+});
+

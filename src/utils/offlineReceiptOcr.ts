@@ -3356,10 +3356,13 @@ export function evaluateCategoryBlock(
   };
 }
 
-function makePreviewDataUrl(srcCanvas: HTMLCanvasElement, maxH = 260): string {
+function makePreviewDataUrl(srcCanvas: HTMLCanvasElement, maxH = 880): string {
   try {
     if (typeof document === 'undefined' || srcCanvas.width < 1 || srcCanvas.height < 1) return '';
-    const scale = srcCanvas.height > maxH ? maxH / srcCanvas.height : 1;
+    const isTallStrip = srcCanvas.height / Math.max(1, srcCanvas.width) >= 1.65;
+    const effectiveMaxW = isTallStrip ? 720 : 1200;
+    const effectiveMaxH = isTallStrip ? Math.max(maxH, 1600) : maxH;
+    const scale = Math.min(1, effectiveMaxW / srcCanvas.width, effectiveMaxH / srcCanvas.height);
     const pw = Math.max(1, Math.round(srcCanvas.width * scale));
     const ph = Math.max(1, Math.round(srcCanvas.height * scale));
     const pCanvas = document.createElement('canvas');
@@ -3367,10 +3370,12 @@ function makePreviewDataUrl(srcCanvas: HTMLCanvasElement, maxH = 260): string {
     pCanvas.height = ph;
     const pCtx = pCanvas.getContext('2d');
     if (!pCtx) return '';
+    pCtx.imageSmoothingEnabled = true;
+    pCtx.imageSmoothingQuality = 'high';
     pCtx.fillStyle = '#FFFFFF';
     pCtx.fillRect(0, 0, pw, ph);
     pCtx.drawImage(srcCanvas, 0, 0, pw, ph);
-    const url = pCanvas.toDataURL('image/jpeg', 0.72);
+    const url = pCanvas.toDataURL('image/jpeg', 0.88);
     releaseCanvasMemory(pCanvas);
     return url;
   } catch {
@@ -3378,37 +3383,51 @@ function makePreviewDataUrl(srcCanvas: HTMLCanvasElement, maxH = 260): string {
   }
 }
 
-function makePreviewDataUrlFromGray(w: number, h: number, gray: Uint8Array, maxH = 300): string {
+function makePreviewDataUrlFromGray(w: number, h: number, gray: Uint8Array, maxH = 880): string {
   try {
     if (typeof document === 'undefined' || w < 1 || h < 1) return '';
     const isTallStrip = h / Math.max(1, w) >= 1.65;
-    const effectiveMaxH = isTallStrip ? Math.max(maxH, 340) : maxH;
-    const scale = h > effectiveMaxH ? effectiveMaxH / h : 1;
+    const effectiveMaxW = isTallStrip ? 720 : 1200;
+    const effectiveMaxH = isTallStrip ? Math.max(maxH, 1600) : maxH;
+    const scale = Math.min(1, effectiveMaxW / w, effectiveMaxH / h);
     const pw = Math.max(1, Math.round(w * scale));
     const ph = Math.max(1, Math.round(h * scale));
+
+    // Render ke kanvas sumber lalu downscale dengan smoothing 'high' agar teks struk tetap halus & terbaca
+    // (menghindari aliasing nearest-neighbor yang membuat huruf tipis terputus).
+    const srcCanvas = document.createElement('canvas');
+    srcCanvas.width = w;
+    srcCanvas.height = h;
+    const srcCtx = srcCanvas.getContext('2d');
+    if (!srcCtx) return '';
+    const imgData = srcCtx.createImageData(w, h);
+    const dst = imgData.data;
+    const total = w * h;
+    for (let p = 0, di = 0; p < total; p++, di += 4) {
+      const v = gray[p];
+      dst[di] = v;
+      dst[di + 1] = v;
+      dst[di + 2] = v;
+      dst[di + 3] = 255;
+    }
+    srcCtx.putImageData(imgData, 0, 0);
+
     const pCanvas = document.createElement('canvas');
     pCanvas.width = pw;
     pCanvas.height = ph;
     const pCtx = pCanvas.getContext('2d');
-    if (!pCtx) return '';
-    const imgData = pCtx.createImageData(pw, ph);
-    const dst = imgData.data;
-    const invX = w / pw;
-    const invY = h / ph;
-    for (let y = 0; y < ph; y++) {
-      const sy = Math.min(h - 1, Math.floor(y * invY)) * w;
-      const dRow = y * pw * 4;
-      for (let x = 0; x < pw; x++) {
-        const v = gray[sy + Math.min(w - 1, Math.floor(x * invX))];
-        const di = dRow + x * 4;
-        dst[di] = v;
-        dst[di + 1] = v;
-        dst[di + 2] = v;
-        dst[di + 3] = 255;
-      }
+    if (!pCtx) {
+      releaseCanvasMemory(srcCanvas);
+      return '';
     }
-    pCtx.putImageData(imgData, 0, 0);
-    const url = pCanvas.toDataURL('image/jpeg', 0.72);
+    pCtx.imageSmoothingEnabled = true;
+    pCtx.imageSmoothingQuality = 'high';
+    pCtx.fillStyle = '#FFFFFF';
+    pCtx.fillRect(0, 0, pw, ph);
+    pCtx.drawImage(srcCanvas, 0, 0, w, h, 0, 0, pw, ph);
+    releaseCanvasMemory(srcCanvas);
+
+    const url = pCanvas.toDataURL('image/jpeg', 0.88);
     releaseCanvasMemory(pCanvas);
     return url;
   } catch {
@@ -6975,7 +6994,7 @@ export async function splitMultiReceiptStripsForOnline(
         }
         normalizeDarkCanvasIfNeeded(sCanvas, 108);
         const exported = exportStripJpegWithinBudget(sCanvas, quality, targetMaxBytes);
-        const previewDataUrl = includePreview ? makePreviewDataUrl(sCanvas, 260) : '';
+        const previewDataUrl = includePreview ? makePreviewDataUrl(sCanvas) : '';
         return {
           dataUrl: exported.dataUrl,
           mimeType: 'image/jpeg',
