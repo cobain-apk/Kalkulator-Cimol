@@ -15,13 +15,16 @@ import {
   Info,
   Loader2,
   MapPin,
+  Receipt,
   RefreshCw,
   RotateCw,
   ScanLine,
   ShieldCheck,
+  Tablet,
   Trash2,
   WifiOff,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import {
   EMPTY_SALES_BREAKDOWN,
@@ -69,7 +72,9 @@ import {
 } from '../utils/salesOcrCanvas';
 import {normalizeMenuItemDisplayName} from '../utils/PendukungOCRoffline';
 import {
+  classifyCropPreviewKind,
   countTotalDetectedStrips,
+  formatSingleReceiptSlotLabel,
   formatStripSlotLabel,
   formatTabletBannerSummary,
   formatTabletSlotLabel,
@@ -103,6 +108,7 @@ import type {
   ParsedStockOpnameData,
   PhotoScanItem,
   ReceiptHeaderMeta,
+  ReceiptPreviewDetail,
   ReceiptSubItem,
   SalesByCategory,
 } from '../types/cimol';
@@ -409,6 +415,14 @@ export function SalesPhotoOcrPanel({
     width: 0.92,
     height: 0.92,
   });
+  const [cropImgNaturalSize, setCropImgNaturalSize] = useState<{w: number; h: number} | null>(null);
+  const [zoomedPreview, setZoomedPreview] = useState<{
+    url: string;
+    title: string;
+    subtitle: string;
+    isTablet: boolean;
+    detail?: ReceiptPreviewDetail;
+  } | null>(null);
   const [isApplyingCrop, setIsApplyingCrop] = useState(false);
   const cropPreviewContainerRef = useRef<HTMLDivElement | null>(null);
   const cropDragStartRef = useRef<{startX: number; startY: number} | null>(null);
@@ -1196,6 +1210,10 @@ export function SalesPhotoOcrPanel({
         source: 'online' | 'offline';
         detectedStripCount?: number;
         stripPreviews?: string[];
+        sourceType?: 'multi-strip' | 'tablet-modal' | 'single-receipt';
+        isTabletModal?: boolean;
+        detectedSectionLabels?: string[];
+        previewDetail?: ReceiptPreviewDetail;
         proxyDiagnostics?: OcrProxyDiagnostics;
         blurCheck?: OcrBlurCheckSummary;
       }
@@ -1227,6 +1245,10 @@ export function SalesPhotoOcrPanel({
         engine: 'online' | 'offline';
         detectedStripCount?: number;
         stripPreviews?: string[];
+        sourceType?: 'multi-strip' | 'tablet-modal' | 'single-receipt';
+        isTabletModal?: boolean;
+        detectedSectionLabels?: string[];
+        previewDetail?: ReceiptPreviewDetail;
         diagnostics?: OcrProxyDiagnostics;
       },
       blurByItemId: Map<string, OcrBlurCheckSummary | undefined>,
@@ -1360,6 +1382,10 @@ export function SalesPhotoOcrPanel({
           batchId: sharedBatchId,
           detectedStripCount: ocrRes.detectedStripCount,
           stripPreviews: ocrRes.stripPreviews,
+          sourceType: ocrRes.sourceType,
+          isTabletModal: ocrRes.isTabletModal,
+          detectedSectionLabels: ocrRes.detectedSectionLabels,
+          previewDetail: ocrRes.previewDetail,
           proxyDiagnostics: diag,
           blurCheck: blurByItemId.get(it.id),
           result: isPrimary
@@ -1386,6 +1412,10 @@ export function SalesPhotoOcrPanel({
             ocrSource: entry.source,
             detectedStripCount: entry.detectedStripCount,
             stripPreviews: entry.stripPreviews,
+            sourceType: entry.sourceType,
+            isTabletModal: entry.isTabletModal,
+            detectedSectionLabels: entry.detectedSectionLabels,
+            previewDetail: entry.previewDetail,
             proxyDiagnostics: entry.proxyDiagnostics,
             blurCheck: entry.blurCheck ?? p.blurCheck,
             isDraft: false,
@@ -1423,6 +1453,10 @@ export function SalesPhotoOcrPanel({
           engine: 'online' | 'offline';
           detectedStripCount?: number;
           stripPreviews?: string[];
+          sourceType?: 'multi-strip' | 'tablet-modal' | 'single-receipt';
+          isTabletModal?: boolean;
+          detectedSectionLabels?: string[];
+          previewDetail?: ReceiptPreviewDetail;
           diagnostics?: OcrProxyDiagnostics;
         };
 
@@ -1739,6 +1773,10 @@ export function SalesPhotoOcrPanel({
             ocrSource: doneEntry.source,
             detectedStripCount: doneEntry.detectedStripCount,
             stripPreviews: doneEntry.stripPreviews,
+            sourceType: doneEntry.sourceType,
+            isTabletModal: doneEntry.isTabletModal,
+            detectedSectionLabels: doneEntry.detectedSectionLabels,
+            previewDetail: doneEntry.previewDetail,
             proxyDiagnostics: doneEntry.proxyDiagnostics,
             blurCheck: doneEntry.blurCheck ?? item.blurCheck,
             isDraft: false,
@@ -2059,6 +2097,10 @@ export function SalesPhotoOcrPanel({
               status: 'ready' as const,
               detectedStripCount: undefined,
               stripPreviews: undefined,
+              sourceType: undefined,
+              isTabletModal: undefined,
+              detectedSectionLabels: undefined,
+              previewDetail: undefined,
               isDraft: false,
               draftRawText: undefined,
               proxyDiagnostics: undefined,
@@ -2095,6 +2137,7 @@ export function SalesPhotoOcrPanel({
       ) ??
       photosRef.current.find((p) => !p.isPdf && p.mimeType !== 'application/pdf');
     if (!target) return;
+    setCropImgNaturalSize(null);
     setCropRect({x: 0.03, y: 0.03, width: 0.94, height: 0.94});
     setCropModalPhotoId(target.id);
   };
@@ -2135,6 +2178,10 @@ export function SalesPhotoOcrPanel({
         status: 'ready',
         detectedStripCount: undefined,
         stripPreviews: undefined,
+        sourceType: undefined,
+        isTabletModal: undefined,
+        detectedSectionLabels: undefined,
+        previewDetail: undefined,
         isDraft: false,
         draftRawText: undefined,
         proxyDiagnostics: undefined,
@@ -2928,7 +2975,7 @@ export function SalesPhotoOcrPanel({
         );
       })()}
 
-      {/* Preview Potongan Kertas Struk (khusus mode offline — disembunyikan total di tampilan OCR online) */}
+      {/* Preview Potongan Kertas Struk / Layar Tablet (khusus mode offline — disembunyikan total di tampilan OCR online) */}
       {(() => {
         if (ocrMode !== 'offline' || lastOcrSource === 'online') return null;
         const photosWithStrips = photos.filter(
@@ -2944,16 +2991,61 @@ export function SalesPhotoOcrPanel({
           totalDetectedStrips,
           photosWithStrips,
         );
+        const isTabletMode = bannerSummary.mode === 'tablet';
+        const isMixedMode = bannerSummary.mode === 'mixed';
+        const containerTone = isTabletMode
+          ? 'bg-sky-50/70 dark:bg-sky-950/35 border-sky-200/80 dark:border-sky-800/60'
+          : isMixedMode
+            ? 'bg-slate-50/90 dark:bg-slate-900/60 border-slate-200 dark:border-slate-700'
+            : 'bg-amber-50/60 dark:bg-amber-950/35 border-amber-200/80 dark:border-amber-800/60';
+        const titleTone = isTabletMode
+          ? 'text-sky-900 dark:text-sky-200'
+          : isMixedMode
+            ? 'text-slate-900 dark:text-slate-100'
+            : 'text-amber-900 dark:text-amber-200';
+        const subTone = isTabletMode
+          ? 'text-sky-800/85 dark:text-sky-300/85'
+          : isMixedMode
+            ? 'text-slate-600 dark:text-slate-400'
+            : 'text-amber-800/85 dark:text-amber-300/85';
+        const toggleTone = isTabletMode
+          ? 'hover:bg-sky-100 dark:hover:bg-sky-950/70 border-sky-200 dark:border-sky-800 text-sky-900 dark:text-sky-200'
+          : isMixedMode
+            ? 'hover:bg-slate-100 dark:hover:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100'
+            : 'hover:bg-amber-100 dark:hover:bg-amber-950/70 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200';
+
+        const resolvePhotoKind = (p: PhotoScanItem): 'tablet-modal' | 'multi-strip' | 'single-receipt' => {
+          const previewLen = p.stripPreviews?.length ?? p.detectedStripCount ?? 0;
+          if (previewLen >= 2) return 'multi-strip';
+          if (p.sourceType) return p.sourceType;
+          if (p.isTabletModal) return 'tablet-modal';
+          if (bannerSummary.mode === 'tablet') return 'tablet-modal';
+          return 'single-receipt';
+        };
+
+        const tabletPhotoCount = photosWithStrips.filter(
+          (p) => resolvePhotoKind(p) === 'tablet-modal',
+        ).length;
+        const singleReceiptCount = photosWithStrips.filter(
+          (p) => resolvePhotoKind(p) === 'single-receipt',
+        ).length;
+
         return (
-          <div className="rounded-xl bg-amber-50/60 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 overflow-hidden">
+          <div className={`rounded-xl border overflow-hidden ${containerTone}`}>
             <div className="px-3 py-2 flex items-center justify-between gap-2">
-              <div className="min-w-0 flex flex-col">
-                <span className="text-xs font-semibold text-amber-900 dark:text-amber-200 inline-flex items-center gap-1.5 min-w-0">
-                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <div className="min-w-0 flex flex-col gap-0.5">
+                <span className={`text-xs font-semibold inline-flex items-center gap-1.5 min-w-0 ${titleTone}`}>
+                  {isTabletMode ? (
+                    <Tablet className="w-3.5 h-3.5 shrink-0" />
+                  ) : isMixedMode ? (
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Receipt className="w-3.5 h-3.5 shrink-0" />
+                  )}
                   <span className="truncate">{bannerSummary.title}</span>
                 </span>
                 {bannerSummary.sectionBadges.length > 0 && (
-                  <span className="text-[11px] text-amber-800/85 dark:text-amber-300/85 pl-5 truncate">
+                  <span className={`text-[11px] pl-5 truncate ${subTone}`}>
                     Bagian terpetakan: {bannerSummary.sectionBadges.join(' · ')}
                   </span>
                 )}
@@ -2962,59 +3054,266 @@ export function SalesPhotoOcrPanel({
                 type="button"
                 onClick={() => setShowStripPreview((prev) => !prev)}
                 aria-expanded={showStripPreview}
-                className="h-8 px-3 rounded-lg bg-white dark:bg-slate-900 hover:bg-amber-100 dark:hover:bg-amber-950/70 border border-amber-200 dark:border-amber-800 text-xs font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                className={`h-8 px-3 rounded-lg bg-white dark:bg-slate-900 border text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${toggleTone}`}
               >
                 <Eye className="w-3.5 h-3.5" />
                 <span>
                   {showStripPreview
                     ? 'Tutup Preview'
-                    : bannerSummary.isTablet
+                    : isTabletMode
                       ? 'Preview Layar'
                       : 'Preview Potongan'}
                 </span>
               </button>
             </div>
             {showStripPreview && (
-              <div className="px-3 pb-3 space-y-2">
-                {photosWithStrips.map((p, photoIdx) => (
-                  <div key={p.id} className="space-y-1">
-                    {photosWithStrips.length > 1 && (
-                      <p className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">
-                        {bannerSummary.isTablet
-                          ? `Foto Tablet ${photoIdx + 1} (utuh):`
-                          : `Foto ${photoIdx + 1} (${p.stripPreviews?.length ?? 0} potongan):`}
-                      </p>
-                    )}
-                    <div className="grid grid-cols-3 gap-2">
-                      {(p.stripPreviews ?? []).map((previewUrl, stripIdx) => (
-                        <div
-                          key={`${p.id}-strip-${stripIdx}`}
-                          className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col"
-                        >
-                          <img
-                            src={previewUrl}
-                            alt={
-                              bannerSummary.isTablet
-                                ? `Layar tablet POS ${photoIdx + 1}`
-                                : `Potongan struk ${stripIdx + 1}`
-                            }
-                            loading="lazy"
-                            decoding="async"
-                            className="w-full h-24 object-contain bg-slate-100 dark:bg-slate-800"
-                          />
-                          <span className="px-1.5 py-0.5 text-[10px] font-semibold text-center text-slate-700 dark:text-slate-200 border-t border-slate-100 dark:border-slate-800">
-                            {bannerSummary.isTablet
-                              ? formatTabletSlotLabel(photoIdx, photosWithStrips.length)
+              <div className="px-3 pb-3 space-y-2.5">
+                {photosWithStrips.map((p, photoIdx) => {
+                  const kind = resolvePhotoKind(p);
+                  const isTabletPhoto = kind === 'tablet-modal';
+                  const isSingleReceipt = kind === 'single-receipt';
+                  const previews = p.stripPreviews ?? [];
+                  const gridClass = isTabletPhoto
+                    ? previews.length > 1
+                      ? 'grid grid-cols-1 sm:grid-cols-2 gap-2'
+                      : 'grid grid-cols-1 gap-2'
+                    : isSingleReceipt
+                      ? 'grid grid-cols-1 sm:grid-cols-2 gap-2'
+                      : previews.length === 2
+                        ? 'grid grid-cols-2 gap-2'
+                        : 'grid grid-cols-3 gap-2';
+                  const cardBorderClass = isTabletPhoto
+                    ? 'border-sky-300/90 dark:border-sky-700/80'
+                    : 'border-amber-300/80 dark:border-amber-700/70';
+                  const cardHeaderClass = isTabletPhoto
+                    ? 'bg-sky-100/80 dark:bg-sky-900/50 text-sky-900 dark:text-sky-200'
+                    : 'bg-amber-100/70 dark:bg-amber-900/40 text-amber-900 dark:text-amber-200';
+                  const imgHeightClass = isTabletPhoto
+                    ? 'h-40 sm:h-48'
+                    : isSingleReceipt
+                      ? 'h-36 sm:h-44'
+                      : 'h-32 sm:h-36';
+                  const sectionHint =
+                    isTabletPhoto && p.detectedSectionLabels && p.detectedSectionLabels.length > 0
+                      ? p.detectedSectionLabels.join(' · ')
+                      : null;
+
+                  return (
+                    <div key={p.id} className="space-y-1">
+                      {(photosWithStrips.length > 1 || isMixedMode) && (
+                        <p className="text-[10px] font-semibold inline-flex items-center gap-1 text-slate-700 dark:text-slate-300">
+                          {isTabletPhoto ? (
+                            <Tablet className="w-3 h-3 text-sky-600 dark:text-sky-400 shrink-0" />
+                          ) : (
+                            <Receipt className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                          )}
+                          <span>
+                            {isTabletPhoto
+                              ? `Foto ${photoIdx + 1} · Layar Tablet (utuh)`
+                              : isSingleReceipt
+                                ? `Foto ${photoIdx + 1} · Struk Kertas (utuh)`
+                                : `Foto ${photoIdx + 1} · ${previews.length} potongan struk`}
+                          </span>
+                        </p>
+                      )}
+                      <div className={gridClass}>
+                        {previews.map((previewUrl, stripIdx) => {
+                          const slotLabel = isTabletPhoto
+                            ? formatTabletSlotLabel(
+                                tabletPhotoCount > 1
+                                  ? photosWithStrips
+                                      .slice(0, photoIdx + 1)
+                                      .filter((it) => resolvePhotoKind(it) === 'tablet-modal').length - 1
+                                  : 0,
+                                tabletPhotoCount,
+                                sectionHint ? [sectionHint] : undefined,
+                              )
+                            : isSingleReceipt
+                              ? formatSingleReceiptSlotLabel(
+                                  singleReceiptCount > 1
+                                    ? photosWithStrips
+                                        .slice(0, photoIdx + 1)
+                                        .filter((it) => resolvePhotoKind(it) === 'single-receipt').length - 1
+                                    : 0,
+                                  singleReceiptCount,
+                                )
                               : formatStripSlotLabel(
                                   stripIdx,
                                   p.stripPreviews?.length ?? p.detectedStripCount ?? 0,
-                                )}
-                          </span>
+                                );
+
+                          return (
+                            <div
+                              key={`${p.id}-strip-${stripIdx}`}
+                              className={`rounded-lg bg-white dark:bg-slate-900 border overflow-hidden flex flex-col ${cardBorderClass}`}
+                            >
+                              <div className={`px-2 py-1 text-[10px] font-semibold inline-flex items-center justify-between gap-1.5 ${cardHeaderClass}`}>
+                                <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                                  {isTabletPhoto ? (
+                                    <Tablet className="w-3 h-3 shrink-0" />
+                                  ) : (
+                                    <Receipt className="w-3 h-3 shrink-0" />
+                                  )}
+                                  <span className="truncate">
+                                    {isTabletPhoto
+                                      ? 'Layar Tablet'
+                                      : isSingleReceipt
+                                        ? 'Struk Kertas'
+                                        : `Potongan Struk ${stripIdx + 1}`}
+                                  </span>
+                                </span>
+                                <span className="font-mono-num opacity-80 shrink-0">
+                                  {isTabletPhoto
+                                    ? 'Utuh'
+                                    : isSingleReceipt
+                                      ? '1 Lbr'
+                                      : `${stripIdx + 1}/${previews.length}`}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setZoomedPreview({
+                                    url: previewUrl,
+                                    title: slotLabel,
+                                    subtitle:
+                                      p.previewDetail?.classificationReason ??
+                                      (isTabletPhoto
+                                        ? 'Layar tablet POS utuh tanpa dibelah'
+                                        : 'Hasil isolasi kertas struk untuk OCR offline'),
+                                    isTablet: isTabletPhoto,
+                                    detail: p.previewDetail,
+                                  })
+                                }
+                                title="Ketuk untuk memperbesar hasil kanvas"
+                                className="relative group block w-full bg-slate-100 dark:bg-slate-800 cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500"
+                              >
+                                <img
+                                  src={previewUrl}
+                                  alt={
+                                    isTabletPhoto
+                                      ? `Layar tablet POS ${photoIdx + 1}`
+                                      : isSingleReceipt
+                                        ? `Struk kertas utuh ${photoIdx + 1}`
+                                        : `Potongan struk ${stripIdx + 1}`
+                                  }
+                                  loading="lazy"
+                                  decoding="async"
+                                  className={`w-full ${imgHeightClass} object-contain`}
+                                />
+                                <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-slate-900/70 text-white text-[9px] font-semibold inline-flex items-center gap-0.5 opacity-90 group-hover:opacity-100">
+                                  <ZoomIn className="w-2.5 h-2.5" />
+                                  <span>Perbesar</span>
+                                </span>
+                              </button>
+                              <span className="px-2 py-1 text-[10px] font-semibold text-center text-slate-700 dark:text-slate-200 border-t border-slate-100 dark:border-slate-800 truncate">
+                                {slotLabel}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {p.previewDetail && (
+                        <div className={`rounded-lg border px-2.5 py-2 space-y-1.5 text-[10px] ${
+                          isTabletPhoto
+                            ? 'bg-sky-50/75 dark:bg-sky-950/40 border-sky-200/80 dark:border-sky-800/60 text-sky-950 dark:text-sky-100'
+                            : 'bg-amber-50/70 dark:bg-amber-950/35 border-amber-200/80 dark:border-amber-800/60 text-amber-950 dark:text-amber-100'
+                        }`}>
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-semibold leading-snug">
+                              {p.previewDetail.classificationReason}
+                            </span>
+                            {p.previewDetail.receiptNo && (
+                              <span className="font-mono-num shrink-0 px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/70 border border-current/15 text-[9px] font-bold">
+                                #{p.previewDetail.receiptNo}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] font-mono-num opacity-90">
+                            <span>Akurasi ~{p.previewDetail.averageConfidence}%</span>
+                            <span>·</span>
+                            <span>Rasio 1:{p.previewDetail.boxAspectRatio.toFixed(1)}</span>
+                            <span>·</span>
+                            <span>
+                              {isTabletPhoto ? 'Layar' : 'Kertas'} {p.previewDetail.paperRatioPct}%
+                            </span>
+                            {Math.abs(p.previewDetail.skewAngleDeg) >= 0.3 && (
+                              <>
+                                <span>·</span>
+                                <span>Miring {Math.abs(p.previewDetail.skewAngleDeg).toFixed(1)}°</span>
+                              </>
+                            )}
+                            <span>·</span>
+                            <span>{p.previewDetail.lineCount} baris</span>
+                            {p.previewDetail.deskMarginTrimmed && (
+                              <>
+                                <span>·</span>
+                                <span className="font-sans font-semibold text-emerald-700 dark:text-emerald-300">
+                                  Margin meja dirapikan
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          {(p.previewDetail.detectedCategories.length > 0 ||
+                            p.previewDetail.detectedSections.length > 0) && (
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                              <span className="font-sans font-semibold opacity-75 mr-0.5">
+                                {isTabletPhoto ? 'Bagian:' : 'Terbaca:'}
+                              </span>
+                              {(isTabletPhoto
+                                ? p.previewDetail.detectedSections
+                                : p.previewDetail.detectedCategories.length > 0
+                                  ? p.previewDetail.detectedCategories
+                                  : p.previewDetail.detectedSections
+                              ).map((tag) => (
+                                <span
+                                  key={`${p.id}-tag-${tag}`}
+                                  className={`px-1.5 py-0.5 rounded font-sans text-[9px] font-semibold ${
+                                    isTabletPhoto
+                                      ? 'bg-sky-100/90 dark:bg-sky-900/60 text-sky-800 dark:text-sky-200'
+                                      : 'bg-amber-100/90 dark:bg-amber-900/55 text-amber-900 dark:text-amber-200'
+                                  }`}
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <div
+                              className="relative w-12 h-8 rounded border border-slate-300 dark:border-slate-700 bg-slate-200/80 dark:bg-slate-800 overflow-hidden shrink-0"
+                              aria-hidden="true"
+                            >
+                              <div
+                                className={`absolute border ${
+                                  isTabletPhoto
+                                    ? 'bg-sky-500/35 border-sky-600 dark:border-sky-400'
+                                    : 'bg-amber-500/40 border-amber-600 dark:border-amber-400'
+                                }`}
+                                style={{
+                                  left: `${Math.round(p.previewDetail.cropBoundsNorm.x * 100)}%`,
+                                  top: `${Math.round(p.previewDetail.cropBoundsNorm.y * 100)}%`,
+                                  width: `${Math.max(8, Math.round(p.previewDetail.cropBoundsNorm.width * 100))}%`,
+                                  height: `${Math.max(10, Math.round(p.previewDetail.cropBoundsNorm.height * 100))}%`,
+                                }}
+                              />
+                            </div>
+                            <span className="text-[9px] leading-tight opacity-80">
+                              Area terdeteksi: kiri{' '}
+                              {Math.round(p.previewDetail.cropBoundsNorm.x * 100)}%, lebar{' '}
+                              {Math.round(p.previewDetail.cropBoundsNorm.width * 100)}%, tinggi{' '}
+                              {Math.round(p.previewDetail.cropBoundsNorm.height * 100)}% dari foto asli.
+                            </span>
+                          </div>
                         </div>
-                      ))}
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -4125,11 +4424,51 @@ export function SalesPhotoOcrPanel({
           cropDragStartRef.current = null;
         };
 
+        const cropPixelW = cropImgNaturalSize ? cropImgNaturalSize.w * safeRect.width : 0;
+        const cropPixelH = cropImgNaturalSize ? cropImgNaturalSize.h * safeRect.height : 0;
+        const isCropSourceTablet =
+          cropPhoto.sourceType === 'tablet-modal' || Boolean(cropPhoto.isTabletModal);
+        const liveCropKind =
+          cropPixelW > 0 && cropPixelH > 0
+            ? classifyCropPreviewKind(cropPixelW, cropPixelH)
+            : isCropSourceTablet
+              ? 'tablet'
+              : 'strip';
+        const isLiveTabletCrop = liveCropKind === 'tablet';
+        const cropPresets = [
+          ...(cropPhoto.previewDetail?.deskMarginTrimmed
+            ? [
+                {
+                  label: 'Pas ke Struk',
+                  rect: cropPhoto.previewDetail.cropBoundsNorm,
+                },
+              ]
+            : []),
+          ...(cropImgNaturalSize && cropImgNaturalSize.w > cropImgNaturalSize.h * 1.05
+            ? [
+                {label: 'Penuh', rect: {x: 0, y: 0, width: 1, height: 1}},
+                {label: 'Kiri', rect: {x: 0, y: 0.02, width: 0.54, height: 0.96}},
+                {label: 'Kanan', rect: {x: 0.46, y: 0.02, width: 0.54, height: 0.96}},
+                {label: '1/2 Atas', rect: {x: 0.02, y: 0, width: 0.96, height: 0.54}},
+                {label: '1/2 Bawah', rect: {x: 0.02, y: 0.46, width: 0.96, height: 0.54}},
+              ]
+            : [
+                {label: 'Penuh', rect: {x: 0, y: 0, width: 1, height: 1}},
+                {label: '1/2 Atas', rect: {x: 0.02, y: 0, width: 0.96, height: 0.54}},
+                {label: 'Tengah', rect: {x: 0.02, y: 0.22, width: 0.96, height: 0.56}},
+                {label: '1/2 Bawah', rect: {x: 0.02, y: 0.46, width: 0.96, height: 0.54}},
+              ]),
+        ];
+        const liveAspectLabel =
+          cropPixelW > 0 && cropPixelH > 0
+            ? `1:${(cropPixelH / cropPixelW).toFixed(2)}`
+            : '-';
+
         return (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Potong Bagian Struk"
+            aria-label={isCropSourceTablet ? 'Potong Layar Tablet' : 'Potong Bagian Struk'}
             className="fixed inset-0 z-50 bg-slate-950/75 flex items-end sm:items-center justify-center p-0 sm:p-3"
             onClick={(e) => {
               if (e.target === e.currentTarget && !isApplyingCrop) {
@@ -4145,10 +4484,10 @@ export function SalesPhotoOcrPanel({
 
               {/* Sticky Header */}
               <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <Crop className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Potong Bagian Struk
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    {isCropSourceTablet ? 'Potong Layar Tablet' : 'Potong Bagian Struk'}
                   </h4>
                 </div>
                 <button
@@ -4165,22 +4504,23 @@ export function SalesPhotoOcrPanel({
               {/* Scrollable Middle Area */}
               <div className="p-4 overflow-y-auto overscroll-contain flex-1 space-y-3">
                 <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
-                  Seret kotak pada foto atau pilih cepat bagian struk yang gagal/terpotong agar ukuran upload lebih ringan &amp; cepat terbaca.
+                  Seret kotak pada foto atau pilih cepat area yang ingin dibaca. Bingkai otomatis membedakan{' '}
+                  <strong className="text-sky-700 dark:text-sky-300">Layar Tablet</strong> dan{' '}
+                  <strong className="text-amber-700 dark:text-amber-300">Potongan Struk</strong>.
                 </p>
 
                 {/* Preset cepat */}
                 <div className="flex flex-wrap gap-1.5">
-                  {[
-                    {label: 'Penuh', rect: {x: 0, y: 0, width: 1, height: 1}},
-                    {label: '1/2 Atas', rect: {x: 0.02, y: 0, width: 0.96, height: 0.54}},
-                    {label: 'Tengah', rect: {x: 0.02, y: 0.22, width: 0.96, height: 0.56}},
-                    {label: '1/2 Bawah', rect: {x: 0.02, y: 0.46, width: 0.96, height: 0.54}},
-                  ].map((preset) => (
+                  {cropPresets.map((preset) => (
                     <button
                       key={preset.label}
                       type="button"
                       onClick={() => setCropRect(normalizeCropRect(preset.rect))}
-                      className="h-9 sm:h-7 px-3 sm:px-2.5 rounded-xl sm:rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-950/50 hover:text-red-700 dark:hover:text-red-300 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer transition-colors"
+                      className={`h-9 sm:h-7 px-3 sm:px-2.5 rounded-xl sm:rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                        preset.label === 'Pas ke Struk'
+                          ? 'bg-amber-100 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-900'
+                          : 'bg-slate-100 dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-950/50 hover:text-red-700 dark:hover:text-red-300 text-slate-700 dark:text-slate-200'
+                      }`}
                     >
                       {preset.label}
                     </button>
@@ -4199,8 +4539,17 @@ export function SalesPhotoOcrPanel({
                   >
                     <img
                       src={cropPhoto.dataUrl}
-                      alt="Preview potong struk"
+                      alt={isLiveTabletCrop ? 'Preview potong layar tablet' : 'Preview potong struk'}
                       draggable={false}
+                      onLoad={(e) => {
+                        const img = e.currentTarget;
+                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                          setCropImgNaturalSize({
+                            w: img.naturalWidth,
+                            h: img.naturalHeight,
+                          });
+                        }
+                      }}
                       className="max-h-[38dvh] w-auto block pointer-events-none"
                     />
                     {/* Overlay area di luar crop */}
@@ -4230,15 +4579,45 @@ export function SalesPhotoOcrPanel({
                     />
                     {/* Bingkai area aktif */}
                     <div
-                      className="absolute border-2 border-red-400 shadow-sm pointer-events-none"
+                      className={`absolute border-2 shadow-sm pointer-events-none ${
+                        isLiveTabletCrop ? 'border-sky-400' : 'border-amber-400'
+                      }`}
                       style={{
                         left: `${leftPct}%`,
                         top: `${topPct}%`,
                         width: `${Math.max(4, rightPct - leftPct)}%`,
                         height: `${Math.max(4, bottomPct - topPct)}%`,
                       }}
-                    />
+                    >
+                      <span
+                        className={`absolute top-1 left-1 px-1.5 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-1 shadow-sm ${
+                          isLiveTabletCrop
+                            ? 'bg-sky-600/95 text-white'
+                            : 'bg-amber-600/95 text-white'
+                        }`}
+                      >
+                        {isLiveTabletCrop ? (
+                          <Tablet className="w-2.5 h-2.5 shrink-0" />
+                        ) : (
+                          <Receipt className="w-2.5 h-2.5 shrink-0" />
+                        )}
+                        <span>{isLiveTabletCrop ? 'Layar Tablet' : 'Potongan Struk'}</span>
+                      </span>
+                    </div>
                   </div>
+                </div>
+
+                {/* Info metrik area crop aktif */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 px-2.5 py-1.5 text-[10px] font-mono-num text-slate-700 dark:text-slate-300">
+                  <span>
+                    {cropPixelW > 0 && cropPixelH > 0
+                      ? `${Math.round(cropPixelW)}×${Math.round(cropPixelH)} px`
+                      : 'Menghitung ukuran...'}
+                  </span>
+                  <span>Rasio {liveAspectLabel}</span>
+                  <span className={`font-sans font-bold ${isLiveTabletCrop ? 'text-sky-700 dark:text-sky-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                    {isLiveTabletCrop ? 'Mode Layar Tablet' : 'Mode Potongan Struk'}
+                  </span>
                 </div>
 
                 {/* Penggeser batas halus untuk layar HP */}
@@ -4343,6 +4722,75 @@ export function SalesPhotoOcrPanel({
           </div>
         );
       })()}
+
+      {/* Lightbox perbesar preview kanvas potongan / layar tablet */}
+      {zoomedPreview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={zoomedPreview.title}
+          className="fixed inset-0 z-[60] bg-slate-950/85 flex items-center justify-center p-3"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setZoomedPreview(null);
+          }}
+        >
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${
+              zoomedPreview.isTablet
+                ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-200 dark:border-sky-800'
+                : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800'
+            }`}>
+              <div className="min-w-0">
+                <p className={`text-sm font-bold inline-flex items-center gap-1.5 truncate ${
+                  zoomedPreview.isTablet
+                    ? 'text-sky-900 dark:text-sky-100'
+                    : 'text-amber-900 dark:text-amber-100'
+                }`}>
+                  {zoomedPreview.isTablet ? (
+                    <Tablet className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Receipt className="w-4 h-4 shrink-0" />
+                  )}
+                  <span className="truncate">{zoomedPreview.title}</span>
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                  {zoomedPreview.subtitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedPreview(null)}
+                aria-label="Tutup perbesaran preview"
+                className="w-8 h-8 rounded-lg bg-white/80 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3 overflow-y-auto bg-slate-100 dark:bg-slate-950 flex-1 flex items-center justify-center">
+              <img
+                src={zoomedPreview.url}
+                alt={zoomedPreview.title}
+                className="max-h-[60dvh] w-auto max-w-full object-contain rounded border border-slate-300 dark:border-slate-700 bg-white"
+              />
+            </div>
+            {zoomedPreview.detail && (
+              <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-700 dark:text-slate-300 font-mono-num">
+                <span>Akurasi ~{zoomedPreview.detail.averageConfidence}%</span>
+                <span>Rasio 1:{zoomedPreview.detail.boxAspectRatio.toFixed(2)}</span>
+                <span>
+                  {zoomedPreview.isTablet ? 'Layar' : 'Kertas'} {zoomedPreview.detail.paperRatioPct}%
+                </span>
+                <span>{zoomedPreview.detail.lineCount} baris</span>
+                {zoomedPreview.detail.detectedCategories.length > 0 && (
+                  <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">
+                    {zoomedPreview.detail.detectedCategories.join(' · ')}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

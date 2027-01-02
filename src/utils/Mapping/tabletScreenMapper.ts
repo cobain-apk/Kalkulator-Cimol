@@ -30,8 +30,28 @@ export interface TabletMappedLayout {
 
 export interface TabletBannerSummary {
   isTablet: boolean;
+  mode: 'tablet' | 'strips' | 'mixed';
+  tabletCount: number;
+  stripCount: number;
   title: string;
   sectionBadges: string[];
+}
+
+export type PreviewCropKind = 'tablet' | 'strip';
+
+/**
+ * Menilai jenis visual potongan pada preview/modal crop berdasarkan rasio lebar:tinggi
+ * area terpilih (potongan struk termal cenderung tinggi-sempit >= 1.45, sedangkan layar
+ * tablet / modal POS lebih lebar < 1.45).
+ */
+export function classifyCropPreviewKind(
+  cropWidthPx: number,
+  cropHeightPx: number,
+): PreviewCropKind {
+  if (cropWidthPx <= 0 || cropHeightPx <= 0) return 'strip';
+  return cropHeightPx / cropWidthPx < TOUCHING_STRIP_MIN_ASPECT_RATIO
+    ? 'tablet'
+    : 'strip';
 }
 
 const TABLET_ITEMS_SECTION_RX =
@@ -119,27 +139,97 @@ export function mapTabletSettlementLayout(
   };
 }
 
+export interface TabletBannerItemMeta {
+  detectedStripCount?: number;
+  stripPreviews?: readonly string[];
+  sourceType?: 'multi-strip' | 'tablet-modal' | 'single-receipt';
+  isTabletModal?: boolean;
+  detectedSectionLabels?: readonly string[];
+}
+
 /**
- * Menyusun ringkasan status UI pratinjau agar jelas membedakan foto multi-potongan struk
- * kertas dengan foto layar tablet POS yang tetap dijaga utuh tanpa dibelah.
+ * Menyusun ringkasan status UI pratinjau agar jelas membedakan:
+ * - foto layar tablet POS (utuh tanpa dibelah),
+ * - foto potongan kertas struk (1 lembar atau multi-strip),
+ * - maupun gabungan keduanya dalam satu sesi upload.
  */
 export function formatTabletBannerSummary(
   rawText: string,
   totalDetectedStrips: number,
-  items: ReadonlyArray<{
-    detectedStripCount?: number;
-    stripPreviews?: readonly string[];
-  }> = [],
+  items: ReadonlyArray<TabletBannerItemMeta> = [],
 ): TabletBannerSummary {
+  const hasExplicitSourceMeta = items.some(
+    (item) => item.sourceType !== undefined || item.isTabletModal !== undefined,
+  );
+  const layout = mapTabletSettlementLayout(rawText, {cleanChrome: false});
+
+  if (hasExplicitSourceMeta) {
+    let tabletCount = 0;
+    let stripCount = 0;
+    const sectionSet = new Set<string>();
+    for (const item of items) {
+      const previewCount = item.stripPreviews?.length ?? item.detectedStripCount ?? 0;
+      const itemIsTablet =
+        item.sourceType === 'tablet-modal' ||
+        (item.sourceType === undefined && Boolean(item.isTabletModal));
+      if (itemIsTablet) {
+        tabletCount += 1;
+        for (const label of item.detectedSectionLabels ?? []) {
+          if (label) sectionSet.add(label);
+        }
+      } else {
+        stripCount += Math.max(1, previewCount);
+      }
+    }
+
+    if (tabletCount > 0 && stripCount > 0) {
+      return {
+        isTablet: false,
+        mode: 'mixed',
+        tabletCount,
+        stripCount,
+        title: `Terdeteksi ${tabletCount} layar tablet & ${stripCount} potongan struk · Full Offline`,
+        sectionBadges: Array.from(sectionSet),
+      };
+    }
+
+    if (tabletCount > 0) {
+      const sectionBadges =
+        sectionSet.size > 0 ? Array.from(sectionSet) : layout.sectionLabels;
+      return {
+        isTablet: true,
+        mode: 'tablet',
+        tabletCount,
+        stripCount: 0,
+        title:
+          tabletCount > 1
+            ? `Terdeteksi layar tablet POS (${tabletCount} tangkapan layar utuh) · Full Offline`
+            : 'Terdeteksi layar tablet POS (utuh 1 lembar) · Full Offline',
+        sectionBadges,
+      };
+    }
+
+    return {
+      isTablet: false,
+      mode: 'strips',
+      tabletCount: 0,
+      stripCount: stripCount || totalDetectedStrips,
+      title: `Terdeteksi ${stripCount || totalDetectedStrips} potongan kertas struk · Full Offline`,
+      sectionBadges: [],
+    };
+  }
+
   const hasMultiStripPhoto = items.some(
     (item) => (item.stripPreviews?.length ?? item.detectedStripCount ?? 0) >= 2,
   );
-  const layout = mapTabletSettlementLayout(rawText, {cleanChrome: false});
 
   if (!hasMultiStripPhoto && layout.isTabletModal) {
     const frameCount = items.length > 0 ? items.length : Math.max(1, totalDetectedStrips);
     return {
       isTablet: true,
+      mode: 'tablet',
+      tabletCount: frameCount,
+      stripCount: 0,
       title:
         frameCount > 1
           ? `Terdeteksi layar tablet POS (${frameCount} tangkapan layar utuh) · Full Offline`
@@ -150,6 +240,9 @@ export function formatTabletBannerSummary(
 
   return {
     isTablet: false,
+    mode: 'strips',
+    tabletCount: 0,
+    stripCount: totalDetectedStrips,
     title: `Terdeteksi ${totalDetectedStrips} potongan kertas struk · Full Offline`,
     sectionBadges: [],
   };
@@ -168,4 +261,84 @@ export function formatTabletSlotLabel(
     return `${base} · ${sectionLabels[0]}`;
   }
   return base;
+}
+
+const PREVIEW_CATEGORY_PATTERNS: Array<{label: string; re: RegExp}> = [
+  {label: 'Bundling', re: /\b(?:category\s*:\s*bundl\w*|double\s+n(?:geju|g[e3]j)|\bngeju\s+(?:ayam|beef))\b/i},
+  {label: 'Cimol Ayam', re: /\b(?:category\s*:\s*cim[o0]l\s*ayam|cim[o0]l\s+ay(?:am)?\b)/i},
+  {label: 'Cimol Bojot', re: /\b(?:category\s*:\s*cim[o0]l\s*boj[o0]t|cim[o0]l\s+bo(?:jot)?\b)/i},
+  {label: 'Cimol Kuah', re: /\b(?:category\s*:\s*cim[o0]l\s*kuah|kuah\s+kej(?:u)?|kuah\s+(?:pedas|kaldu))\b/i},
+  {label: 'Cimol Mix', re: /\b(?:category\s*:\s*cim[o0]l\s*mix|mix\s+(?:boj[o0]|m[o0]zz|ayam))\b/i},
+  {label: 'Cimol Mozza', re: /\b(?:category\s*:\s*cim[o0]l\s*(?:mozza|mozz|moz)|cim[o0]l\s+mo(?:zza|z)?\s+(?:22|11|porsi)|zza\s+porsi)\b/i},
+];
+
+/**
+ * Mengekstrak daftar kategori menu yang terbaca di teks struk/tablet untuk ditampilkan
+ * di ringkasan detail preview potongan kanvas.
+ */
+export function extractReceiptPreviewCategories(rawText: string): string[] {
+  const text = rawText ?? '';
+  if (!text.trim()) return [];
+  const found: string[] = [];
+  for (const pat of PREVIEW_CATEGORY_PATTERNS) {
+    if (pat.re.test(text)) {
+      found.push(pat.label);
+    }
+  }
+  return found;
+}
+
+/**
+ * Mengekstrak nomor laporan (ReportNo) singkat jika terbaca di teks struk.
+ */
+export function extractReceiptReportNo(rawText: string): string | null {
+  const match = /\breport\s*n[o0]\s*[:=-]?\s*(\d{2}\s*-\s*\d{3,5})/i.exec(rawText ?? '');
+  if (!match) return null;
+  return match[1].replace(/\s+/g, '');
+}
+
+/**
+ * Menyusun penjelasan singkat mengapa kanvas mengklasifikasikan foto sebagai
+ * layar tablet POS, multi-potongan struk, atau struk kertas utuh.
+ */
+export function describeReceiptSourceReason(params: {
+  sourceType: 'multi-strip' | 'tablet-modal' | 'single-receipt';
+  stripCount: number;
+  boxAspectRatio: number;
+  matchedSignals?: readonly string[];
+  deskMarginTrimmed?: boolean;
+  isPrintedThermal?: boolean;
+}): string {
+  const {
+    sourceType,
+    stripCount,
+    boxAspectRatio,
+    matchedSignals = [],
+    deskMarginTrimmed = false,
+    isPrintedThermal = false,
+  } = params;
+  const ratioLabel = boxAspectRatio > 0 ? `1:${boxAspectRatio.toFixed(1)}` : '';
+
+  if (sourceType === 'multi-strip') {
+    return `${stripCount} lembar kertas struk terpisah terdeteksi di kanvas`;
+  }
+  if (sourceType === 'tablet-modal') {
+    if (matchedSignals.length > 0) {
+      return `Tanda modal POS (${matchedSignals.slice(0, 2).join(', ')})`;
+    }
+    return ratioLabel
+      ? `Bidang layar lebar khas tablet (rasio ${ratioLabel})`
+      : 'Bidang layar lebar khas tablet POS';
+  }
+  if (deskMarginTrimmed) {
+    return ratioLabel
+      ? `Struk vertikal terisolasi dari meja (rasio ${ratioLabel})`
+      : 'Struk kertas vertikal terisolasi dari latar meja';
+  }
+  if (isPrintedThermal) {
+    return 'Ciri struk cetak termal (ReportNo / Shift Report)';
+  }
+  return ratioLabel
+    ? `1 lembar struk kertas utuh (rasio ${ratioLabel})`
+    : '1 lembar struk kertas utuh';
 }

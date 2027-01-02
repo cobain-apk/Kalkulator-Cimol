@@ -4,6 +4,7 @@ dist/
 coverage/
 .aistudio/
 artifacts/
+public/assets/aistudio/
 server.js
 *.tsbuildinfo
 tmp/

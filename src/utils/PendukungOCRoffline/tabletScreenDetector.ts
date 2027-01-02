@@ -29,6 +29,33 @@ const EMPTY_CASH_PROMPT_RE =
   /^\s*[|='"`\-_]*\s*(?:jumlah\s+uang(?:\s+(?:tuna[i1l]?|ur))?|selisih\s+uang(?:\s+tuna[i1l]{0,2})?)\s*[\s~—\-]*(?:rp|re)\s*[A-Za-z\s~—\-]*$/i;
 
 /**
+ * Mendeteksi ciri khas kertas struk termal cetak (bukan modal UI tablet POS).
+ * Dipakai bersama oleh detektor layar tablet dan pemetaan sumber agar struk
+ * termal close-up (rasio mendekati 3:4 atau 4:3) tidak salah dilabeli sebagai layar tablet.
+ */
+export function isPrintedThermalReceiptText(rawText: string): boolean {
+  const text = rawText ?? '';
+  const hasTabletChrome =
+    TABLET_SIGNAL_PATTERNS[0].re.test(text) || // Pratinjau Settlement
+    TABLET_SIGNAL_PATTERNS[2].re.test(text) || // Konfirmasi Settlement
+    TABLET_SIGNAL_PATTERNS[3].re.test(text) || // Jumlah Uang Tunai
+    TABLET_SIGNAL_PATTERNS[4].re.test(text); // Selisih Uang Tunai
+  if (hasTabletChrome) return false;
+  return /(?:---\s*(?:MODIFIER|SUMMARY\s+SALES|Shift\s+Report\s+Settlement)\s*---|Sh[i1l]ft\s+Report\s+Settlement|Report\s*N[o0]\s*:|F[i1l]rst\s+Log[i1l]n\s*:|Last\s+Log[o0]ut\s*:|\bStart\s*:\s*\d{2}[-/]\d{2}[-/]\d{2}\b|\bEnd\s*:\s*\d{2}[-/]\d{2}[-/]\d{2}\b)/i.test(
+    text,
+  );
+}
+
+const TABLET_ONLY_SIGNAL_LABELS = new Set([
+  'Pratinjau Settlement',
+  'Ringkasan Modal',
+  'Konfirmasi Settlement',
+  'Jumlah Uang Tunai',
+  'Selisih Uang Tunai',
+  'Jenis Pemesanan',
+]);
+
+/**
  * Mengidentifikasi apakah teks OCR berasal dari tangkapan layar modal POS tablet.
  */
 export function detectTabletSettlementModal(rawText: string): TabletModalDetection {
@@ -41,18 +68,23 @@ export function detectTabletSettlementModal(rawText: string): TabletModalDetecti
   const hasCashPrompt =
     matchedSignals.includes('Jumlah Uang Tunai') ||
     matchedSignals.includes('Selisih Uang Tunai');
+  const hasTabletOnlySignal = matchedSignals.some((label) =>
+    TABLET_ONLY_SIGNAL_LABELS.has(label),
+  );
 
   const isPrintedThermalReceipt =
     !hasSettlementHeader &&
     !hasConfirmFooter &&
     !hasCashPrompt &&
-    /(?:---\s*(?:MODIFIER|SUMMARY\s+SALES|Shift\s+Report\s+Settlement)\s*---|Shift\s+Report\s+Settlement)/i.test(
-      text,
-    );
+    isPrintedThermalReceiptText(text);
 
+  // "Sales Receipt" dan "Total Customer" juga tercetak di kertas struk termal biasa,
+  // sehingga wajib ada minimal 1 sinyal UI khusus tablet agar tidak salah klasifikasi.
   const isTabletModal =
     !isPrintedThermalReceipt &&
-    (hasSettlementHeader || hasConfirmFooter || matchedSignals.length >= 2);
+    (hasSettlementHeader ||
+      hasConfirmFooter ||
+      (hasTabletOnlySignal && matchedSignals.length >= 2));
 
   return {
     isTabletModal,

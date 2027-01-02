@@ -4,7 +4,10 @@
  * serta menyediakan format label status UI yang konsisten dan 100% offline.
  */
 
-import type {TabletModalDetection} from '../PendukungOCRoffline/tabletScreenDetector';
+import {
+  isPrintedThermalReceiptText,
+  type TabletModalDetection,
+} from '../PendukungOCRoffline/tabletScreenDetector';
 import {
   shouldAutoSplitMultiReceiptStrips,
   type StripBox,
@@ -145,8 +148,9 @@ export function resolveReceiptSourceMapping(params: {
     : null;
   const hasTabletAspect =
     boxes.length === 1 && isTabletAspectBox(boxes[0], detWidth, detHeight);
+  const looksPrintedThermal = rawText ? isPrintedThermalReceiptText(rawText) : false;
 
-  if (hasTabletAspect || tabletLayout?.isTabletModal) {
+  if (tabletLayout?.isTabletModal || (hasTabletAspect && !looksPrintedThermal)) {
     const roles =
       tabletLayout && tabletLayout.detectedSections.length > 0
         ? tabletLayout.detectedSections
@@ -210,4 +214,14 @@ export function formatStripSlotLabel(index: number, totalStrips: number): string
     return `Potongan ${index + 1} · ${getStripRoleLabel(role)}`;
   }
   return `Potongan ${index + 1}`;
+}
+
+/**
+ * Mengembalikan label kartu pratinjau untuk 1 lembar struk termal kertas utuh.
+ */
+export function formatSingleReceiptSlotLabel(
+  photoIndex: number,
+  totalPhotos: number,
+): string {
+  return totalPhotos > 1 ? `Struk Utuh ${photoIndex + 1}` : 'Struk Kertas (Utuh)';
 }

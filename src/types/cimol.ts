@@ -273,6 +273,22 @@ export interface OcrResult {
   proxyDiagnostics?: OcrProxyDiagnostics;
 }
 
+export interface ReceiptPreviewDetail {
+  sourceType: 'multi-strip' | 'tablet-modal' | 'single-receipt';
+  isTabletModal: boolean;
+  classificationReason: string;
+  paperRatioPct: number;
+  boxAspectRatio: number;
+  skewAngleDeg: number;
+  averageConfidence: number;
+  detectedCategories: string[];
+  detectedSections: string[];
+  cropBoundsNorm: {x: number; y: number; width: number; height: number};
+  lineCount: number;
+  deskMarginTrimmed?: boolean;
+  receiptNo?: string | null;
+}
+
 export interface PhotoScanItem {
   id: string;
   label: string;
@@ -285,6 +301,10 @@ export interface PhotoScanItem {
   ocrSource?: 'online' | 'offline';
   detectedStripCount?: number;
   stripPreviews?: string[];
+  sourceType?: 'multi-strip' | 'tablet-modal' | 'single-receipt';
+  isTabletModal?: boolean;
+  detectedSectionLabels?: string[];
+  previewDetail?: ReceiptPreviewDetail;
   blurCheck?: OcrBlurCheckSummary;
   proxyDiagnostics?: OcrProxyDiagnostics;
   draftRawText?: string;

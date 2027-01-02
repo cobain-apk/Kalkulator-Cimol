@@ -29,6 +29,7 @@ export {
 export {
   buildMultiStripPlan,
   countTotalDetectedStrips,
+  formatSingleReceiptSlotLabel,
   formatStripSlotLabel,
   inferExpectedRolesForStripCount,
   resolveReceiptSourceMapping,
@@ -38,11 +39,17 @@ export {
 } from './multiStripPlan';
 
 export {
+  classifyCropPreviewKind,
+  describeReceiptSourceReason,
   detectTabletSectionsFromText,
+  extractReceiptPreviewCategories,
+  extractReceiptReportNo,
   formatTabletBannerSummary,
   formatTabletSlotLabel,
   isTabletAspectBox,
   mapTabletSettlementLayout,
+  type PreviewCropKind,
+  type TabletBannerItemMeta,
   type TabletBannerSummary,
   type TabletMappedLayout,
 } from './tabletScreenMapper';

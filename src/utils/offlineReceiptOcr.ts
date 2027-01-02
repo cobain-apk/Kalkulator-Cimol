@@ -60,6 +60,9 @@ import {
   assembleMappedStripSections,
   classifyStripSection,
   computeSafeOnlineStripCropBounds,
+  describeReceiptSourceReason,
+  extractReceiptPreviewCategories,
+  extractReceiptReportNo,
   mapRotatedStripCropToSource,
   mapTabletSettlementLayout,
   remapBoxesFor270CW,
@@ -68,8 +71,11 @@ import {
   rotateMask90CW,
   shouldAutoSplitMultiReceiptStrips,
   shouldRunFullSummaryRetryLoop,
+  type ReceiptSourceType,
   type StripBox,
 } from './Mapping';
+import type {ReceiptPreviewDetail} from '../types/cimol';
+import {isPrintedThermalReceiptText} from './PendukungOCRoffline/tabletScreenDetector';
 import {normalizeDarkCanvasIfNeeded} from './Canvas';
 import {yieldToMainThread} from './Optimize';
 
@@ -85,6 +91,10 @@ export interface OfflineReceiptOcrOutput {
   engine: 'offline';
   detectedStripCount: number;
   stripPreviews: string[];
+  sourceType?: ReceiptSourceType;
+  isTabletModal?: boolean;
+  detectedSectionLabels?: string[];
+  previewDetail?: ReceiptPreviewDetail;
   skewAngles: number[];
   averageConfidence: number;
 }
@@ -192,6 +202,186 @@ export function classifyReceiptPaperMask(
     gray,
     paperRatio: total > 0 ? paperCount / total : 0,
     neutralFloor,
+  };
+}
+
+/**
+ * Mengisolasi 1 lembar struk termal vertikal di atas meja abu-abu/krem terang
+ * (yang lolos sebagai "kertas" di classifyReceiptPaperMask karena saturasi meja rendah)
+ * menggunakan kombinasi kepadatan goresan teks + kontras kehangatan warna (r-b / saturasi)
+ * tanpa menyentuh layar tablet lebar maupun screenshot full-frame.
+ */
+export function refineLightDeskSingleReceiptBounds(
+  rgba: Uint8ClampedArray,
+  gray: Uint8Array,
+  w: number,
+  h: number,
+  box: StripBox,
+): {box: StripBox; trimmed: boolean} {
+  const cw = box.x1 - box.x0 + 1;
+  const ch = box.y1 - box.y0 + 1;
+  if (w < 120 || h < 160 || cw < w * 0.78 || ch < h * 0.55) {
+    return {box, trimmed: false};
+  }
+
+  const yScan0 = Math.max(0, Math.floor(h * 0.06));
+  const yScan1 = Math.min(h - 1, Math.ceil(h * 0.92));
+  const scanRows = Math.max(1, yScan1 - yScan0 + 1);
+  const colEdge = new Float32Array(w);
+  const colSat = new Float32Array(w);
+  const colRmb = new Float32Array(w);
+  const colLum = new Float32Array(w);
+
+  const gradStep = Math.max(1, Math.round(w / 270));
+  for (let x = gradStep; x < w - gradStep; x++) {
+    let edges = 0;
+    let sumSat = 0;
+    let sumRmb = 0;
+    let sumLum = 0;
+    for (let y = yScan0; y <= yScan1; y++) {
+      const ro = y * w;
+      const gL = gray[ro + x - gradStep];
+      const gR = gray[ro + x + gradStep];
+      if (Math.abs(gR - gL) >= 24) edges++;
+      const idx = (ro + x) * 4;
+      const r = rgba[idx];
+      const g = rgba[idx + 1];
+      const b = rgba[idx + 2];
+      const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+      const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+      sumSat += maxC - minC;
+      sumRmb += r - b;
+      sumLum += gray[ro + x];
+    }
+    colEdge[x] = edges / scanRows;
+    colSat[x] = sumSat / scanRows;
+    colRmb[x] = sumRmb / scanRows;
+    colLum[x] = sumLum / scanRows;
+  }
+
+  // Jika tepi kiri/kanan memuat banyak teks/UI (screenshot tablet), jangan pangkas.
+  const marginW = Math.max(6, Math.round(w * 0.1));
+  let outerEdgeSum = 0;
+  let outerSatSum = 0;
+  let outerRmbSum = 0;
+  let outerLumSum = 0;
+  let outerCnt = 0;
+  for (let x = gradStep; x < w - gradStep; x++) {
+    if (x < marginW || x >= w - marginW) {
+      outerEdgeSum += colEdge[x];
+      outerSatSum += colSat[x];
+      outerRmbSum += colRmb[x];
+      outerLumSum += colLum[x];
+      outerCnt++;
+    }
+  }
+  if (outerCnt === 0) return {box, trimmed: false};
+  const outerEdgeAvg = outerEdgeSum / outerCnt;
+  const outerSatAvg = outerSatSum / outerCnt;
+  const outerRmbAvg = outerRmbSum / outerCnt;
+  const outerLumAvg = outerLumSum / outerCnt;
+  if (outerEdgeAvg > 0.045) {
+    return {box, trimmed: false};
+  }
+
+  // Haluskan profil tepi teks agar celah huruf kecil tidak memutus rentang kolom struk.
+  const win = Math.max(3, Math.round(w * 0.025));
+  const smooth = new Float32Array(w);
+  let peakEdge = 0;
+  for (let x = 0; x < w; x++) {
+    const a = Math.max(0, x - win);
+    const b = Math.min(w - 1, x + win);
+    let s = 0;
+    for (let k = a; k <= b; k++) s += colEdge[k];
+    const v = s / (b - a + 1);
+    smooth[x] = v;
+    if (v > peakEdge) peakEdge = v;
+  }
+  if (peakEdge < 0.08) {
+    return {box, trimmed: false};
+  }
+
+  const edgeThresh = Math.max(0.028, peakEdge * 0.16);
+  let tx0 = -1;
+  let tx1 = -1;
+  for (let x = 0; x < w; x++) {
+    if (smooth[x] >= edgeThresh) {
+      if (tx0 < 0) tx0 = x;
+      tx1 = x;
+    }
+  }
+  if (tx0 < 0 || tx1 <= tx0) return {box, trimmed: false};
+
+  const coreW = tx1 - tx0 + 1;
+  if (coreW < w * 0.14 || coreW > w * 0.72) {
+    return {box, trimmed: false};
+  }
+
+  // Pastikan area inti benar-benar kertas termal (lebih netral/terang dari meja luar).
+  let innerSatSum = 0;
+  let innerRmbSum = 0;
+  let innerLumSum = 0;
+  for (let x = tx0; x <= tx1; x++) {
+    innerSatSum += colSat[x];
+    innerRmbSum += colRmb[x];
+    innerLumSum += colLum[x];
+  }
+  const innerSatAvg = innerSatSum / coreW;
+  const innerRmbAvg = innerRmbSum / coreW;
+  const innerLumAvg = innerLumSum / coreW;
+  const looksThermalCore =
+    outerSatAvg - innerSatAvg >= 2.2 ||
+    outerRmbAvg - innerRmbAvg >= 2.5 ||
+    innerLumAvg - outerLumAvg >= 12;
+  if (!looksThermalCore) {
+    return {box, trimmed: false};
+  }
+
+  // Deteksi juga batas atas/bawah dengan padding aman agar baris paling bawah (mis. Cimol Mozza) utuh.
+  let ty0 = Math.max(0, box.y0);
+  let ty1 = Math.min(h - 1, box.y1);
+  const rowStepY = Math.max(1, Math.round(h / 360));
+  let firstTextY = -1;
+  let lastTextY = -1;
+  for (let y = 0; y < h; y += rowStepY) {
+    const ro = y * w;
+    let rEdges = 0;
+    for (let x = tx0; x <= tx1 - gradStep; x += gradStep) {
+      if (Math.abs(gray[ro + x + gradStep] - gray[ro + x]) >= 24) rEdges++;
+    }
+    const density = rEdges / Math.max(1, Math.ceil(coreW / gradStep));
+    if (density >= 0.05) {
+      if (firstTextY < 0) firstTextY = y;
+      lastTextY = y;
+    }
+  }
+  if (firstTextY >= 0 && lastTextY > firstTextY) {
+    const padY = Math.max(12, Math.round((lastTextY - firstTextY) * 0.045));
+    ty0 = Math.max(0, Math.min(box.y0, firstTextY - padY));
+    ty1 = Math.min(h - 1, Math.max(box.y1, lastTextY + padY));
+  }
+
+  // Tambahkan margin samping aman ~14% lebar inti untuk mengantisipasi lengkungan/miring kertas.
+  const padX = Math.max(14, Math.round(coreW * 0.14));
+  const rx0 = Math.max(0, tx0 - padX);
+  const rx1 = Math.min(w - 1, tx1 + padX);
+  const rw = rx1 - rx0 + 1;
+  const rh = ty1 - ty0 + 1;
+
+  // Harus tetap berproporsi struk vertikal (>= 1.5) dan jelas lebih sempit dari kanvas awal.
+  if (rw >= cw * 0.86 || rh / rw < 1.5) {
+    return {box, trimmed: false};
+  }
+
+  return {
+    box: {
+      x0: rx0,
+      y0: ty0,
+      x1: rx1,
+      y1: ty1,
+      paperFraction: Math.min(1, Math.max(0.82, box.paperFraction)),
+    },
+    trimmed: true,
   };
 }
 
@@ -3188,10 +3378,12 @@ function makePreviewDataUrl(srcCanvas: HTMLCanvasElement, maxH = 260): string {
   }
 }
 
-function makePreviewDataUrlFromGray(w: number, h: number, gray: Uint8Array, maxH = 260): string {
+function makePreviewDataUrlFromGray(w: number, h: number, gray: Uint8Array, maxH = 300): string {
   try {
     if (typeof document === 'undefined' || w < 1 || h < 1) return '';
-    const scale = h > maxH ? maxH / h : 1;
+    const isTallStrip = h / Math.max(1, w) >= 1.65;
+    const effectiveMaxH = isTallStrip ? Math.max(maxH, 340) : maxH;
+    const scale = h > effectiveMaxH ? effectiveMaxH / h : 1;
     const pw = Math.max(1, Math.round(w * scale));
     const ph = Math.max(1, Math.round(h * scale));
     const pCanvas = document.createElement('canvas');
@@ -5026,6 +5218,7 @@ export async function runHighResOfflineReceiptOcr(
   const stripGray = oriented.orientedGray;
   const stripNeutralFloor = oriented.orientedNeutralFloor;
   // Gunakan segmentasi komponen 2D agar struk miring/diagonal terpisah bersih tanpa zebra hitam
+  let deskMarginTrimmed = false;
   let components =
     paperRatio > 0.85
       ? oriented.boxes.map((box) => ({
@@ -5069,11 +5262,109 @@ export async function runHighResOfflineReceiptOcr(
     ];
   }
 
+  // Isolasi 1 struk termal vertikal di atas meja abu-abu/krem terang (mis. foto vignette)
+  // agar batas crop kanvas & klasifikasi struk vs tablet tepat dan tidak ikut membawa meja.
+  if (
+    components.length === 1 &&
+    stripGridW === targetW &&
+    stripGridH === targetH
+  ) {
+    const refinedDesk = refineLightDeskSingleReceiptBounds(
+      rgba,
+      stripGray,
+      stripGridW,
+      stripGridH,
+      components[0].box,
+    );
+    if (refinedDesk.trimmed) {
+      deskMarginTrimmed = true;
+      components = [
+        {
+          box: refinedDesk.box,
+          ownerMask: undefined,
+          paper: stripPaper,
+        },
+      ];
+    }
+  }
+
   const {worker, isCached: isCachedWorker} = await workerPromise;
   let workerHadError = false;
 
   const stripPreviews: string[] = [];
   const skewAngles: number[] = [];
+  const buildSourceMeta = (
+    textForClassify: string,
+    avgConf: number,
+    skewDeg: number,
+    overrideBoxes?: readonly StripBox[],
+  ): Pick<
+    OfflineReceiptOcrOutput,
+    'sourceType' | 'isTabletModal' | 'detectedSectionLabels' | 'previewDetail'
+  > => {
+    const activeBoxes = overrideBoxes ?? components.map((c) => c.box);
+    const resolved = resolveReceiptSourceMapping({
+      boxes: activeBoxes,
+      detWidth: stripGridW,
+      detHeight: stripGridH,
+      paperRatio,
+      rawText: textForClassify,
+    });
+    const unionBox = activeBoxes.reduce<StripBox>(
+      (acc, b) => ({
+        x0: Math.min(acc.x0, b.x0),
+        y0: Math.min(acc.y0, b.y0),
+        x1: Math.max(acc.x1, b.x1),
+        y1: Math.max(acc.y1, b.y1),
+        paperFraction: Math.max(acc.paperFraction, b.paperFraction),
+      }),
+      activeBoxes[0] ?? {x0: 0, y0: 0, x1: stripGridW - 1, y1: stripGridH - 1, paperFraction: 1},
+    );
+    const boxW = Math.max(1, unionBox.x1 - unionBox.x0 + 1);
+    const boxH = Math.max(1, unionBox.y1 - unionBox.y0 + 1);
+    const boxAspectRatio = Math.round((boxH / boxW) * 100) / 100;
+    const detectedCategories = extractReceiptPreviewCategories(textForClassify);
+    const receiptNo = extractReceiptReportNo(textForClassify);
+    const lineCount = textForClassify
+      .split(/\r?\n/)
+      .filter((line) => line.trim().length > 0).length;
+    const isPrintedThermal = isPrintedThermalReceiptText(textForClassify);
+    const classificationReason = describeReceiptSourceReason({
+      sourceType: resolved.sourceType,
+      stripCount: resolved.stripCount,
+      boxAspectRatio,
+      matchedSignals: resolved.tabletDetection?.matchedSignals,
+      deskMarginTrimmed,
+      isPrintedThermal,
+    });
+    return {
+      sourceType: resolved.sourceType,
+      isTabletModal: resolved.isTabletModal,
+      detectedSectionLabels: resolved.roleLabels,
+      previewDetail: {
+        sourceType: resolved.sourceType,
+        isTabletModal: resolved.isTabletModal,
+        classificationReason,
+        paperRatioPct: Math.round(
+          Math.max(0, Math.min(1, paperRatio)) * 100,
+        ),
+        boxAspectRatio,
+        skewAngleDeg: Math.round(skewDeg * 10) / 10,
+        averageConfidence: Math.round(Math.max(0, Math.min(100, avgConf))),
+        detectedCategories,
+        detectedSections: resolved.roleLabels,
+        cropBoundsNorm: {
+          x: Math.max(0, Math.min(1, unionBox.x0 / Math.max(1, stripGridW))),
+          y: Math.max(0, Math.min(1, unionBox.y0 / Math.max(1, stripGridH))),
+          width: Math.max(0.05, Math.min(1, boxW / Math.max(1, stripGridW))),
+          height: Math.max(0.05, Math.min(1, boxH / Math.max(1, stripGridH))),
+        },
+        lineCount,
+        deskMarginTrimmed,
+        receiptNo,
+      },
+    };
+  };
   interface CachedStripPass1 {
     sw: number;
     sh: number;
@@ -5320,6 +5611,7 @@ export async function runHighResOfflineReceiptOcr(
             engine: 'offline',
             detectedStripCount: 1,
             stripPreviews: [cleanPreview],
+            ...buildSourceMeta(bestCleanText, bestCleanConf, bestCleanAngle),
             skewAngles: [bestCleanAngle],
             averageConfidence: Math.round(bestCleanConf),
           };
@@ -5347,6 +5639,7 @@ export async function runHighResOfflineReceiptOcr(
           engine: 'offline',
           detectedStripCount: 1,
           stripPreviews: [cleanPreview],
+          ...buildSourceMeta(bestCleanText, bestCleanConf, bestCleanAngle),
           skewAngles: [bestCleanAngle],
           averageConfidence: Math.round(bestCleanConf),
         };
@@ -5364,6 +5657,7 @@ export async function runHighResOfflineReceiptOcr(
             engine: 'offline',
             detectedStripCount: 1,
             stripPreviews: [cleanPreview],
+            ...buildSourceMeta(bestCleanText, bestCleanConf, bestCleanAngle),
             skewAngles: [bestCleanAngle],
             averageConfidence: Math.round(bestCleanConf),
           };
@@ -5410,6 +5704,7 @@ export async function runHighResOfflineReceiptOcr(
                 engine: 'offline',
                 detectedStripCount: 1,
                 stripPreviews: [cleanPreview],
+                ...buildSourceMeta(bestCleanText, bestCleanConf, bestCleanAngle),
                 skewAngles: [bestCleanAngle],
                 averageConfidence: Math.round(bestCleanConf),
               };
@@ -5524,6 +5819,7 @@ export async function runHighResOfflineReceiptOcr(
             engine: 'offline',
             detectedStripCount: 1,
             stripPreviews: [cleanPreview],
+            ...buildSourceMeta(bestCleanText, bestCleanConf, bestCleanAngle),
             skewAngles: [bestCleanAngle],
             averageConfidence: Math.round(bestCleanConf),
           };
@@ -6489,16 +6785,27 @@ export async function runHighResOfflineReceiptOcr(
       engine: 'offline',
       detectedStripCount: 1,
       stripPreviews: [cleanSingleCandidate.preview],
+      ...buildSourceMeta(
+        cleanSingleCandidate.text,
+        cleanSingleCandidate.conf,
+        cleanSingleCandidate.angle,
+      ),
       skewAngles: [cleanSingleCandidate.angle],
       averageConfidence: Math.round(cleanSingleCandidate.conf),
     };
   }
+
+  const avgAbsSkew =
+    skewAngles.length > 0
+      ? skewAngles.reduce((sum, a) => sum + a, 0) / skewAngles.length
+      : 0;
 
   return {
     rawText: assembledRawText,
     engine: 'offline',
     detectedStripCount: components.length,
     stripPreviews: stripPreviews.filter(Boolean),
+    ...buildSourceMeta(assembledRawText, averageConfidence, avgAbsSkew),
     skewAngles,
     averageConfidence,
   };
